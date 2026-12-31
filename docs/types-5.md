@@ -113,6 +113,8 @@ Types-3 promises that [a write is never discarded silently](types-3.md#6-resourc
 
 The argument of a shared value can be, or contain, a type parameter only if its limit says that it always serves: `Copyable` for `Shared<T>` and for what is managed in a `Mutex`, such as `Mutex<Map<string, T>>`; `Key`, `Ordered` or `Numeric` for `Channel<T>`; and `Numeric` for `Atomic<T>`. With another one, `T0319`. `T0325` can depend on the argument, so it is also given where the generic is used. An error `E` of a generic is checked where it is used too.
 
+The function given to `lock`, `repair`, `scope` and `tasks.spawn` can also return nothing, and then the call is `void`, or the task `Task<void>`. Only `std` has this: in the generics of the program, `void` is still [not a type argument](types-2.md).
+
 ## 3. Shared values
 
 All are in `std/thread`. They are references: `=`, passing and capturing share the same value. They can be a field, an element or a type argument. They do not have `===` nor JSON.
@@ -157,13 +159,14 @@ const user = await cache.lock((ref all) => copy all.get(key));
 | Method | Meaning |
 | --- | --- |
 | `new Mutex<T>(value)` | `value` is what crosses, `copy x`, `new Map()`, `new Set()` or `[]` |
-| `lock<R, E, F>(f: (ref value: T) => R throws E uses F): R throws E uses F` | Waits for the lock, runs `f`, lets go. For a `T` that is `own`, the parameter is `value: ref T` |
+| `lock<R extends Nullable, E, F>(f: (ref value: T) => R throws E uses F): R throws E uses F` | Waits for the lock, runs `f`, lets go. For a `T` that is `own`, the parameter is `value: ref T` |
 | `isBroken(): boolean`, `repair(f)` | [A lock that a defect left](#a-broken-lock). `repair` has the type of `lock` |
 
 - `T` is what `copy` accepts, a `string`, a `struct`, a `Shared` or an `own T[]`, which is freed with the `Mutex`. For a scalar, `T0302`: use `Atomic`. For a resource, `T0323`: [use a `Channel`](#waiting-with-a-lock-held).
 - For a `string`, a `struct` and a `Shared`, `value` is the place itself, and `value = other` changes what the `Mutex` keeps. This is the only `ref` to a `string` or a `Shared`. A managed `T` keeps the rule of [assigning to a `ref`](types-4.md#assigning-to-a-ref-parameter): change it, or keep a `Mutex<Shared<T>>` and exchange the whole.
 - **`f` is a common function,** never `async`: `T0302`. **It cannot wait:** [`T0514`](#waiting-with-a-lock-held).
 - **An error goes up** through `lock`, which lets go. What `f` had already changed stays changed.
+- **A lock that is let go is free for who runs first,** and is never kept for a task that is still stopped. If not, a common call of `lock` could occupy the thread in which that task would have to run.
 - The area of the `Mutex` is collected only when it grows, by who holds it, while the others wait. A collection of a thread does not visit it. So a large cache here costs nothing to the requests that do not touch it, and a `lock` that adds to it can take long: the time is in `memoryStats` of who made it.
 - The order in which the waiting threads enter is not defined, but none waits forever while the others let go.
 
@@ -177,14 +180,17 @@ In `f`, and in every function that it reaches, a call that [can wait](#5-waiting
 - **A function with a lock of its own,** of another module, is called after: `lock` returns what it needs. Such a lock is never hidden, because global constants only have values that never change: the object with it is written in `f`.
 - **`waits` is part of what a module promises.** Making an exported function wait, or use a lock, refuses the programs that call it in `lock` or without `await` in an `async` function. `types signatures` shows it.
 - **Changing and telling in one step is not possible:** `send` can wait. Two threads can change the data in one order and send in the other. If the order matters, a number that grows, taken in the same `lock`, goes in the message.
-- **Doing something slow only once,** when several tasks ask for it: the first one marks it, lets go, does it and stores it, or takes the mark out if it fails. The others look again:
+- **Doing something slow only once,** when several tasks ask for it: the first one marks it with the time, lets go, does it and stores it. The others look again. **The mark expires,** because a cancellation or a defect in the middle leaves it there, and no `catch` takes it out. If the limit is shorter than the work, two tasks do it, and nothing else goes wrong:
 
 ```ts
+const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take
 while (true) {
-  const state = await pages.lock((ref all) => {
+  const state = await pages.lock((ref all): Page | null => {
     const found = all.get(path);
-    if (found === null) all.set(path, { text: "", ready: false });   // from here on, it is ours
-    return copy found;
+    const now = elapsed();
+    if (found !== null && (found.ready || now - found.since < limit)) return copy found;
+    all.set(path, { text: "", ready: false, since: now }); // from here on, it is ours
+    return null;
   });
   if (state === null) break;
   if (state.ready) return state.text;
@@ -205,7 +211,7 @@ A queue between threads. `T` is a scalar, `string`, `struct`, `Shared`, `own T[]
 | `receive(): T throws ChannelClosed` | Waits for a value. Throws only when it is closed **and** empty |
 | `close(): void` | Accepts nothing more. Closing twice does nothing |
 
-- `receive({ timeout: 500 })` also throws `TimedOut`.
+- `receive({ timeout: 500 })` and `send(value, { timeout: 500 })` also throw `TimedOut`.
 - Each value goes to one receiver. What one task sends, a receiver gets in that order.
 - `own` values still in a channel that nobody reaches are freed.
 - A circle in which each task waits for the next one through a `Channel` is not detected: the program stops there. `timeout` is the way of noticing it.
@@ -231,7 +237,7 @@ function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFaile
 }
 ```
 
-`scope<R>(options?, body): R` runs `body` and returns only when all its tasks ended. No task survives its `scope`. The result is that of `body`.
+`scope<R extends Nullable>(options?, body): R` runs `body` and returns only when all its tasks ended. No task survives its `scope`. The result is that of `body`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -280,7 +286,7 @@ The memory stays valid, because every defect stops before the operation that it 
 
 - **in a `Mutex`,** the next one finds [a broken lock](#a-broken-lock);
 - **in an `Atomic`,** each operation is whole, but not a relation between two: a count of answers in progress, that goes up at the start and down at the end, stays one too high;
-- **in a `Channel`,** what the task had received is gone. A connection of a group closes and does not go back, and with as many defects as connections, a `receive` without `timeout` would wait forever. So a group uses `receive({ timeout })`, and opens a new connection when it throws `TimedOut`. A cancellation does the same;
+- **in a `Channel`,** what the task had received is gone. A connection of a group closes and does not go back, and with as many defects as connections, a `receive` without `timeout` would wait forever. A cancellation does the same. So a group uses `receive({ timeout })`, opens a new connection when it throws `TimedOut`, and gives connections back with `send(connection, { timeout })`. The time also passes when all of them are only busy, so there can be one too many for a while: the one that finds the group full closes, because `send` consumes it also when it throws;
 - **outside of a `Mutex`,** in an object captured by the answer of `serve` or by an `async` sibling, **what was already done stays done, what comes after the defect is not, and nothing marks it or undoes it.** Each operation of the language is whole: one assignment, or one `set`, `push` or `sort`, happened or did not, and a `Map` or an array can always still be used. What can be broken is a relation between two of them, as here:
 
 ```ts
@@ -329,9 +335,9 @@ async function loadBoth(a: string, b: string): Promise<string[]> throws NetFaile
 
 ### In the type of a function
 
-- `(url: string) => Promise<string> throws NetFailed uses net.connect` is a function that can wait. Calling the value follows the rules above. A function without `Promise` serves where one with it is expected, as one that does not throw serves where one that throws is.
+- `(url: string) => Promise<string> throws NetFailed uses net.connect` is a function that can wait. Calling the value follows the rules above. A function without `Promise` serves where one with it is expected, as one that does not throw serves where one that throws is. **But a common function or literal that can wait does not:** `T0514`, with the fix that makes it `async`, because the type would promise that the thread stays free. The answers of `serve`, `serveThreads` and `simulate` are the only exception, written directly in a common function: there, a common one that waits is [accepted on purpose](#7-http-server).
 - A type without `Promise` does not say that its functions cannot wait, because programs of the previous stages store them there. So the refusal is where the value is made: **in an `async` function, a common function that can wait cannot become a value:** `T0514`. `list.map((url) => sendRequest(...))` is refused there. The way out is a loop with `await`, or tasks.
-- **What the compiler does not catch stops with a defect:** a value made in a common function, that waits, called in an `async` one. It would occupy the thread, perhaps forever, if what it waits for has to come from a sibling, and with it `server.stop()` and the time limits of the server. So a call that can wait, reached without `await` while a task `async`, the body of an `async` `scope` or an `async` answer runs in the thread, is `D0011`, at the first time and also if it would not have to wait. In a thread that has none of these, waiting without `await` is normal. In an answer of `serve` or `serveThreads`, it is [a defect as any other](#a-defect-in-an-answer): the client receives 500 and the server goes on, or the process ends with `containDefects: false`. No program of the previous stages has one of these. `types build --costs` marks each call of such a type in an `async` function with `may hold the thread`.
+- **What the compiler does not catch stops with a defect:** a value of a type without `Promise`, made in a common function, that waits, called in an `async` one. It would occupy the thread, perhaps forever, if what it waits for has to come from a sibling, and with it `server.stop()` and the time limits of the server. So a call that can wait, reached without `await` while a task `async`, the body of an `async` `scope` or an `async` answer runs in the thread, is `D0011`, at the first time and also if it would not have to wait. `lock` and `repair` are not: who has the lock never waits, so they only take as long as a calculation of another thread. In a thread that has none of these, waiting without `await` is normal. In an answer of `serve` or `serveThreads`, it is [a defect as any other](#a-defect-in-an-answer): the client receives 500 and the server goes on, or the process ends with `containDefects: false`. No program of the previous stages has one of these. `types build --costs` marks each call of such a type in an `async` function with `may hold the thread`.
 
 ### What it costs
 
@@ -521,12 +527,12 @@ New effects: `thread.start`, `thread.read`, `memory.read` and `memory.collect`.
 | `T0325` | `nested_shared` | A `Mutex` or `Channel` that can reach another one |
 | `T0512` | `missing_await` | In an `async` function, a call that can wait, without `await` |
 | `T0513` | `unneeded_await` | `await` in a common function, or on a call that cannot wait |
-| `T0514` | `forbidden_wait` | In an `async` function, calling a common function that can wait, or making it a value. In `lock` and `repair`, every call that can wait, and making a value of a function that can, also in the functions that they reach |
+| `T0514` | `forbidden_wait` | In an `async` function, calling a common function that can wait, or making it a value. Where a type with `Promise` is expected, a common function that can wait. In `lock` and `repair`, every call that can wait, and making a value of a function that can, also in the functions that they reach |
 | `T0515` | `task_escapes` | A `Task` or `Tasks` that could outlive its `scope` |
 
 | Defect | Name | When |
 | --- | --- | --- |
-| `D0011` | `held_thread` | A wait without `await` that would stop the `async` tasks of the thread |
+| `D0011` | `held_thread` | A wait without `await`, other than `lock` and `repair`, that would stop the `async` tasks of the thread |
 | `D0012` | `broken_lock` | `lock` of a `Mutex` that a defect left half done |
 
 The position is that of the captured name in `T0323`, of the value in `T0324`, of the type in `T0325`, of the name called in `T0512` and `T0514`, of the `await` in `T0513`, and of the use in `T0515`. `T0324`, `T0512` and `T0513` have a fix. `T0514` has one when the function called is in the same module.
@@ -565,6 +571,7 @@ The position is that of the captured name in `T0323`, of the value in `T0324`, o
 | `let kept: Task<u32> \| null = null;` | `T0302` |
 | `scope((ref tasks) => tasks)` | `T0515` |
 | `const p: Promise<u32> = f();` | `T0302` |
+| `const f: (url: string) => Promise<string> throws NetFailed \| InvalidResponse uses net.connect = load;`, in a common function | `T0514` |
 | `priority: "max"` | `T0302` |
 
 ## 12. Not in Types-5
@@ -593,7 +600,7 @@ These goals were set before the implementation, and from then on can only become
 5. **Errors by thread:** two threads throw and catch, at the same time and one million times each, errors with different fields, with collections in the middle, and each `catch` receives exactly what its thread threw.
 6. **Library:** the internal part of `std/thread` goes through 24 hours of running with random changes of thread, on Linux, without a defect. Each lock and queue is also checked against a model that tries all the orders of up to three threads and four operations.
 7. **Management:** each option of `scope` has a test, on both systems, that asks the system for the effect: number of threads, allowed cores, priority, and no live thread after the end.
-8. **Waiting:** 10,000 tasks that wait at an `await`, in a function with less than 1 KiB of variables, take at most 8 KiB each. In 100,000 random programs with `async` tasks, the order of the effects is one that changes tasks only at the `await`s, and each wait that would occupy the thread is `D0011`. In 100,000 random functions given to `lock`, no accepted one waits.
+8. **Waiting:** 10,000 tasks that wait at an `await`, in a function with less than 1 KiB of variables, take at most 8 KiB each. In 100,000 random programs with `async` tasks, the order of the effects is one that changes tasks only at the `await`s, and each wait that would occupy the thread, other than for a lock, is `D0011`. In all the orders of two threads and up to three tasks, a common `lock` between `async` tasks always ends. In 100,000 random functions given to `lock`, no accepted one waits.
 9. **Ending:** in 100,000 random programs, a cancellation or a contained defect at each possible point frees each `own` exactly once, runs no `catch`, leaves no lock held, marks as broken exactly the locks that a defect left, and always ends. No cancellation finds a lock held. After a defect at each possible point of the operations of `Map`, `Set` and arrays, the collection has the content of before or of after that operation. One million answers with a defect, among them stack overflows, in a server with four threads: zero falls, and the memory after them is at most 10% above that after the first 10,000.
 10. **Speed of threads:** the parallel sum with 4 threads is at least 3 times faster than with one, on a machine with 4 free cores.
 11. **Collector in the server:** `serveThreads` with 4 threads and 1,000,000 users in memory, in a `Mutex<Map<u32, User>>` and in a `Shared`, and `serve` with the same `Map` captured. For each, the part of the time in the collector, the longest pause and the p99 are published, with 1% of the requests changing the data. The goal is a p99 below 100 ms, that of the [safety tests](marco-http.md#segurança). This is the test of [generations](#generations).
@@ -607,7 +614,7 @@ These goals were set before the implementation, and from then on can only become
 The [plan](plano.md#types-5-concurrency-and-network) asked for three things before this document:
 
 - **State by thread:** decided in [section 8](#8-what-else-has-several-threads).
-- **Waiting:** the rules went through a model, and not through a compiler. It has the programs that the plan lists, except the group that lasts as long as the server, which is only written here. In random programs, no accepted one occupies the thread of an `async` function, except where [`D0011`](#in-the-type-of-a-function) stops it, and no accepted function waits in `lock`. The rules of the areas, with errors and assignments that leave, and the way in which a task ends went through two others. In the three, each rule broken on purpose is noticed. The models do not prove the compiler, and do not cover the body in parts, which answer ends when the memory does, the texts in a `Channel`, nor the inside of the operations of `Map` and arrays.
+- **Waiting:** the rules went through a model, and not through a compiler. It has the programs that the plan lists, except the group that lasts as long as the server, which is only written here. In random programs, no accepted one occupies the thread of an `async` function, except where [`D0011`](#in-the-type-of-a-function) stops it, and no accepted function waits in `lock`. A small one tries all the orders of a common `lock` between `async` tasks: it always ends if the lock is not kept for a stopped task, and does not if it is. The rules of the areas, with errors and assignments that leave, and the way in which a task ends went through two others. In the three, each rule broken on purpose is noticed. The models do not prove the compiler, and do not cover the body in parts, which answer ends when the memory does, the texts in a `Channel`, nor the inside of the operations of `Map` and arrays.
 - **The examples:** the parts of them that 0.7.0 already has were compiled with it, with the new forms replaced by the old ones.
 - **The minimal server:** measured with short rounds. With two threads it was not faster than with one in eight of the ten combinations, because the load generator, on the same machine, used all of its two cores. **So a machine with four cores does not measure a server with several threads,** and criterion 14 needs a larger one.
 

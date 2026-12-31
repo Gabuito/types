@@ -220,7 +220,7 @@ function adults(people: Person[]): Person[] {
 - **Two names of the same local object.** In `const items = box.items; items.push(p); box.items[0].age++`, the compiler does not know that `items` and `box.items` are the same array.
 - **The same object through another argument,** marked with `ref`, or stored before in a place that the function can change.
 
-A `readonly` in the type of the objects closes the first two. The third stays, and between threads it is `Shared` that protects, as the [plan](plano.md#types-5-concurrency-and-network) says.
+A `readonly` in the type of the objects closes the first two. The third stays, and between threads it is `Shared` that protects, as the [Types-5 norm](types-5.md#sharedt) says.
 
 **Methods.** Those that change are only `push`, `pop`, `reverse`, `fill` and `sort`. The changed object is written before the point, so the call has no mark. The argument of a `push` or `fill` is stored, not changed, and has none either. Interfaces do not yet have methods of their own.
 

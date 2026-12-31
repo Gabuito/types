@@ -87,6 +87,7 @@ let slow = 0;
 let compared = 0; // operadores de textos trocados
 let printed = 0; // `print` de f64 trocados
 let named = 0; // nomes de funções predefinidas trocados
+let changed = 0; // funções predefinidas que o programa muda sem declarar, trocadas
 let labels = 0; // palavras com lugar próprio trocadas em funções raw
 let updated = 0; // `for` sem mudança, que ganhou uma
 let generic = 0; // comparações que parecem uma chamada genérica
@@ -209,6 +210,17 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
       text = next;
       named++;
     }
+    // Se o programa muda uma função predefinida que não declara, como em `free++`, o compilador diz só isso sobre o nome,
+    // e a semente acusa o primeiro uso dele como valor. Fora das chamadas, ele vira um nome que nenhum dos dois conhece, e
+    // a resposta continua tendo de ser a mesma.
+    while (isOld) {
+      const word = /: T0302 type_mismatch: (\w+)\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr)?.[1];
+      if (!word || !FUNCTIONS.includes(word)) break;
+      if (!spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 }).stderr.includes(`: T0201 unknown_name: \`${word}\` is not declared`)) break;
+      text = text.replace(new RegExp(`(?<![\\w.])${word}\\b(?!\\s*\\()`, "g"), "unknown$&");
+      writeFileSync(file, text, "latin1");
+      changed++;
+    }
     if (labelled !== null) {
       const [before, after] = [labelled, text].map((one) => {
         writeFileSync(file, one, "latin1");
@@ -256,5 +268,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${labels} rótulos, ${generic} chamadas genéricas, ${updated} \`for\` sem mudança e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${changed} mudadas sem declarar, ${labels} rótulos, ${generic} chamadas genéricas, ${updated} \`for\` sem mudança e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

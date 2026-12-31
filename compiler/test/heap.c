@@ -216,6 +216,9 @@ int main(int argc, char **argv) {
   DWORD place = 0; // ocupa os 64 primeiros lugares, para o runtime receber um dos outros
   while (place < 63) if ((place = TlsAlloc()) == TLS_OUT_OF_INDEXES) fail("TlsAlloc");
 #endif
+  // O Windows sorteia, em cada processo, lugares abaixo de 3 TB para o que não pede endereço. Aqui há algo em todo GB até
+  // 4 TB, a partir do segundo MB, e as áreas crescem do mesmo jeito.
+  for (u64 at = 1 << 20; at < 4ULL << 40; at += 1 << 30) VirtualAlloc((void *)at, 65536, MEM_RESERVE, PAGE_NOACCESS);
   enter(HEAP_START, (u64)((NT_TIB *)NtCurrentTeb())->StackBase, 0, 0); // escolhe o lugar do endereço em cada thread
 #ifdef LIBRARY
   if (*(u64 *)(region + D_TLS) < 64) fail("o runtime ficou com um dos 64 primeiros lugares");

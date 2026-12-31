@@ -335,7 +335,7 @@ An error is a class with `readonly` fields. The compiler knows which ones each f
 - An exported function declares its errors: `throws NotFound | ReadFailed`. In the others it can be left out, and is deduced. The same goes for effects: `uses fs.read, io.out`.
 - `catch (e)` contains one `switch (e.kind)` with every error that the block can throw, and no `default`. There is no `finally`, `e.message` or `instanceof`. Inside a `case`, `e` has the fields of that error.
 - To replace an error by another, catch the first in the function that calls and `throw new Other({ ... })` in the `case`.
-- Effects: `io.in io.out io.err os.args os.env fs.read fs.write process.run time.read time.sleep random.read net.connect net.listen`.
+- Effects: `io.in io.out io.err os.args os.env fs.read fs.write process.run time.read time.sleep random.read net.connect net.listen memory.collect memory.read`.
 
 ## Memory
 
@@ -433,6 +433,7 @@ export function main(): 0 | 1 uses io.out {
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
+- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: they are to collect at a known moment, such as after loading a large file, and to measure.
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.
 - `std/http`: `serve simulate matchPath queryValues findHeader header textResponse jsonResponse fileResponse sendRequest`.

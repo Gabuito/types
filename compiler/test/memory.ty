@@ -1,0 +1,273 @@
+// Um caso por nome, para memory.ts.
+import { matchPath, Request, Response, serve, ServerControl, textResponse } from "std/http";
+import { collectMemory, memoryStats } from "std/memory";
+import { listen, NetFailed } from "std/net";
+import { ProcessFailed, run } from "std/process";
+import { sleep } from "std/time";
+
+const MIB: u64 = 1048576;
+
+interface Item {
+  name: string;
+  next: Item | null;
+  values: u32[];
+}
+
+// Muitos objetos pequenos, vivos ao mesmo tempo, e o que sobra de cada vetor que cresceu.
+function build(size: u64): Item | null uses memory.read {
+  let first: Item | null = null;
+  while (memoryStats().usedBytes < size * MIB) {
+    for (let i: u32 = 0; i < 1000; i++) {
+      first = { name: `item ${i}`, next: first, values: [i, i + 1, i + 2] };
+    }
+  }
+  return first;
+}
+
+function count(first: Item | null): u32 {
+  let total: u32 = 0;
+  let at = first;
+  while (at !== null) {
+    total += at.values[2] - at.values[1];
+    at = at.next;
+  }
+  return total;
+}
+
+function show(name: string): void uses io.out, memory.read {
+  const now = memoryStats();
+  print(
+    `${name} live=${now.liveBytes} used=${now.usedBytes} area=${now.areaBytes} own=${now.ownBytes} process=${now.processBytes}`,
+  );
+}
+
+// Um pico que ninguém mais usa: com `seen`, uma coleta o viu ainda vivo.
+function peak(size: u64, seen: boolean): void uses io.out, memory.read, memory.collect {
+  const items = build(size);
+  if (seen) {
+    collectMemory();
+  }
+  show("peak");
+  if (count(items) === 0) {
+    print("nada");
+  }
+}
+
+interface Whole {
+  values: u8[];
+}
+
+// 120 vetores de 1 MiB, dois de cada três soltos depois: livres, mas em pedaços menores que a cópia de 40 MiB.
+function holes(): void uses io.out {
+  const whole: Whole = { values: new Array<u8>(40 * usize(MIB)).fill(7) };
+  const all: (u8[] | null)[] = [];
+  for (let i: u32 = 0; i < 120; i++) {
+    all.push(new Array<u8>(usize(MIB)).fill(1));
+  }
+  for (let i: usize = 0; i < all.length; i++) {
+    if (i % 3 !== 0) {
+      all[i] = null;
+    }
+  }
+  const other = copy whole;
+  print(`${other.values.length + whole.values.length + all.length}`);
+}
+
+function answer(
+  request: Request,
+  control: ServerControl,
+  ref cache: (Item | null)[],
+): Response uses io.out, memory.read, memory.collect {
+  if (matchPath("/peak", request.path) !== null) {
+    peak(300, false);
+  } else if (matchPath("/seen", request.path) !== null) {
+    peak(300, true);
+  } else if (matchPath("/cache", request.path) !== null) { // muito que fica vivo
+    cache.push(build(200));
+  } else if (matchPath("/little", request.path) !== null) { // 1 MiB que ninguém guarda
+    return textResponse(
+      200,
+      `${new Array<u8>(usize(MIB)).fill(1).length + usize(memoryStats().collections)}`,
+    );
+  } else if (matchPath("/count", request.path) !== null) {
+    return textResponse(200, `${memoryStats().collections}`);
+  } else if (request.path === "/stop") {
+    control.stop();
+  }
+  return textResponse(200, `${memoryStats().processBytes}`);
+}
+
+function server(): void
+  throws NetFailed
+  uses io.out, io.err, net.listen, memory.read, memory.collect {
+  const listener = try listen({ host: "127.0.0.1", port: 0 });
+  writeError(`port ${listener.port()}\n`);
+  const cache: (Item | null)[] = [];
+  try serve(listener, {}, (request, control) => answer(request, control, ref cache));
+}
+
+// Junta memória viva até não caber mais.
+function hoard(): void uses io.out, memory.read {
+  const parts: u64[][] = [];
+  while (true) {
+    parts.push(new Array<u64>(32768).fill(7));
+    if (parts.length % 64 === 0) {
+      print(`${memoryStats().areaBytes}`);
+    }
+  }
+}
+
+// Cria muito mais do que cabe, e não guarda nada.
+function churn(): void uses io.out, memory.read {
+  let total: u64 = 0;
+  let most: u64 = 0;
+  for (let i: u32 = 0; i < 20000; i++) {
+    const part = new Array<u64>(32768).fill(u64(i));
+    total += part[9] - u64(i) + 1;
+    most = Math.max(most, memoryStats().areaBytes);
+  }
+  print(`${total} ${most}`);
+}
+
+// A memória de alloc, até faltar: é um erro que o programa trata, e o resto segue.
+function manual(): void uses io.out {
+  let total: u64 = 0;
+  try {
+    total = try more(0);
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        break;
+    }
+  }
+  print("recusada");
+}
+
+function more(total: u64): u64 throws OutOfMemory uses io.out {
+  const part: own u8[] = try alloc<u8>(usize(4 * MIB));
+  part[total % 4096] = 1;
+  print(`${total + 4 * MIB}`);
+  return try more(total + 4 * MIB) + u64(part[0]);
+}
+
+// O que os números dizem antes e depois de criar, de coletar e de pedir memória a alloc.
+function stats(): void throws OutOfMemory uses io.out, memory.read, memory.collect {
+  const before = memoryStats();
+  const items = build(8);
+  const after = memoryStats();
+  collectMemory();
+  const seen = memoryStats();
+  const part: own u8[] = try alloc<u8>(usize(4 * MIB));
+  part[9] = 1;
+  const held = memoryStats();
+  free(part);
+  print(count(items) > 0 && after.usedBytes >= 8 * MIB && after.areaBytes >= after.usedBytes);
+  print(
+    before.collections === 0
+    && before.collectionTime === 0
+    && before.liveBytes === 0
+    && before.ownBytes === 0,
+  );
+  print(
+    seen.collections > after.collections
+    && seen.usedBytes - seen.liveBytes < 4096
+    && seen.liveBytes > 4 * MIB,
+  );
+  print(
+    seen.longestCollection > 0
+    && seen.longestCollection <= seen.collectionTime
+    && seen.collectionTime < 60_000_000_000,
+  );
+  print(
+    held.ownBytes - seen.ownBytes >= 4 * MIB
+    && held.areaBytes === seen.areaBytes
+    && memoryStats().ownBytes === seen.ownBytes,
+  );
+  print(seen.processBytes >= seen.usedBytes && seen.processBytes < 200 * MIB);
+}
+
+// O que esperar por um pedaço de `wait`, com um pico antes dele.
+function idle(
+  kind: string,
+  itself: string,
+  seen: boolean,
+): void
+  throws NetFailed | ProcessFailed | ReadFailed
+  uses io.in, io.out, io.err, process.run, time.sleep, net.listen, memory.read, memory.collect {
+  switch (kind) {
+    case "sleep":
+      peak(300, seen);
+      sleep(2000);
+      break;
+    case "run":
+      peak(300, seen);
+      const done = try run(itself, ["wait"], {});
+      print(done.code ?? 1);
+      break;
+    case "accept":
+      const listener = try listen({ host: "127.0.0.1", port: 0 });
+      peak(300, seen);
+      writeError(`port ${listener.port()}\n`);
+      const guest = try listener.accept();
+      show("end");
+      break;
+    case "line":
+      peak(300, seen);
+      writeError(`b\n`);
+      print((try readLine()) ?? "nada");
+      break;
+    default:
+      break;
+  }
+  show("end");
+}
+
+export function main(): void
+  uses io.in, io.out, io.err, os.args, process.run, time.sleep, net.listen, memory.read, memory.collect { // de todos os casos
+  const a = args();
+  try {
+    switch (a[0]) {
+      case "collect":
+        peak(300, a[1] === "seen");
+        collectMemory();
+        show("end");
+        break;
+      case "idle":
+        try idle(a[1], a[2], a[3] === "seen");
+        break;
+      case "stats":
+        try stats();
+        break;
+      case "wait":
+        sleep(2000);
+        break;
+      case "serve":
+        try server();
+        break;
+      case "holes":
+        holes();
+        break;
+      case "hoard":
+        hoard();
+        break;
+      case "churn":
+        churn();
+        break;
+      case "manual":
+        manual();
+        break;
+      default:
+        show("start");
+        break;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "NetFailed":
+      case "ProcessFailed":
+      case "ReadFailed":
+      case "OutOfMemory":
+        writeError(`${e.kind}\n`);
+        break;
+    }
+  }
+}

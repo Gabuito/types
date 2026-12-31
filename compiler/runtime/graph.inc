@@ -86,7 +86,7 @@ graph_copy:
         jnz     exhausted
         inc     ebp
         mov     qword [rbx+HP_STRESS], 0
-        call    gc_collect
+        call    gc_give.all             ; what is free in small pieces can be what is missing
         mov     rax, [rbx+HP_TRIGGER]
         mov     [rsp+8], rax
         mov     rax, -1

@@ -16,6 +16,31 @@
 %define OBJ_LEN     0
 %define OBJ_DATA    16
 
+; --- thread state ---
+; What each thread has of its own: these fields, at distances from the address that THREAD gives, and
+; its heap, HP_... in heap.inc, from that address on. Linux: fs points there, unless it belongs to a C
+; library, and then they are the thread variables of the executable, which end where fs points. The first
+; word there is its own address.
+%define TH_SIZE      0xe0
+%define HP_SIZE      0x580
+%define TH_HEAP      -8                 ; Linux: the address of the heap
+%define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
+                                        ; ArbitraryUserPointer of the thread: one instruction, and not a search for the
+                                        ; place that TlsAlloc gave. The system also writes there, as when it loads a
+                                        ; library, so who reads it checks that it is in the stack
+%define TH_THROWN    -24                ; the fields of the error on its way to a catch: see errors.ty
+%define TH_SITE      -32                ; where the program last called a function of std that can say that
+                                        ; it was called in the wrong way: file << 46 | line << 23 | column
+%define TH_DETAIL    -40                ; what the defect also says: a string, or 0
+%define TH_RETURN    -48                ; after a stack overflow, where the last call would return to, or 0:
+                                        ; it is at CALLER, as of any call of the runtime
+%define TH_FRAMES    -56                ; the list where frame_of looked last
+%define TH_FAILURE   -64                ; Windows: GetLastError after the last #call
+%define TH_FAULTED   -72                ; Windows: 1 after an access that is not valid
+%define TH_CHUNK     -80                ; small-block allocator: next free byte
+%define TH_CHUNKEND  -88
+%define TH_FREE      (-88 - 16*8)       ; free lists, one per size class (16 classes)
+
 ; --- data region ---
 %define OUTBUF_SIZE 0x10000
 
@@ -32,39 +57,31 @@
   %define %1 %2
 %endmacro
 
+; The state of the first thread. A thread that the program opens gets its own from heap_new.
+field D_STATE,     0x000, TH_SIZE + HP_SIZE
+%define D_THREAD   (D_STATE + TH_SIZE)
 field D_ARGS,      0x820, 8            ; Linux: argc and argv; 0 = no arguments
 field D_OUTLEN,    0x828, 8            ; bytes waiting in the output buffer
 field D_LIVE,      0x830, 8            ; bytes of elements currently allocated
 field D_PEAK,      0x838, 8
 field D_COUNT,     0x840, 8            ; calls to alloc
 field D_FAILAT,    0x848, 8            ; allocation that must fail (0 = none)
-field D_CHUNK,     0x850, 8            ; small-block allocator: next free byte
-field D_CHUNKEND,  0x858, 8
+field D_HELD,      0x850, 8            ; bytes that alloc and the heaps of all the threads have from the system
+field D_MOST,      0x858, 8            ; and how many they can have, or 0 if nobody looked: see claim
 field D_TLS,       0x868, 8            ; Windows: place of TlsAlloc where each thread keeps the address
-                                       ; of its heap. Linux: 1 = fs belongs to the C library
-field D_FREE,      0x880, 16*8         ; free lists, one per size class (16 classes)
+                                       ; of its state. Linux: 1 = fs belongs to the C library
 field D_ENV,       0x900, 8            ; Linux: environment
 field D_INBUF,     0x908, 8            ; input read before it was asked for: a u8 array,
 field D_INPOS,     0x910, 8            ; what was used of it,
 field D_INEND,     0x918, 8            ; and what there is
 field D_PIPE,      0x920, 8            ; Linux: what SIGPIPE did when the program started
-field D_FAILURE,   0x928, 8            ; Windows: GetLastError after the last #call
 field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
-field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see errors.ty
 field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
-field D_CALLER,    0x990, 8            ; rsp when the program last called the runtime
-field D_FAULTED,   0x998, 8            ; Windows: 1 after an access that is not valid
-field D_SITE,      0x9a0, 8            ; where the program last called a function of std that can say that
-                                       ; it was called in the wrong way: file << 46 | line << 23 | column
-field D_DETAIL,    0x9a8, 8            ; what the defect also says: a string, or 0
 field D_EAGER,     0x9b0, 8            ; 1 = each line that the program writes goes out at once
 field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
 field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
-field D_RETURN,    0x9c8, 8            ; after a stack overflow, where the last call would return to, or 0:
-                                       ; it is at D_CALLER, as of any call of the runtime
 field D_UNIT,      0x9d0, 8            ; types run --watch: the table of the functions, or 0: see live.inc
 field D_ACTIVE,    0x9d8, 8            ; and how many calls of each one did not return, 4 bytes each
-field D_FRAMES,    0x9e0, 8            ; the list where frame_of looked last
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported
@@ -73,7 +90,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
 ; needs to know about the runtime. In a program the imports are there.
 %define IMPORTS_AT   0x000      ; import directory, one entry for each library and a blank one
-%define IAT_AT       0x078      ; addresses, which the system fills in: for each library, those of
+%define IAT_AT       0x068      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0xc00
@@ -92,6 +109,8 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define C_ACTIVE     0xc60      ; q: bytes for the counts of D_ACTIVE
 %define C_WIRE       0xc68      ; q: where the compiler asks
 %define C_ANSWER     0xc70      ; q: Windows: where it waits for the answer
+; For any program:
+%define C_CLOCK      0xc78      ; q: offset from text of PART_STATS, 0 = nobody asks how long the collections take
 %define C_FIXED      0xc80      ; from here on, the constants of the runtime
 
 ; The plan: double words.
@@ -111,16 +130,18 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_INPUT   2
 %define PART_ENV     3          ; environment variables, for --debug-alloc
 %define PART_MANAGED 4
-%define PART_COPY    5          ; copy
-%define PART_HASH    6          ; keys of Map and Set
-%define PART_SYSTEM  7          ; what the library and the compiler use to ask the system for something
-%define PART_STOP    8          ; asked to end, for serve
-%define PART_HOST    9          ; table of the host functions, and those that write
-%define PART_ARGS    10
-%define PART_FILES   11
-%define PART_RUN     12         ; needs FILES and MEMORY
-%define PART_LIVE    13         ; for types run --watch; needs MEMORY
-%define PARTS        14
+%define PART_WAIT    5          ; to collect because the program asks or is about to wait; needs MANAGED
+%define PART_COPY    6          ; copy
+%define PART_HASH    7          ; keys of Map and Set
+%define PART_SYSTEM  8          ; what the library and the compiler use to ask the system for something
+%define PART_STOP    9          ; asked to end, for serve
+%define PART_HOST    10          ; table of the host functions, and those that write
+%define PART_ARGS    11
+%define PART_FILES   12
+%define PART_RUN     13         ; needs FILES and MEMORY
+%define PART_STATS   14         ; for memoryStats
+%define PART_LIVE    15         ; for types run --watch; needs MEMORY
+%define PARTS        16
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0
@@ -130,7 +151,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define I_VirtualAlloc      4
 %define I_VirtualFree       5
 %define I_CloseHandle       6
-%define I_GetEnvA           7
+%define I_CreateThread      7       ; this one and the last two from kernel32.dll are for types run --watch
 %define I_GetFileSizeEx     8
 %define I_CreateFileW       9
 %define I_GetFileType       10
@@ -178,17 +199,17 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define I_FullPath          51
 %define I_SetStopHandler    52
 %define I_ReOpen            53
-%define I_KERNEL            54      ; those before are from kernel32.dll
-%define I_GenRandom         54      ; bcrypt.dll
-%define I_SECURITY          55      ; those from here on are from advapi32.dll
-%define I_GetSecurity       55
-%define I_SetSecurity       56
-; From 57 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
+%define I_QueryJob          54
+%define I_ProcessMemory     55
+%define I_CreateMapping     56
+%define I_MapView           57
+%define I_KERNEL            58      ; those before are from kernel32.dll
+%define I_GenRandom         58      ; bcrypt.dll
+%define I_SECURITY          59      ; those from here on are from advapi32.dll
+%define I_GetSecurity       59
+%define I_SetSecurity       60
+; From 61 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
 ; a program that imports all the others does not have them for that.
-; These, only for types run --watch, are from kernel32.dll again.
-%define I_CreateThread      78
-%define I_CreateMapping     79
-%define I_MapView           80
 ; Where the address of each is in a program that imports them all. The compiler puts there the right one.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL) + ((i) >= I_SECURITY)))
 
@@ -209,14 +230,15 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define RT_U2F        0xc0      ; unsigned rax to xmm0
 %define RT_DEFECT     0xd0      ; eax = kind, edx = line, ecx = column; does not return
 %define RT_READ_ALL   0xe0      ; the same, but -2 if something was left in the input
-%define RT_ENTRIES    15
+%define RT_THREAD     0xf0      ; Windows: rcx = the state of this thread. Changes nothing else
+%define RT_ENTRIES    16
 
 ; host functions: ENTRY_SIZE bytes apart. Arguments and result follow the convention of Types functions,
 ; but a failure returns any nonzero edx.
 %define HOST_ENTRIES  5
 ; the entries of managed.inc
 %define MANAGED_CODE       19
-%define MANAGED_FUNCTIONS  44
+%define MANAGED_FUNCTIONS  48
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then
 %define RESOURCE_HANDLE    24

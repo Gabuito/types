@@ -1,7 +1,7 @@
 // What std/net and std/http ask to Linux. net-windows.ty has the same functions.
 import { isName, numbersOf, placeAt, sizeOf } from "std/internal/address";
 import {
-  addressOf, CLOSED, DENIED, failed, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE,
+  addressOf, CLOSED, DENIED, failed, IDLE, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE,
   withCode, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
@@ -87,6 +87,7 @@ function setOption(socket: u64, level: u64, option: u64): void {
 // refuse to wait, and who asks again and again would never stop: that is the other failure.
 export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
   const entry = zeros(8);
+  let isLoose: boolean = #isLoose();
   // The system reads and writes in an array that is alive, with the size that it is given.
   raw {
     while (true) {
@@ -100,9 +101,14 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
         }
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
-      const count: u64 = #call(CALL_POLL, addressOf(entry), 1, ms, 0, 0, 0);
+      isLoose = isLoose && ms > IDLE;
+      const count: u64 = #call(CALL_POLL, addressOf(entry), 1, isLoose ? IDLE : ms, 0, 0, 0);
       if (count === 1) {
         return 0;
+      }
+      if (count === 0 && isLoose) {
+        #settle();
+        isLoose = false;
       }
       if (count !== 0 && count !== INTERRUPTED) {
         return answerOf(count);
@@ -241,11 +247,16 @@ export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u6
 }
 
 // How many of them have something to do, after waiting up to so many milliseconds, or for as long
-// as it takes if it is NOTHING. numberAt says which ones.
+// as it takes if it is NOTHING. numberAt says which ones. It can also be none, and sooner, after giving memory back.
 export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
+  const isLoose = ms > IDLE && #isLoose();
+  const now = isLoose ? IDLE : ms === NOTHING ? ms : Math.min(ms, 0x7fffffff);
   // The system writes to an array no more than the events that fit in it.
   raw {
-    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), ms === NOTHING ? ms : Math.min(ms, 0x7fffffff), 0, 0);
+    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), now, 0, 0);
+    if (count === 0 && isLoose) {
+      #settle();
+    }
     if (failed(answerOf(count))) {
       return 0;
     }

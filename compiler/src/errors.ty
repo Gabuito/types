@@ -22,6 +22,7 @@ import {
   TR_INTERFACE,
   TR_UNION,
   W_KIND,
+  RT_THREAD,
 } from "./defs.ty";
 import {
   RAX,
@@ -51,7 +52,7 @@ import {
   storeSymbol,
   throwLabel,
 } from "./generate.ty";
-import { DATA_SIZE, THROWN_AT } from "./image.ty";
+import { THROWN_BEFORE } from "./image.ty";
 import { nameBefore } from "./main.ty";
 import { made } from "./members.ty";
 import { Limit, Rejected, globalSymbol, rejectNode, relate } from "./memory.ty";
@@ -64,7 +65,7 @@ import { appendCase, singleLiteral } from "./types.ty";
 // ================================================================ errors with fields
 // Inside a case, the name in catch is a variable with the type of a union of all the errors of the
 // program, where only those of the case are possible. The tag of each error is its number. One
-// with fields is an object that throw leaves in THROWN_AT, where nothing is collected before it
+// with fields is an object that throw leaves in TH_THROWN, where nothing is collected before it
 // is caught; one without fields is a constant.
 
 // After the parser: gives the errors their tags, and makes the union if some catch needs it.
@@ -358,15 +359,26 @@ export function hasObject(m: Compiler, error: u64, name: u64): boolean {
   return symbol !== null && symbol.kind === SY_ERROR && symbol.error === error && symbol.type !== 0;
 }
 
-// rax to THROWN_AT, or the opposite.
+// rcx = the state of this thread, on Windows. It changes nothing else.
+export function emitThread(ref m: Compiler, c: ref u8[]): void {
+  emit1(ref m, ref c, 0xe8);
+  emit32(ref m, ref c, distance(m.pos + 4, RT_THREAD));
+}
+
+// rax to TH_THROWN, or the opposite. On Windows it changes rcx.
 export function moveThrown(ref m: Compiler, c: ref u8[], operation: u64): void {
-  emit3(ref m, ref c, 0x48, u8(operation), 0x05); // mov [rip + there], rax
-  const site: u64 = m.pos;
-  emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - THROWN_AT, 0));
+  if (m.windows === 1) {
+    emitThread(ref m, ref c);
+    emit3(ref m, ref c, 0x48, u8(operation), 0x81); // mov [rcx + there], rax
+  } else {
+    emit1(ref m, ref c, 0x64); // mov [fs:there], rax
+    emit4(ref m, ref c, 0x48, u8(operation), 0x04, 0x25);
+  }
+  emit32(ref m, ref c, distance(THROWN_BEFORE, 0));
 }
 
 // The error that a `catch` without `switch` received waits in the frame: its number in edx, and
-// what is in THROWN_AT, which only matters if this error has fields.
+// what is in TH_THROWN, which only matters if this error has fields.
 export function keepCaught(ref m: Compiler, c: ref u8[], ref symbol: Symbol): void {
   const slot: u64 = newSlots(ref m, 2);
   symbol.slot = slot;

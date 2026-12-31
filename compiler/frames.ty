@@ -6,7 +6,8 @@
 // with two different stacks stops the build. The assembly follows these rules, so that nothing has to
 // be written by hand:
 // - a routine that aligns rsp keeps in a register where it was, with `mov rbp, rsp`;
-// - those that end the process start with `mov rbp, [D(D_CALLER)]`, where the program called;
+// - those that end the process start with ENDING, which puts in rbp where the program called;
+// - what keeps rsp when an entry is called is the first thing that it does;
 // - what is stored in [x] with `mov [x], rsp` comes back with `mov rsp, [x]`.
 
 interface Stack {
@@ -66,7 +67,8 @@ function isLabel(text: string): boolean {
   if (text === "") return false;
   for (let i: usize = 0; i < text.length; i++) {
     const c = text[i];
-    if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "_" || c === ".")) return false;
+    if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "_" || c === "." || c === "@"))
+      return false;
   }
   return true;
 }
@@ -211,6 +213,11 @@ function lost(stack: Stack): Stack {
   return { ...stack, parts, known: false };
 }
 
+// What ENDING starts with.
+function isEnding(line: Line, caller: string): boolean {
+  return line.op === "mov" && line.to === "rbp" && line.from === caller;
+}
+
 function step(
   line: Line,
   caller: string,
@@ -288,7 +295,7 @@ function step(
       changed: withRegister(stack.changed, wholeOf(to)),
     };
   }
-  if (op === "mov" && to === "rbp" && from === caller) {
+  if (isEnding(line, caller)) {
     return { parts: [], known: false, base: "rbp", depth: 0, changed: [...KEPT], last: false };
   }
   let after: Stack = stack;
@@ -307,7 +314,8 @@ function step(
 // The stack at each line, or null where nothing arrives.
 function follow(listing: Listing): (Stack | null)[] throws Wrong {
   const { lines, labels } = listing;
-  const caller = lines[0].to; // the first thing that an entry does is to keep rsp there
+  // Entries keep rsp there first. The others only jump.
+  const caller = lines.find((line) => line.op === "mov" && line.from === "rsp")!.to;
   const found = new Array<Stack | null>(lines.length).fill(null);
   const held = new Map<string, Stack>();
   const next: usize[] = [];
@@ -320,8 +328,7 @@ function follow(listing: Listing): (Stack | null)[] throws Wrong {
       return;
     }
     if (keyOf(old) !== keyOf(stack)) {
-      const isEnd = line.op === "mov" && line.to === "rbp" && line.from === caller;
-      if (!isEnd)
+      if (!isEnding(line, caller))
         throw new Wrong({
           line: `${line.scope}: ${line.source}`,
           why: `${keyOf(old)} and ${keyOf(stack)}`,
@@ -357,10 +364,9 @@ function follow(listing: Listing): (Stack | null)[] throws Wrong {
       && name !== "blob"
       && labels.has(fullName(name, line.scope))
     ) try arrive(try placeOf(line, name), empty);
-    if (line.op === "mov" && line.from === "rsp" && line.to === caller) {
-      const last = isLinux && (lines[i + 1].to === "start" || lines[i + 1].to === "run");
-      try arrive(i, { ...empty, last });
-    }
+    if (line.op === "mov" && line.from === "rsp" && line.to === caller) try arrive(i, empty);
+    if (line.op === "jmp" && ["start", "run", "heap_new", "thread_state.program"].includes(line.to))
+      try arrive(i, { ...empty, last: isLinux && (line.to === "start" || line.to === "run") });
   }
   const late: usize[] = []; // what takes an rsp that is not known yet
   while (true) {

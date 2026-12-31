@@ -4,16 +4,29 @@ read_env:
 %if WINDOWS
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 64
+        sub     rsp, 32 + 128
         and     rsp, -16
-        mov     rcx, rdx
-        lea     rdx, [rbp-32]
+        lea     rcx, [rbp-128]          ; the name in UTF-16, which has less than 32 letters
+        xor     eax, eax
+.wide:  mov     r8b, [rdx+rax]
+        mov     [rcx+rax*2], r8b
+        mov     byte [rcx+rax*2+1], 0
+        inc     eax
+        test    r8b, r8b
+        jnz     .wide
+        lea     rdx, [rbp-64]
         mov     r8d, 32
-        SYSTEM  GetEnvA
-        lea     rsi, [rbp-32]
+        SYSTEM  GetEnvW
+        lea     rsi, [rbp-64]           ; and the value as bytes again: only digits matter
         dec     eax
         cmp     eax, 31
         jae     .none
+        xor     ecx, ecx
+.byte:  mov     al, [rsi+rcx*2]
+        mov     [rsi+rcx], al
+        inc     ecx
+        cmp     ecx, 32
+        jb      .byte
         call    .parse
         leave
         ret

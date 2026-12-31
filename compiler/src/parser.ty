@@ -191,6 +191,8 @@ import {
   USES_RUN,
   USES_SLEEP,
   USES_SSE42,
+  USES_COLLECT,
+  USES_MEMORY,
   USES_TIME,
   USES_WRITE,
   W_ALLOC,
@@ -209,6 +211,7 @@ import {
   W_LISTEN,
   W_MAIN,
   W_MAP_TYPE,
+  W_COLLECT,
   W_MEMORY,
   W_NET,
   W_OF,
@@ -1314,6 +1317,9 @@ export function effectOf(group: u64, name: u64): u64 {
   }
   if (group === W_NET) {
     return name === W_CONNECT ? USES_CONNECT : name === W_LISTEN ? USES_LISTEN : 0;
+  }
+  if (group === W_MEMORY) {
+    return name === W_COLLECT ? USES_COLLECT : name === W_READ ? USES_MEMORY : 0;
   }
   return group === W_PROCESS && name === W_RUN ? USES_RUN : 0;
 }

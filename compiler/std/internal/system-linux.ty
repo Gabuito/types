@@ -1,6 +1,6 @@
 // What the other modules of std ask to Linux. system-windows.ty has the same functions.
 import {
-  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, Inside, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
+  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, IDLE, Inside, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
   isFailure, NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, OUTSIDE, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_PRIVATE,
   TO_READ, withCode, word16, word32, word64, zeros,
 } from "std/internal/bytes";
@@ -33,8 +33,16 @@ export function steady(): u64 {
   return word64(time, 0) * 1_000_000_000 + word64(time, 8);
 }
 
-export function pause(ms: u32): void uses memory.raw {
-  const end = steady() + u64(ms) * 1_000_000;
+export function pause(ms: u32): void {
+  const start = steady();
+  if (u64(ms) > IDLE && #isLoose()) {
+    pauseUntil(start + IDLE * 1_000_000);
+    #settle();
+  }
+  pauseUntil(start + u64(ms) * 1_000_000);
+}
+
+function pauseUntil(end: u64): void uses memory.raw {
   const time = zeros(16);
   const seconds = end / 1_000_000_000;
   const rest = end % 1_000_000_000;
@@ -66,6 +74,28 @@ export function drawBytes(text: string): boolean uses memory.raw {
     }
   }
   return true;
+}
+
+// Bytes that the system counts for this process.
+export function processMemory(): u64 uses memory.raw {
+  const file = askPath(CALL_OPEN, "/proc/self/statm", NOT_INHERITED, 0);
+  if (failed(file)) {
+    return 0;
+  }
+  const text = zeros(128); // in pages: all the addresses, those in memory and others
+  const count = ask(CALL_READ, file, addressOf(text), 127);
+  // The call gets the number of a file, not an address.
+  raw {
+    #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
+  }
+  if (failed(count)) {
+    return 0;
+  }
+  let pages: u64 = 0;
+  for (let i = (text.indexOf(32) ?? 126) + 1; text[i] >= 48; i++) {
+    pages = pages * 10 + u64(text[i] - 48);
+  }
+  return pages * 4096;
 }
 
 export function variable(name: string): string | null uses memory.raw {

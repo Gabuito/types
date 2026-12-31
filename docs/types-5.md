@@ -3,7 +3,7 @@
 Types-5 adds to [Types-4](types-4.md) system threads managed by the code, `async` and `await`, values shared between threads without a data race, control of the managed memory, and an HTTP server with several threads. This document sets the rules and only says what changes. What it does not mention stays as in Types-4, [Types-3](types-3.md), [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-5.md](resumo-types-5.md).
-- **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), for the only thread that a program has today. Nothing else here is. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the six documents is refused, never accepted with another meaning.
 - A valid Types-4 program is a valid Types-5 program with the same result, except for what [section 13](#13-compatibility) lists.
 
@@ -88,7 +88,7 @@ What **crosses** from one area to another:
 | Literal given to | Captures | Gives back |
 | --- | --- | --- |
 | `spawn`, common | What crosses, never a `let` that is assigned after its declaration | What crosses, or `copy x` |
-| `spawn`, `async` | Anything, as a common literal, and `own`, which moves | Anything |
+| `spawn`, `async` | Anything, as a common literal, and `own`, which moves | Anything, except an [`own FileWriter`](#a-file-that-is-being-written) |
 | `region` | What crosses, except `own`; an outer managed value only inside `copy` | Any value that `copy` accepts |
 | `lock`, `repair` | What crosses, except `own`; an outer managed value only inside `copy` | What crosses, or `copy x` |
 | `update` | Scalars | A scalar |
@@ -121,9 +121,9 @@ The function given to `lock`, `repair`, `scope` and `tasks.spawn` can also retur
 
 The function given to `lock`, `repair`, `scope` and `tasks.spawn` can return an `own`, which moves to who called:
 
-- from `scope`, any `own`, because its body runs in the same thread;
+- from `scope`, any `own`, because its body runs in the same thread. If a task throws, or the caller is cancelled, after the body returned it, nobody gets it, and the `scope` frees it before it ends. An `own FileWriter` then closes without writing the rest, as when an error leaves a function;
 - from `lock` and `repair`, an `own` that `f` created. That of a `Mutex<own T[]>` stays there, because `f` only has a `ref` to it: to take the content out, copy it to a new one. An `own FileWriter` is `T0323`;
-- from `tasks.spawn`, any `own` except [`FileWriter`](#a-file-that-is-being-written), which `join` gives once. If nobody joins the task, it is freed at the end of the `scope`.
+- from `tasks.spawn`, any `own` except [`FileWriter`](#a-file-that-is-being-written), which `join` gives once. If no `join` got it, also because the task was cancelled after it ended, it is freed once, at the end of the `scope`.
 
 As with nothing, only `std` has this.
 
@@ -373,11 +373,16 @@ The task keeps its own stack while it waits, so `await` is allowed at any depth 
 
 ### Giving memory back
 
-After a collection, the free blocks above the larger of 4 MiB and the bytes still alive go back to the system. A thread that is about to wait, and whose area is more than twice what was alive at the last collection plus 16 MiB, collects before it waits, if the wait takes more than one second. So a server that had a peak and then has no requests also gives the memory back.
+After a collection, the free blocks above the larger of 4 MiB and the bytes still alive go back to the system. A thread that waits for more than one second, with an area above 16 MiB, collects then, once in that wait, if one of these is true:
+
+- since the last time that it did this, it received at least a quarter of what was alive at the last collection, and at least 1 MiB;
+- the area is more than twice what was alive at the last collection plus 16 MiB, and since then it received at least 8 MiB.
+
+So a server that had a peak and then has no requests also gives the memory back, even if a collection had found the peak alive. That is also why a wait right after `collectMemory` can collect once more: what it found alive may not be any more. A thread that received nothing since then does not collect again, however many times it waits. And a server with a large cache and few requests does not look at all of the cache in each wait: with 200 MiB alive, only after another 50 MiB. On Windows, waiting for the standard input does not count.
 
 ### The limit of the process
 
-The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. Near it, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
+The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. The first 4 MiB are never refused. Near it, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
 
 ### Generations
 

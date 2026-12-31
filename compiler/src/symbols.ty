@@ -397,16 +397,25 @@ function windowsEntries(
 ): u8[] {
   const text: u64 = PE_CONST + TEXT_AT;
   const out: u8[] = [];
-  for (let i: usize = 0; i < SHAPES_WINDOWS.length; i++) {
-    shapes.push(SHAPES_WINDOWS[i]);
-  }
+  fill(ref shapes, 4, 0);
+  addBytes(ref shapes, "\x01\0\0\0"); // nothing
   push32(ref out, text); // the pieces of the runtime are part of this one
   push32(ref out, text + pieces[0].address);
   push32(ref out, 0);
+  const placed = new Map<usize, usize>(); // only the shapes of the parts that are in the program
   for (const piece of pieces) {
+    let place = placed.get(piece.shape);
+    if (place === null) {
+      place = shapes.length;
+      const size: usize = 16 + (usize(SHAPES_WINDOWS[piece.shape + 2]) + 1) / 2 * 4;
+      for (let i: usize = 0; i < size; i++) {
+        shapes.push(SHAPES_WINDOWS[piece.shape + i]);
+      }
+      placed.set(piece.shape, place);
+    }
     push32(ref out, text + piece.address);
     push32(ref out, text + piece.end);
-    push32(ref out, u64(piece.shape));
+    push32(ref out, u64(place));
   }
   const known = new Map<u64, u64>(); // the functions with the same stack share its shape
   for (const f of functions) {
@@ -468,6 +477,8 @@ function windowsShape(ref out: u8[], f: Func, start: u64): void {
   fill(ref out, 4, 0);
 }
 
+const CHAINED: u8 = 0x21; // UNWIND_INFO of a piece of the runtime: it is part of another function
+
 // Both together, with the addresses of .xdata. Those of the runtime also say, at the end, which is
 // the function that they are part of.
 function placeEntries(entries: readonly u8[], xdata: u64, shapes: readonly u8[]): u8[] {
@@ -477,7 +488,7 @@ function placeEntries(entries: readonly u8[], xdata: u64, shapes: readonly u8[])
   }
   const all = [...shapes];
   let at: usize = 4; // the first one has nothing
-  while (at < SHAPES_WINDOWS.length) {
+  while (at < shapes.length && shapes[at] === CHAINED) {
     at += 4 + (usize(shapes[at + 2]) + 1) / 2 * 4;
     set32(ref all, at, word32(entries, 0));
     set32(ref all, at + 4, word32(entries, 4));

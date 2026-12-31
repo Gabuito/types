@@ -48,9 +48,9 @@ consts:
         dd      section..sites.start, (sites_end - sites) / 4
         dd      host - blob, managed - blob
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
-        dd      part_managed - blob, part_copy - blob, part_hash - blob, part_system - blob
-        dd      part_stop - blob, part_host - blob, part_args - blob, part_files - blob
-        dd      part_run - blob, part_live - blob
+        dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
+        dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
+        dd      part_files - blob, part_run - blob, part_stats - blob, part_live - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -60,14 +60,63 @@ sites:
 blob:
 part_base:
 ; An entry of a part that the program does not have leads nowhere: nothing in it calls that.
+%if WINDOWS
+%define CALLER       gs:0x28
+%else
+%define CALLER       fs:TH_CALLER
+%endif
+
 ; The program calls the runtime through these, which keep where: see overflow.inc.
 %macro ENTRY 1
         align   ENTRY_SIZE, db 0xcc
-        mov     [D(D_CALLER)], rsp
+        mov     [CALLER], rsp
         jmp     near %1
 %endmacro
-        ENTRY   start
-        ENTRY   run
+; Those for a thread that has no state yet.
+%macro FIRST_ENTRY 1
+        align   ENTRY_SIZE, db 0xcc
+        jmp     near %1
+%endmacro
+
+; The state of this thread, to a register: any on Linux, and r10 on Windows, where it changes only that one.
+; A single field on Linux can also be reached as [fs:TH_...].
+%macro THREAD 1
+  %if WINDOWS
+        call    thread_state
+    %ifnidn %1, r10
+        mov     %1, r10
+    %endif
+  %else
+        mov     %1, [fs:0]
+  %endif
+%endmacro
+; The heap of this thread, to a register. On Linux its address is in the last word of the thread
+; variables of the executable, which end where fs points: a C library in the same process keeps
+; its own data from there on. On Windows it is in the place that TlsAlloc gave.
+; For the places after the first 64, HEAP_FAR has the rest, at label %2, and returns to %3.
+%macro HEAP 3
+  %if WINDOWS
+        mov     %1, [D(D_TLS)]
+        cmp     %1, 64
+        jae     %2
+        mov     %1, [gs:%1*8+0x1480]    ; TlsSlots
+%3:
+  %else
+        mov     %1, [fs:TH_HEAP]
+  %endif
+%endmacro
+
+%macro HEAP_FAR 3                       ; the same arguments, outside the usual path
+  %if WINDOWS
+%2:     shl     %1, 3
+        add     %1, [gs:0x1780]         ; TlsExpansionSlots
+        mov     %1, [%1-64*8]
+        jmp     %3
+  %endif
+%endmacro
+
+        FIRST_ENTRY start
+        FIRST_ENTRY run
         align   ENTRY_SIZE, db 0xcc
 entries:                                ; gdb stops at the routine where the process starts
         ENTRY   write_i64
@@ -84,14 +133,44 @@ entries:                                ; gdb stops at the routine where the pro
         ENTRY   defect
         ENTRY   read_all
         align   ENTRY_SIZE, db 0xcc
+%if WINDOWS
+        jmp     near thread_state.program
+%else
+        times   ENTRY_SIZE db 0xcc
+%endif
+        align   ENTRY_SIZE, db 0xcc
         SIZED   blob, RT_ENTRIES*ENTRY_SIZE
 
 ; What ends the process starts with this, from any place. Who looks at the stack knows by rbp what
 ; the program was doing: see frames.ty.
 %macro ENDING 0
-        mov     rbp, [D(D_CALLER)]
+        mov     rbp, [CALLER]
         and     rsp, -16
 %endmacro
+
+%if WINDOWS
+; %1 = the state of this thread, which is in the place that TlsAlloc gave.
+%macro STATE 1
+        mov     %1, [D(D_TLS)]
+        cmp     %1, 64
+        jae     %%far
+        mov     %1, [gs:%1*8+0x1480]    ; TlsSlots
+        jmp     %%got
+%%far:  shl     %1, 3
+        add     %1, [gs:0x1780]         ; TlsExpansionSlots
+        mov     %1, [%1-64*8]
+%%got:
+%endmacro
+
+; Each changes only one register: r10, for the runtime, and rcx, for the program, which can have values
+; in r8 to r11.
+thread_state:
+        STATE   r10
+        ret
+.program:
+        STATE   rcx
+        ret
+%endif
 
 ; ---------------------------------------------------------------- start and exit
 
@@ -104,6 +183,13 @@ start:
 run:
 %if WINDOWS == 0
         mov     [D(D_ENV)], rsi
+        lea     rsi, [D(D_THREAD)]
+        mov     [rsi], rsi
+        mov     edi, 0x1002             ; ARCH_SET_FS
+        mov     eax, 158                ; arch_prctl
+        syscall
+        lea     rax, [rsp]              ; not as an entry does: see frames.ty
+        mov     [CALLER], rax
         mov     eax, 1                  ; SIG_IGN: writing to a closed pipe is an error like others
         call    pipe_signal
         mov     [D(D_PIPE)], rax
@@ -115,6 +201,20 @@ run:
         and     rsp, -16
 %else
         sub     rsp, 56                 ; to a multiple of 16, as when the program calls
+        SYSTEM  TlsAlloc
+        mov     [D(D_TLS)], rax
+        mov     ecx, eax
+        lea     rax, [rsp]              ; not as an entry does: see frames.ty
+        mov     [CALLER], rax
+        lea     rdx, [D(D_THREAD)]
+        mov     [rdx], rdx
+        SYSTEM  TlsSetValue
+        test    eax, eax                ; also when there was no place
+        jnz     .state
+        mov     ebx, EXIT_EXHAUSTED
+        call    quit
+        ud2
+.state:
         mov     ecx, 1
         lea     rdx, [on_exception]
         SYSTEM  AddHandler
@@ -151,7 +251,7 @@ run:
         call    rax                     ; main returns the exit code in eax
         mov     ebx, eax
         lea     rax, [rsp-8]            ; if this fails, who called is this
-        mov     [D(D_CALLER)], rax
+        mov     [CALLER], rax
         call    flush
         cmp     qword [C(C_DEBUG)], 0
         je      .quit
@@ -268,7 +368,8 @@ defect:
         mov     edx, r12d
         mov     ecx, r13d
         call    err_place
-        mov     r12, [D(D_DETAIL)]
+        THREAD  r10
+        mov     r12, [r10+TH_DETAIL]
         test    r12, r12
         jz      .end
         lea     rsi, [s_then]
@@ -569,6 +670,8 @@ u64_digits:
 %include "env.inc"
         PART    managed
 %include "managed.inc"
+        PART    wait
+%include "wait.inc"
         PART    copy
 %include "graph.inc"
         PART    hash
@@ -579,6 +682,8 @@ u64_digits:
 %include "stop.inc"
         PART    host
 %include "host.inc"
+        PART    stats
+%include "stats.inc"
 %include "live.inc"
 text_end:
 

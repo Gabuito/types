@@ -198,10 +198,10 @@ Two tasks never change the same memory without synchronization, because the comp
 export function parallelSum(values: Shared<u64[]>, workers: usize): u64
   throws ThreadFailed uses thread.start {
   const total = new Atomic<u64>(0);
-  try scope((tasks) => {
+  try scope((ref tasks) => {
     for (const part of values.split(workers)) {
       try tasks.spawn(() => {
-        const partial = sum(part);
+        const partial = sum(part.read());
         total.update((current) => current + partial);
       });
     }
@@ -215,17 +215,17 @@ export function parallelSum(values: Shared<u64[]>, workers: usize): u64
 | `own T` | The ownership changes thread; the origin loses access |
 | `Shared<T>` | Immutable as a whole. It is only born from a `region` or from a copy. Freed when the last thread lets it go |
 | `Atomic<T>` | A scalar that several threads change |
-| `Mutex<T>` | Any other data that several threads change: a copied `string`, `struct`, `own` and `Shared` |
+| `Mutex<T>` | Any other data that several threads change, also managed objects, which live in an area of its own |
 | `Channel<T>` | A queue of values from one thread to another: scalars and what a `Mutex` takes |
-| Common managed object | Does not cross; it must be copied or created in a `region` |
+| Common managed object | Does not cross; it must be copied, with `copy` written, or created in a `region` |
 
 `region(() => parse(file))` creates the objects in an area of its own and returns a `Shared<T>`. The whole area is frozen without a copy, can contain cycles and is freed at once. It is what allows several threads to read the same tree of a compiler.
 
-- **System threads, managed by the code:** quantity, cores, priority, waiting, cancellation and ending are chosen by the program. The details are in the [plan](plano.md#types-5-concurrency-and-network).
+- **System threads, managed by the code:** quantity, cores, priority, waiting, cancellation and ending are chosen by the program. The rules are in [`types-5.md`](types-5.md).
 - **Collector per thread:** each thread has its own managed area. A collection does not pause the others.
 - **`async` and `await`:** written as in TypeScript. In the same thread, the change of task only happens at an `await`. An `async` call without `await` is refused, and two things at the same time are always two tasks of a `scope`.
 - **Tasks with an owner:** none survives its `scope`. If one fails, the others are cancelled and the error goes up.
-- **Atomics:** orders `relaxed`, `acquire`, `release` and `seqCst`, with the same meaning as in C++20. The default is `seqCst`.
+- **Atomics:** orders `relaxed`, `acquire`, `release` and `seqCst`, with the same meaning as in C++20. The default is `seqCst`, the only one in Types-5.
 - **Interrupts:** in the `kernel` profile, a function with `uses cpu.interrupt` only accesses atomics and locks made for interrupts. It cannot call anything that declares `uses time.sleep`, such as an allocation that waits for memory.
 - **Deadlock:** `Mutex<T, level>` forces locks to be taken in order, and is required in the `kernel` profile. Circular waits in channels are still possible and only appear in tests.
 

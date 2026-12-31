@@ -857,7 +857,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
 - A 1xx response is read and ignored. The response to `HEAD`, 204 and 304 have no body, whatever `Content-Length` says. The size follows the same strict rules of the requests; without a size, the body goes until the connection closes.
 - `Host` always comes from `url`. A `Host` in `headers`, or one of the headers of the server, is `InvalidResponse`: with two names, who is on the way and who answers could each choose one.
 - It uses one connection per call. It does not follow redirects: the 3xx response is returned, and the program decides.
-- There will not be a second function for `async`, such as `fetch`. In Types-5, [the same function](plano.md#a-single-function-to-wait) is called with `await`.
+- There will not be a second function for `async`, such as `fetch`. In Types-5, [the same function](types-5.md#5-waiting) is called with `await`.
 
 ## 11. Stack overflow
 

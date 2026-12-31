@@ -1,0 +1,554 @@
+# Types-5: threads, waiting and network
+
+Types-5 adds to [Types-4](types-4.md) system threads managed by the code, `async` and `await`, values shared between threads without a data race, control of the managed memory, and an HTTP server with several threads. This document sets the rules and only says what changes. What it does not mention stays as in Types-4, [Types-3](types-3.md), [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
+
+- A summary in Portuguese is in [resumo-types-5.md](resumo-types-5.md).
+- **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- What is in none of the six documents is refused, never accepted with another meaning.
+- A valid Types-4 program is a valid Types-5 program with the same result, except for what [section 13](#13-compatibility) lists.
+
+## 1. Example
+
+```ts
+import { fileResponse, matchPath, Request, Response, sendRequest, serveThreads, textResponse } from "std/http";
+import { listen } from "std/net";
+import { Atomic, Mutex } from "std/thread";
+
+interface Page {
+  readonly text: string;
+  readonly seen: u32;
+}
+
+export function main(): 0 | 1 uses net.listen, net.connect, fs.read, thread.start, io.err {
+  const pages = new Mutex<Map<string, Page>>(new Map());
+  const hits = new Atomic<u64>(0);
+  try {
+    const listener = try listen({ port: 8080 });
+    try serveThreads(listener, { threads: 4 }, async (request) => {
+      const path = request.path;
+      hits.update((n) => n + 1);
+      if (path === "/hits") return textResponse(200, `${hits.read()}`);
+
+      const known = await pages.lock((ref all) => copy all.get(path));
+      if (known !== null) return textResponse(200, known.text);
+      try {
+        const file = matchPath("/files/*", path);
+        if (file !== null) return try fileResponse("public", file[0], request);
+        const text = (try await sendRequest({ url: `http://127.0.0.1:9000${path}` })).body;
+        await pages.lock((ref all) => { all.set(path, { text, seen: 1 }); });
+        return textResponse(200, text);
+      } catch (e) {
+        switch (e.kind) {
+          case "FileFailed": return textResponse(404, "not found");
+          case "NetFailed": return textResponse(502, e.reason);
+          case "InvalidResponse": return textResponse(502, e.reason);
+        }
+      }
+    });
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "NetFailed": writeError(`${e.reason}\n`); return 1;
+      case "ThreadFailed": writeError("no thread\n"); return 1;
+    }
+  }
+}
+```
+
+Four threads answer. Each one goes on with other requests while an answer waits at an `await`. The compiler refuses this program if `pages` is a common `Map`, if the `copy` is missing or if one of the `await`s is.
+
+## 2. Areas
+
+Types-1 already keeps the managed memory of each thread in [an area of its own](types-1.md#ready-for-several-threads). Types-5 has three kinds of area:
+
+| Area | Who changes it | Collected |
+| --- | --- | --- |
+| Of a thread | That thread | By that thread, without stopping the others |
+| Of a `Mutex` | Who holds the lock | By who holds the lock, when that area grows |
+| Frozen, of a `Shared` | Nobody | Never. It is freed whole when the last one lets it go |
+
+**The rule from which the others come: a reference only points to its own area, to a frozen one or to memory that never changes.** So no object is ever reached by two threads that can change it.
+
+What **crosses** from one area to another:
+
+| Value | How |
+| --- | --- |
+| Scalar, `struct`, `[T; N]`, literal types | By value |
+| `string` | The text is copied. A literal is not |
+| `Shared<T>`, `Atomic<T>`, `Mutex<T>`, `Channel<T>` | The same value, now also known by the other side |
+| `own T`, without managed parts, and the four [resources](types-3.md#6-resources) | The ownership moves. Who had it loses access |
+| A managed object, array, `Map` or `Set` | Only as `copy x`, where this document says so. Otherwise, `T0323` |
+| A function value, a `ref`, a `Task`, a `Tasks` | Never: `T0323` |
+
+### Literals that run elsewhere
+
+`tasks.spawn`, `region`, `mutex.lock`, `mutex.repair` and `atomic.update` receive a function that runs in another thread or in another area. The compiler has to see everything that it captures, so it is a literal written there or a function of the program. A function value in a variable, parameter or field is `T0323`.
+
+| Literal given to | Captures | Gives back |
+| --- | --- | --- |
+| `spawn`, common | What crosses, never a `let` that is assigned after its declaration | What crosses, or `copy x` |
+| `spawn`, `async` | Anything, as a common literal, and `own`, which moves | Anything |
+| `region` | What crosses, except `own`; an outer managed value only inside `copy` | Any value that `copy` accepts |
+| `lock`, `repair` | What crosses, except `own`; an outer managed value only inside `copy` | What crosses, or `copy x` |
+| `update` | Scalars | A scalar |
+| The answer of `serveThreads` | What crosses, except `own` | `Response` |
+
+- **What a literal inside another captures counts for both.** A `region` inside a `spawn` cannot `copy` an object from outside of the `spawn`: another thread would read it while its owner changes it.
+- **`copy` at the border.** `return copy x` in a `spawn`, `lock` or `repair` makes the duplicate directly in the area of who receives it. In `lock`, `repair` and `region`, `copy user`, with `user` from outside, makes it in the inner area. It is `T0324` if the `copy` is missing, with the fix that adds it. An object literal is no exception: `return copy { total, count };`. So what crosses can always be seen in the text.
+- **A captured `string` is copied** when the literal starts. Reading a field of an outer object is not accepted without `copy`, also when the field is a scalar: put it in a `const` before.
+- **Functions called inside `lock` and `region`** allocate in the inner area. Nothing in them changes.
+- `own` captured by `spawn` is consumed at the `spawn`, also when `spawn` throws. It is the exception to `T0419`. Inside the literal, it follows the rules of an `own` parameter.
+
+## 3. Shared values
+
+All are in `std/thread`. They are references: `=`, passing and capturing share the same value. They can be a field, an element or a type argument. They do not have `===` nor JSON.
+
+### `Shared<T>`
+
+```ts
+const config = region(() => parseConfig(text));       // built there, without a copy
+const users = new Shared(copy list);                  // from something that already exists
+print(config.read().port);
+```
+
+- `read(): R`, with `R` what `T` [is read as](types-4.md#7-readonly-objects) through a `readonly`. Nothing in it can be changed, by any name.
+- `region<T, E, F>(build: () => T throws E uses F): Shared<T> throws E uses F`. The whole area is frozen, with its cycles. What `build` created and does not return also stays in it, until the last one lets it go: a `region` is for building, not for long calculations.
+- `new Shared(copy x)` is the only form of `new Shared`. Another argument is `T0324`.
+- What `read` returns can be stored in an object of the thread, in a field with that `readonly` type. While the area of the thread points to a frozen one, that one stays. Each area keeps the list of the `Shared` that it received, checked at each collection.
+- `T` is what `copy` accepts, and also a `struct`. It can have fields `Shared`, `Atomic`, `Mutex` and `Channel`: `Shared<App>`, with `App { readonly pages: Mutex<...>; readonly hits: Atomic<u64>; }`, is how a program gives everything to its threads with one name.
+- `shared.split(n): Shared<T[]>[]`, for a `Shared<T[]>`: up to `n` parts, in order, with lengths that differ by at most one, none empty. No element is copied. `n` of zero is `D0008`.
+- `copy` of an object with a field `Shared` keeps the same `Shared`, as it does with text. With an `Atomic`, a `Mutex` or a `Channel`, `copy` is `T0322`: build with `region`.
+
+### `Atomic<T>`
+
+`T` is an integer, `f32`, `f64` or `boolean`. Another type is `T0302`.
+
+| Method | Meaning |
+| --- | --- |
+| `read(): T`, `write(value: T): void` | |
+| `update(f: (value: T) => T): T` | Changes and returns the **old** value |
+
+- `f` can run more than once, so it throws nothing, has no effects, cannot wait, does not change any variable from outside and does not call a function value: `T0302`.
+- `update((n) => n + 1)` becomes one instruction of the processor when it has it. A calculation that overflows is `D0002`, and the value stays as it was.
+- The order is always the strongest, `seqCst`. The other orders of the [specification](especificacao.md#concurrency) enter with the `kernel` profile, in Types-8, or before if a measurement of a program shows the need.
+
+### `Mutex<T>`
+
+```ts
+const cache = new Mutex<Map<string, User>>(new Map());
+await cache.lock((ref all) => { all.set(key, copy user); });
+const user = await cache.lock((ref all) => copy all.get(key));
+```
+
+| Method | Meaning |
+| --- | --- |
+| `new Mutex<T>(value)` | `value` is what crosses, `copy x`, `new Map()`, `new Set()` or `[]` |
+| `lock<R, E, F>(f: (ref value: T) => R throws E uses F): R throws E uses F` | Waits for the lock, runs `f`, lets go. For a `T` that is `own`, the parameter is `value: ref T` |
+| `isBroken(): boolean`, `repair(f)` | [A lock that a defect left](#a-broken-lock). `repair` has the type of `lock` |
+
+- `T` is what `copy` accepts, a `string`, a `struct`, a `Shared` or an `own`. For a scalar, `T0302`: use `Atomic`.
+- For a `string`, a `struct` and a `Shared`, `value` is the place itself, and `value = other` changes what the `Mutex` keeps. This is the only `ref` to a `string` or a `Shared`. A managed `T` keeps the rule of [assigning to a `ref`](types-4.md#assigning-to-a-ref-parameter): change it, or keep a `Mutex<Shared<T>>` and exchange the whole.
+- **`f` is a common function,** never `async`: `T0302`. So no other task of the thread runs with the lock held. In an `async` function, `f` cannot wait either (`T0514`). In a common one it can, as in a `Mutex<own Connection>`.
+- **An error goes up** through `lock`, which lets go. What `f` had already changed stays changed.
+- **An endless wait is a defect.** Locking again what the thread already holds, or closing a circle in which each thread waits for a lock of the next, is `D0011`, in the thread that closes it. A circle through a `Channel` or a `join` is not detected.
+- The area of the `Mutex` is collected only when it grows, by who holds it, while the others wait. A collection of a thread does not visit it. So a large cache here costs nothing to the requests that do not touch it, and a `lock` that adds to it can take long: the time is in `memoryStats` of who made it.
+- The order in which the waiting threads enter is not defined, but none waits forever while the others let go.
+
+### `Channel<T>`
+
+A queue between threads. `T` is a scalar, `string`, `struct`, `Shared` or `own`. A managed object goes in a `Shared`.
+
+| Method | Meaning |
+| --- | --- |
+| `new Channel<T>(capacity: usize)` | Zero is `D0008` |
+| `send(value: T): void throws ChannelClosed` | Waits while it is full. With an `own`, it is consumed also when it throws |
+| `receive(): T throws ChannelClosed` | Waits for a value. Throws only when it is closed **and** empty |
+| `close(): void` | Accepts nothing more. Closing twice does nothing |
+
+- `receive({ timeout: 500 })` also throws `TimedOut`.
+- Each value goes to one receiver. What one task sends, a receiver gets in that order.
+- `own` values still in a channel that nobody reaches are freed.
+
+### No circles between shared values
+
+The `T` of a `Mutex` or a `Channel` cannot reach, by its type, another `Mutex` or `Channel`: `T0325`. These values are freed when the last one lets them go, and one that contained itself never would be.
+
+## 4. Tasks
+
+```ts
+function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFailed uses fs.read, thread.start {
+  const total = new Atomic<u64>(0);
+  try scope({ threads: 4 }, (ref tasks) => {
+    for (const file of files) {
+      try tasks.spawn(() => {
+        const size = (try readText(file)).length;
+        total.update((n) => n + u64(size));
+      });
+    }
+  });
+  return total.read();
+}
+```
+
+`scope<R>(options?, body): R` runs `body` and returns only when all its tasks ended. No task survives its `scope`. The result is that of `body`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `threads: u32` | One for each common task | At most this many run at the same time. The others wait for their turn, in the order of the `spawn` |
+| `stackSize: usize` | 1 MiB, only reserved | Of each thread. Below 64 KiB is `D0008` |
+| `cores: readonly u32[]` | Those of the process | The threads only run there. Writing it adds `InvalidCores` |
+| `priority: "low" \| "normal" \| "high"` | `"normal"` | Writing it adds `PermissionDenied`, thrown if the system refuses, never ignored |
+| `containDefects: boolean` | `false` | [A defect ends only the task](#a-defect-in-a-task) |
+
+- **`tasks.spawn(f): Task<T>`** runs `f` in another thread of the system. Requires `thread.start` and throws `ThreadFailed`. A thread that ended a task can be used by another of the same `scope`.
+- **`tasks.spawn(async () => { ... })`** runs in the thread of the `scope`, and changes with its siblings only at an `await`. It throws nothing by itself, has no effect of its own and does not count in `threads`. The body of the `scope` has to be `async`; if not, `T0302`, because nothing in it would show where the task runs.
+- **`task.join(): T`** waits and gives the result. `task.join({ timeout: 500 })` also throws `TimedOut`, and the task goes on. Joining again gives the same result; a result `own` is given only once, and the second `join` is `D0008`.
+- **`task.cancel()`, `tasks.cancel()`**: [cancellation](#cancellation).
+- **`tasks.stats(): TaskStats`**, with `threads`, `running`, `waiting` and `finished`, all `u32`.
+- **`cpuCount(): u32`** is how many cores the process can use, also counting the limit of a container. **`coreGroups(): CoreGroup[] | null`** has the cores that share an L3 cache, with `cores: u32[]` and `cacheBytes: u64`, or `null` when the system does not say. Both have `uses thread.read`.
+- `Task<T>` and `Tasks` can only be in a `const`, a parameter and, for `Task<T>`, an array of the body of the `scope`. Returning, storing in an object, or capturing one of them is `T0515`. The exception is a literal written as an argument of `scope` or `serve`, inside the body.
+
+### An error in a task
+
+- The first error of a task cancels the siblings and the body. When all ended, `scope` throws it. The errors that come after the first are not thrown.
+- `scope` throws what the body and the literals of its `spawn`s throw. A function that receives `tasks` says it in the type: `ref tasks: Tasks<NetFailed>`. `Tasks` alone is for tasks that throw nothing.
+- `join` does not throw the error of the task: the body has already been cancelled. **A task whose error must not bring down the others handles it inside its own literal,** and its result says what happened. So a group that lasts as long as the server is a `scope` whose tasks throw nothing.
+
+### Cancellation
+
+`task.cancel()` only asks. The task ends at the first point where it waits, or at once if it is waiting, and never in the middle of a calculation. A long loop consults `isCancelled()` and returns.
+
+**A cancelled task ends as if the wait never returned:** no `catch` runs, in none of its functions, the `own` values are freed on the way out, and the tasks of the `scope`s that it opened are cancelled and waited for. An `own FileWriter` closes without writing the rest.
+
+- So no function gets a new error: `sleep` throws nothing today and still does not. A `catch` could not wait anyway, and what is open on the other side of the network is undone by the other side when the connection closes.
+- What has to be undone in the program itself is done by who sees `isCancelled()`, or stays in a `Mutex`: **a task never ends while it holds a lock.** It ends when it lets go.
+- After `task.cancel()`, `task.join()` is `D0008`, even if the task had already ended.
+- Leaving the body of a `scope` with an error cancels the tasks. Leaving it with `return` or at its end waits for them.
+
+### A defect in a task
+
+A defect, a stack overflow and `memory exhausted` end the process, whatever thread they come from, as in Types-1. There are two places where they end less:
+
+- an answer of [`serve` and `serveThreads`](#a-defect-in-an-answer);
+- a task of a `scope` with `containDefects: true`.
+
+There, the message goes to the error output as always, with the position and the calls, and the task ends **as a cancelled one**: no `catch`, `own` values freed. The other tasks go on. Joining this task is the same defect in who joins. A defect in a `scope` opened inside it, in any thread, ends that `scope` and goes up to the same place.
+
+The memory stays valid, because every defect stops before the operation that it refuses. The runtime checks that there is stack left before it starts to change an area or an object of its own, so an overflow never happens in the middle. What can be half done is the data of the program:
+
+- **in a `Mutex`,** the next one finds [a broken lock](#a-broken-lock);
+- **in an object captured by the answer of `serve`** or by a sibling in the same thread, nothing marks it. Who cannot accept this uses a `Mutex`, or `containDefects: false`.
+
+### A broken lock
+
+If a task ends by a defect while it holds a `Mutex`, the lock is let go and marked as broken. Every `lock` after that is `D0012`, until a `repair` ends normally. `repair(f)` is `lock` that also enters a broken one, for `f` to check or replace the data:
+
+```ts
+if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });
+```
+
+## 5. Waiting
+
+A call can **wait**: for the network, another process, the input, the clock, a lock, a queue or a task. There is one function for each action, and who calls it chooses:
+
+```ts
+function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {
+  return (try sendRequest({ url })).body;            // waits and occupies the thread
+}
+
+async function loadBoth(a: string, b: string): Promise<string[]> throws NetFailed | InvalidResponse uses net.connect {
+  const found = new Map<string, string>();
+  try await scope(async (ref tasks) => {
+    for (const url of [a, b]) {
+      tasks.spawn(async () => { found.set(url, (try await sendRequest({ url })).body); });
+    }
+  });
+  return [found.get(a)!, found.get(b)!];
+}
+```
+
+- **In an `async` function, a call that can wait has `await`:** without it, `T0512`. There, and only there, the function stops and another task of the thread goes on. What was read before an `await` can have changed after it.
+- **In a common function, `await` does not exist** (`T0513`), and the same call occupies the thread until it ends. **This is also true for `async` functions of the program:** `const text = try loadBoth(a, b);`, in a common function, waits and gives the value. So a package exports one function, `async`, and it serves both kinds of caller.
+- `await` on a call that cannot wait is `T0513`. The order is `try await f()`.
+- **Who can wait:** an `async` function; a function that calls one that can wait; and in `std`: `sleep`, `run`, `connect`, `sendRequest`, `serve`, `serveThreads`, `scope`, `task.join`, `lock`, `repair`, `send`, `receive`, `accept`, `read`, `write` and `finish` of a `Connection`, the methods of a [body in parts](#body-in-parts), `readInput`, `readInputPart`, `readAll` and `readLine`. Reading and writing files count as short. The compiler deduces it, and `types signatures` writes `waits` at the end of the line, with `"waits": true` in `--json`.
+- **An `async` function does not call a common function of the program that can wait:** `T0514`, at the call, with the path to the wait. The fix makes that function `async`.
+- **`Promise<T>`** is only the result type of an `async` function and of the type of a function, and `T` can be `void`. In another place it is `T0302`. There is no `then`, `Promise.all` nor a wait that is forgotten. Two things at the same time are two tasks.
+- `main` is not `async`: `T0302`, with the fix that takes `async` and the `await`s out.
+- A literal is `async (x) => ...`. `async` before `function` or a literal, and `await` in an `async` function, only have a meaning there. They are not reserved.
+
+### In the type of a function
+
+- `(url: string) => Promise<string> throws NetFailed uses net.connect` is a function that can wait. Calling the value follows the rules above. A function without `Promise` serves where one with it is expected, as one that does not throw serves where one that throws is.
+- A type without `Promise` does not say that its functions cannot wait, because programs of the previous stages store them there. So the refusal is where the value is made: **in an `async` function, a common function that can wait cannot become a value:** `T0514`. `list.map((url) => sendRequest(...))` is refused there. The way out is a loop with `await`, or tasks.
+- **What this does not catch:** a value made in a common function, that waits, and is called in an `async` one. It occupies the thread. `types build --costs` marks each call of such a type in an `async` function with `may hold the thread`.
+
+### What it costs
+
+The task keeps its own stack while it waits, so `await` is allowed at any depth of an expression. [Criterion 8](#14-ready-when) limits the memory. A common function that calls an `async` one has no cost beyond the call.
+
+## 6. Memory
+
+### `std/memory`
+
+| Function | Effect | Meaning |
+| --- | --- | --- |
+| `collectMemory(): void` | `memory.collect` | Collects now, only the area of the thread that calls, and gives back to the system what is left over |
+| `memoryStats(): MemoryStats` | `memory.read` | The numbers of the area of the thread that calls, and those of the process |
+
+`MemoryStats` has, all `u64`: `liveBytes`, in objects after the last collection; `usedBytes`, with those created since; `areaBytes`, taken from the system; `collections`; `collectionTime` and `longestCollection`, in nanoseconds; `ownBytes`, of `alloc` in the whole process; and `processBytes`, the memory that the system counts for the process.
+
+- Inside `lock` or `region`, "the area" is that of the `Mutex` or of the `region`.
+- `collectMemory` is for a known moment, such as after loading a large file. No program needs it to be right, and there is no way of turning the collector off.
+- These are the only ways in which a program observes the collector. Which objects were freed still cannot be known.
+
+### Giving memory back
+
+After a collection, the free blocks above the larger of 4 MiB and the bytes still alive go back to the system. A thread that is about to wait, and whose area is more than twice what was alive at the last collection plus 16 MiB, collects before it waits, if the wait takes more than one second. So a server that had a peak and then has no requests also gives the memory back.
+
+### The limit of the process
+
+The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. Near it, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
+
+### Generations
+
+The collector visits every live object of the area, each time. Dividing it by the age of the objects was measured and refused for now: it would gain at most 26% in one of the 24 programs, almost nothing on average, and is a risk for the memory. **It is opened again if, in the server of [criterion 11](#14-ready-when), the collector takes more than 20% of the time, or if because of it the goal of p99 is missed.** The numbers are published in both cases.
+
+Measured in 0.7.0 on Linux, on a virtual machine with 4 cores, one run each: requests that create about 2 KiB of garbage, beside a `Map` of users with five objects each.
+
+| Users in the `Map` | Longest pause | Part of the time in pauses above 1 ms |
+| ---: | ---: | ---: |
+| 0 | 4 ms | 1% |
+| 100,000 | 14 ms | 31% |
+| 1,000,000 | 93 ms | 32% |
+
+A real request does more than create garbage, so its part is smaller. But this shows that a large `Map` in the area of the thread that answers is the case to avoid, and why a `Mutex` has its own area: there, these collections do not happen.
+
+## 7. HTTP server
+
+```ts
+export function serveThreads<F extends Effect>(
+  listener: own Listener,
+  options: ServeThreadsOptions,
+  answer: (request: Request, server: ServerControl) => Promise<Response> uses F
+): void throws NetFailed | ThreadFailed uses io.err, net.listen, thread.start, F;
+```
+
+- `ServeThreadsOptions` has the fields of `ServeOptions` and `threads?: u32`, which is `cpuCount()` if it is missing, and `cores?: readonly u32[]`. Writing `cores` adds `InvalidCores`.
+- **`serve` does not change,** except that its `answer` can also be `async`: its type is the one above. A common function still serves, and then one answer runs at a time in each thread. An `async` one lets others go on at each `await`.
+- Each thread accepts connections and serves them until they close. A connection accepted by the system is never lost because a thread is busy or ends.
+- `answer` captures what [crosses](#literals-that-run-elsewhere). In `serve`, anything.
+- **`server.stop()`**, from any thread, stops all of them. The answers in progress have `stopTimeout` to end, and then are cancelled. In `serve` with a common answer nothing can be cancelled, as today.
+- **The limits are those of the server, not of each thread.** `connectionLimit` counts all of them. Half of `memoryLimit` is divided in equal parts, one for each thread, that no other can use; the other half is for who needs it. So who fills the memory of one thread does not stop the others. The largest response is one part and that half. Cutting connections, by the rules of [Types-3](types-3.md#limits), looks at those of the thread that needs the space.
+- **To hand work to a group:** in `serve`, `answer` can call `tasks.spawn(async ...)` of a `scope` around it. In `serveThreads`, it sends to a `Channel` that a task of that `scope` receives.
+
+### A defect in an answer
+
+It ends [only the answer](#a-defect-in-a-task). The client receives 500, with a fixed body, or, if the response had started, the connection closes. The message goes to the error output, followed by a line with the method and the path, without the query.
+
+`ServeOptions` has `containDefects?: boolean`, `true` if missing. With `false`, a defect ends the process, as until 0.7.0.
+
+### Memory of an answer
+
+When the managed memory reaches the limit of the process inside an answer, a collection runs. If it is not enough, the answer in progress in that thread that allocated the most since it started ends as with a defect, and the client receives 503. `answerMemoryLimit?: usize`, without a value by default, is a smaller limit: how much the area of the thread can grow, after a collection, above what was alive when the thread last had no answer in progress. What an answer stores in an object captured by `serve` counts too. `alloc` inside an answer throws `OutOfMemory` at the same limit.
+
+### Body in parts
+
+It is the same answer function. Three functions receive the `request`:
+
+| Function | Meaning |
+| --- | --- |
+| `startResponse(request: Request, start: ResponseStart): ResponseWriter throws NetFailed` | Sends the status and the headers. `ResponseStart` has `status: u16`, `headers: readonly Header[]` and `length?: u64`. Without `length`, the body goes in chunks, or until the connection closes in HTTP/1.0 |
+| `writer.write(text: string): void throws NetFailed`, `writer.finish(): Response` | `write` waits until there is room. `finish` ends the body, and `answer` returns what it gives |
+| `readBody(request: Request, limit: usize): string throws NetFailed` | The next bytes of the body, up to `limit`. `""` only at the end |
+
+```ts
+async function sendRows(request: Request): Promise<Response> uses fs.read {
+  try {
+    const rows = try openRead("rows.csv");
+    const out = try await startResponse(request, { status: 200, headers: [] });
+    while (true) {
+      const part = try rows.read(65536);
+      if (part === "") return out.finish();
+      try await out.write(part);
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed": return textResponse(500, "cannot read");
+      case "NetFailed": return textResponse(500, "client left");
+    }
+  }
+}
+```
+
+- **After `startResponse`, only what `finish` gives is a whole response.** If `answer` returns another one, or ends by a defect, the connection closes without the end of the body, so the client knows that it is incomplete. In the example, this is what happens to both cases of the `catch` after the first part. A different `length` also closes it. A second `startResponse` for the same request is `D0008`.
+- **The body of a request comes whole in `request.body`,** as today, unless `ServeOptions` has `bodies: "parts"`. Then `body` is `""`, `answer` starts after the headers, and `bodyLimit` still counts the whole. What `answer` did not read is discarded, up to 64 KiB, and beyond that the connection closes. With `bodies: "whole"`, `readBody` gives the same body, in parts.
+- **Without a network:** with a `Request` made by the program, `readBody` reads its `body`, and `finish` returns a `Response` with everything that was written. So a test calls the answer function as it is. `simulate` also accepts these answers.
+- **Time:** `writeTimeout` counts for each `write`, only while it waits for the client. `bodyTimeout` counts for the whole body, only while `readBody` waits.
+- **Files:** `fileResponse(root, path, request)`, with the request, sends the file as the client receives it, and `body` is `""`. If the file shrinks, the connection closes. Without the `request`, it reads the whole file, as today.
+- **WebSocket and other protocols:** `startResponse` with `status: 101` and `upgrade: "websocket"`, only if the request asked for it with `Upgrade`; if not, `D0008`. From there on, `write` sends the bytes as they are, `readBody` gives what arrives, and `idleTimeout` counts between two arrivals. `std` does not know the frames of WebSocket: this is for a package.
+
+**Client.** `openRequest(options: ClientOptions): own Exchange throws NetFailed | InvalidResponse uses net.connect` sends the headers and, if there is one, `body`. `Exchange` is a fifth resource:
+
+| Method | Meaning |
+| --- | --- |
+| `write(text)` | Sends a part of the body. Only with `bodyInParts: true` in `ClientOptions`, and before `response` |
+| `response(): Response` | Ends the body, and waits for the status and the headers. `body` is `""` |
+| `read(limit): string` | The next bytes of the body. `""` only at the end |
+
+All throw `NetFailed` and `InvalidResponse`. `timeout` counts for each wait, not for the whole, and `bodyLimit` does not apply. `sendRequest` does not change.
+
+## 8. What else has several threads
+
+| What | Rule |
+| --- | --- |
+| `print`, `writeError`, `sendOutput` | What one call writes comes out together. The order between threads is not defined |
+| `readLine` and the others of the input | One call at a time. A line is never divided |
+| `alloc` and `free` | Any thread can free what another allocated |
+| `--debug-alloc` | The counts are of the process |
+| Exit | `main` only returns when its `scope`s ended, so no thread is left |
+| `types run --watch` | A change enters at once for the calls that start after it, in every thread |
+| `types test` | The tests still run one at a time. A test can open threads |
+| `run` | Can be called by several threads. A process started by one does not inherit the files of another |
+
+**State of the runtime** ([issue 66](https://github.com/Gabuito/types/issues/66)):
+
+| In `layout.inc` | Decision |
+| --- | --- |
+| `D_THROWN`, `D_FAILURE`, `D_CALLER`, `D_FAULTED`, `D_SITE`, `D_DETAIL`, `D_RETURN`, `D_FRAMES`, and the stack where an overflow is reported | One of each thread |
+| `D_OUTLEN`, `D_OUTBUF` | One lock for the output |
+| `D_INBUF`, `D_INPOS`, `D_INEND`, `D_AHEAD` | One lock for the input |
+| `D_CHUNK`, `D_CHUNKEND`, `D_FREE` | Lists of each thread. What another thread freed goes to a common list, without a lock in the common case |
+| `D_LIVE`, `D_PEAK`, `D_COUNT`, `D_FAILAT` | Atomic |
+| `D_SECRET` | Of the process, drawn before the first thread starts |
+| `D_ACTIVE`, `D_STOPS` | Atomic |
+| `D_UNIT` | Of the process. Exchanged in a single write |
+| `D_ARGS`, `D_ENV`, `D_TLS`, `D_PIPE`, `D_EAGER`, `D_BELL`, `D_BYTES` | Written before the first thread, then only read |
+
+A program that never opens a thread pays for none of this: the locks and the atomic operations are only used after the first `spawn` of a common function.
+
+## 9. Similar forms
+
+The decisions of the [plan](plano.md#types-5-concurrency-and-network) hold, with the reasons there. New lines, and those that change:
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| Calling an `async` function from a common one, and a second version without `async` | Only the call, without `await` | It is the rule that `std` already had. With two versions, each package would repeat its functions |
+| `Mutex<Map<K, V>>`, refused in the plan, and an owner task with a `Channel` | **Changed:** the `Mutex` accepts it, with an area of its own | The plan asked for a way of writing a shared cache. With an owner task, each reading would be two messages and a thread that waits |
+| `Mutex<T>` and `Mutex<Shared<T>>` | Both stay | In the first, each reading waits for its turn, and changing is cheap. In the second, the readers only take the `Shared`, and changing remakes the whole |
+| The error `Cancelled`, in the plan, and ending without `catch` | **Changed:** only ending | The error would have to enter functions of `std` that throw nothing today, which [Types-3](types-3.md#7-standard-library) forbids |
+| `join` that throws the error of the task, in the plan, and `scope` that throws it | **Changed:** only `scope` | With both, which one threw would depend on who was faster |
+| `region` and `new Shared(copy x)` | Both stay | One creates without a copy. The other is for what already exists |
+| `Channel` and an array in a `Mutex` | Both stay | Only the first waits for something to arrive |
+| `textResponse` and `startResponse` | Both stay | The whole response is the common one. In parts, for what does not fit in the memory or is not ready |
+| `sendRequest` and `openRequest` | Both stay, for the same reason | |
+| `fileResponse` with and without `request` | Both stay in 0.x. The guide only shows the first | Taking out the second refuses programs. It is a candidate to leave before 1.0 |
+| `collectMemory` and `free` | Both stay | `free` is of one `own`. The other does not say which object goes |
+
+## 10. Errors and effects
+
+New errors of `std/thread`, all without fields except the second: `ThreadFailed`, `InvalidCores` (`core: u32`), `PermissionDenied`, `TimedOut` and `ChannelClosed`. An option that can fail adds its error only to the calls in which it is written. The object with the options is then written in the call; in a variable, it is `T0302`.
+
+New effects: `thread.start`, `thread.read`, `memory.read` and `memory.collect`.
+
+## 11. Codes
+
+| Code | Name | When |
+| --- | --- | --- |
+| `T0323` | `cannot_cross` | A value that does not go to another thread or area, captured, sent, returned or as the type of a shared value; and a function value where a literal is asked for |
+| `T0324` | `missing_copy` | A managed value that crosses and needs `copy` |
+| `T0325` | `nested_shared` | A `Mutex` or `Channel` that can reach another one |
+| `T0512` | `missing_await` | In an `async` function, a call that can wait, without `await` |
+| `T0513` | `unneeded_await` | `await` in a common function, or on a call that cannot wait |
+| `T0514` | `holds_thread` | In an `async` function, calling a common function that can wait, or making it a value |
+| `T0515` | `task_escapes` | A `Task` or `Tasks` that could outlive its `scope` |
+
+| Defect | Name | When |
+| --- | --- | --- |
+| `D0011` | `deadlock` | A lock that would never be given |
+| `D0012` | `broken_lock` | `lock` of a `Mutex` that a defect left half done |
+
+The position is that of the captured name in `T0323`, of the value in `T0324`, of the type in `T0325`, of the name called in `T0512` and `T0514`, of the `await` in `T0513`, and of the use in `T0515`. `T0324`, `T0512` and `T0513` have a fix. `T0514` has one when the function called is in the same module.
+
+### Refused examples
+
+| Line | Code |
+| --- | --- |
+| `tasks.spawn(() => { list.push(1); })`, common, with a `list` from outside | `T0323` |
+| `tasks.spawn(f)`, with `f` in a variable | `T0323` |
+| `tasks.spawn(() => { print(count); })`, common, with a `let count` that changes later | `T0323` |
+| `new Channel<User>(8)`, with an `interface User` | `T0323` |
+| `try tasks.spawn(() => { free(a); }); print(a.length);`, with `a: own u8[]` | `T0411` |
+| `new Shared(a)` | `T0324` |
+| `cache.lock((ref all) => all.get(key))`, with a `Map<string, User>` | `T0324` |
+| `cache.lock((ref all) => { all.set(key, user); })`, with a `user` from outside | `T0324` |
+| `new Mutex<Shared<App>>(app)`, with an `App` that has a `Mutex` | `T0325` |
+| `new Mutex<u32>(0)` | `T0302` |
+| `total.update((x) => { count++; return x + 1; })` | `T0302` |
+| `config.read().port = 1;` | `T0203` |
+| `m.lock(async (ref v) => { ... })` | `T0302` |
+| `const p = loadAsync(url);`, in an `async` function | `T0512` |
+| `await sleep(5);`, in a common function | `T0513` |
+| `await size(list);`, with a `size` that cannot wait | `T0513` |
+| `load(url)`, common, in an `async` function | `T0514` |
+| `urls.map((url) => fetchOr(url))`, in an `async` function, with a `fetchOr` that can wait | `T0514` |
+| `await m.lock((ref c) => { sleep(5); })`, in an `async` function | `T0514` |
+| `let kept: Task<u32> \| null = null;` | `T0302` |
+| `scope((ref tasks) => tasks)` | `T0515` |
+| `const p: Promise<u32> = f();` | `T0302` |
+| `priority: "max"` | `T0302` |
+
+## 12. Not in Types-5
+
+TLS, `https` and HTTP/2; lending parts of one `own` array to several tasks; a `Tasks` that crosses threads; a lock for several readers; weaker orders of atomics; `Mutex<T, level>`; the detection of a circle through a `Channel`; a collector by generations; a limit of memory chosen in the code or in `types.json` ([issue 134](https://github.com/Gabuito/types/issues/134) keeps that part); handing the open port to another process.
+
+## 13. Compatibility
+
+No program is refused. Four answers change:
+
+1. **A defect inside an answer of `serve`** no longer ends the process: the client receives 500, and the server goes on. `containDefects: false` brings back the old answer.
+2. **`memory exhausted` inside an answer of `serve`** ends that answer, by the same option.
+3. **In a container with a limit of memory,** a program that goes over it ends with 105 and its message. Before, the system killed it.
+4. **`types signatures`** writes `waits` in the lines of the functions that can wait.
+
+`async`, `await` and `Promise` still serve as names. A type `Promise` of the program is still that type, except as the result of an `async function`, which did not exist.
+
+## 14. Ready when
+
+These goals were set before the implementation, and from then on can only become stricter. Everything on Linux and on Windows (Wine), with the validation of the repository. What only one of them can do says so.
+
+1. **Compatibility:** all previous tests pass, with the changes of section 13 and no other, and the compiler compiles itself with identical bytes. A program without threads is at most 2% slower than in 0.7.0, on the mean of the 24 programs, and its executable at most 2% larger.
+2. **Coverage:** each rule, each line of the tables and each refused example has a test that accepts or refuses it, with the position. The examples of this document are compiled in each validation.
+3. **Data races:** of 100 programs with a race, translated from known defects in C, none compiles. They are chosen, with their sources, before the first rule is implemented.
+4. **Areas:** in one million random programs with threads, `lock`, `region`, `copy` and collections forced in the middle, no accepted one has a reference that leaves its area, changes a frozen object, or uses an area after it was freed. The debug build checks it at each collection. The model of the rules and the compiler accept the same programs, and each rule broken on purpose is noticed.
+5. **Errors by thread:** two threads throw and catch, at the same time and one million times each, errors with different fields, with collections in the middle, and each `catch` receives exactly what its thread threw.
+6. **Library:** the internal part of `std/thread` goes through 24 hours of running with random changes of thread, on Linux, without a defect. Each lock and queue is also checked against a model that tries all the orders of up to three threads and four operations.
+7. **Management:** each option of `scope` has a test, on both systems, that asks the system for the effect: number of threads, allowed cores, priority, and no live thread after the end.
+8. **Waiting:** 10,000 tasks that wait at an `await`, in a function with less than 1 KiB of variables, take at most 8 KiB each. In 100,000 random programs with `async` tasks, the order of the effects is one that changes tasks only at the `await`s.
+9. **Ending:** in 100,000 random programs, a cancellation or a contained defect at each possible point frees each `own` exactly once, runs no `catch` and leaves no lock held. One million answers with a defect, among them stack overflows, in a server with four threads: zero falls, and the memory after them is at most 10% above that after the first 10,000.
+10. **Speed of threads:** the parallel sum with 4 threads is at least 3 times faster than with one, on a machine with 4 free cores.
+11. **Collector in the server:** `serveThreads` with 4 threads and 1,000,000 users in memory, in a `Mutex<Map<u32, User>>` and in a `Shared`, and `serve` with the same `Map` captured. For each, the part of the time in the collector, the longest pause and the p99 are published, with 1% of the requests changing the data. This is the test of [generations](#generations).
+12. **Memory given back:** after a peak of 300 MiB with less than 1 MiB still alive, `processBytes` is below 32 MiB after `collectMemory()`, and also two seconds after a server becomes idle.
+13. **HTTP:** the tests of `http/safety.ts` and `http/differ.ts` pass with `serveThreads` and with `async` answers, including 24 hours of load. A request for a file larger than `memoryLimit` raises the memory by at most 1 MiB. An answer in parts passes through a proxy written with `openRequest`, with 10 GiB and less than 16 MiB of memory.
+14. **[HTTP milestone](marco-http.md):** measured whole and published, on a machine where the load generator stays below 90% of its cores. If it is not met, the stage stays open until it is, or until the owner of the project decides something else. The comparison with Axum and Actix Web waits for the stable version, by his decision.
+15. **Tokens:** in five programs written before the implementation (a parallel sum, a server with a cache, two requests at the same time, a queue with workers and a proxy), the mean is at most 1.1 times that of TypeScript in the `o200k_base` tokenizer.
+
+### Before the text
+
+The [plan](plano.md#types-5-concurrency-and-network) asked for three things before this document:
+
+- **State by thread:** decided in [section 8](#8-what-else-has-several-threads).
+- **Waiting:** the rules went through a model, and not through a compiler. It has the programs that the plan lists, except the group that lasts as long as the server, which is only written here. In 400,000 random programs, no accepted one occupies the thread of an `async` function, except by [what the text says that it does not catch](#in-the-type-of-a-function). The rules of the areas went through another, with 170,000 random programs without a failure. In both, each rule broken on purpose is noticed. The models do not prove the compiler, and do not cover cancellation, contained defects nor the body in parts.
+- **The minimal server:** measured with short rounds. With two threads it was not faster than with one in eight of the ten combinations, because the load generator, on the same machine, used all of its two cores. **So a machine with four cores does not measure a server with several threads,** and criterion 14 needs a larger one.
+
+### Order
+
+Each part is a pull request that passes the whole validation alone:
+
+1. The state of the runtime by thread, and the giving back of memory, with `std/memory` and the limit of the container. It is useful without threads.
+2. `scope` with common tasks, `Atomic`, `Shared` and `region`.
+3. `Mutex` and `Channel`, with the areas.
+4. Cancellation and contained defects, also in `serve`.
+5. `async` and `await`, with the `async` answer of `serve`.
+6. `serveThreads`.
+7. The body in parts, `fileResponse` with `request`, and `openRequest`.
+8. The measures of criteria 11 and 14.

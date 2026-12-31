@@ -765,3 +765,16 @@ interface Lamp { kind: Kind; }
 type CarKind = "big" | "small";
 interface Car { kind: CarKind; }
 export function main(): void uses io.out { const a: Lamp = { kind: "on" }; const b: Car = { kind: "big" }; print(a.kind); print(b.kind); }
+=== 0 um ? dentro do outro, com o tipo mais estreito no último lado
+//// main.ty
+export function main(): void uses io.out {
+  const n: u32 = 7;
+  const a: u64 = n > 5 ? n > 6 ? 0 : 7 : n;
+  print(a);
+}
+//// main.ty depois
+export function main(): void uses io.out {
+  const n: u32 = 7;
+  const a: u64 = n > 5 ? n > 6 ? 0 : 7 : u64(n);
+  print(a);
+}

@@ -94,7 +94,7 @@ What **crosses** from one area to another:
 | The answer of `serveThreads` | What crosses, except `own` | `Response` |
 
 - **What a literal inside another captures counts for both.** A `region` inside a `spawn` cannot `copy` an object from outside of the `spawn`: another thread would read it while its owner changes it.
-- **`copy` at the border.** `return copy x` in a `spawn`, `lock` or `repair` makes the duplicate directly in the area of who receives it. In `lock`, `repair` and `region`, `copy user`, with `user` from outside, makes it in the inner area. It is `T0324` if the `copy` is missing, with the fix that adds it. An object literal is no exception: `return copy { total, count };`. So what crosses can always be seen in the text.
+- **`copy` at the border.** `return copy x` in a `spawn`, `lock` or `repair` makes the duplicate directly in the area of who receives it. In `lock`, `repair` and `region`, `copy user`, with `user` from outside, makes it in the inner area. It is `T0324` if the `copy` is missing, with the fix that adds it. An object or array literal written there needs none, because nobody else has it: `return { total, user: copy found };`. Each of its parts follows the same rule. So what is duplicated can always be seen in the text.
 - **A captured `string` is copied** when the literal starts. Reading a field of an outer object is not accepted without `copy`, also when the field is a scalar: put it in a `const` before.
 - **Functions called inside `lock` and `region`** allocate in the inner area. Nothing in them changes.
 - `own` captured by `spawn` is consumed at the `spawn`, also when `spawn` throws. It is the exception to `T0419`. Inside the literal, it follows the rules of an `own` parameter.
@@ -150,7 +150,7 @@ const user = await cache.lock((ref all) => copy all.get(key));
 - For a `string`, a `struct` and a `Shared`, `value` is the place itself, and `value = other` changes what the `Mutex` keeps. This is the only `ref` to a `string` or a `Shared`. A managed `T` keeps the rule of [assigning to a `ref`](types-4.md#assigning-to-a-ref-parameter): change it, or keep a `Mutex<Shared<T>>` and exchange the whole.
 - **`f` is a common function,** never `async`: `T0302`. So no other task of the thread runs with the lock held. In an `async` function, `f` cannot wait either (`T0514`). In a common one it can, as in a `Mutex<own Connection>`.
 - **An error goes up** through `lock`, which lets go. What `f` had already changed stays changed.
-- **An endless wait is a defect.** Locking again what the thread already holds, or closing a circle in which each thread waits for a lock of the next, is `D0011`, in the thread that closes it. A circle through a `Channel` or a `join` is not detected.
+- **An endless wait is a defect.** Locking again what the thread already holds, or closing a circle in which each thread waits for a lock of the next, is `D0011`, in the thread that closes it or in one that already waits in it. The circle can pass through a `join` or the end of a `scope`, as when a task waits for a lock that who opened its `scope` holds. One through a `Channel` is not detected.
 - The area of the `Mutex` is collected only when it grows, by who holds it, while the others wait. A collection of a thread does not visit it. So a large cache here costs nothing to the requests that do not touch it, and a `lock` that adds to it can take long: the time is in `memoryStats` of who made it.
 - The order in which the waiting threads enter is not defined, but none waits forever while the others let go.
 
@@ -216,12 +216,13 @@ function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFaile
 
 ### Cancellation
 
-`task.cancel()` only asks. The task ends at the first point where it waits, or at once if it is waiting, and never in the middle of a calculation. A long loop consults `isCancelled()` and returns.
+`task.cancel()` only asks. The task ends at the first point where it waits, whatever it waits for, or at once if it is waiting, and never in the middle of a calculation. One that still waits for its turn does not start. A long loop consults `isCancelled()` and returns.
 
-**A cancelled task ends as if the wait never returned:** no `catch` runs, in none of its functions, the `own` values are freed on the way out, and the tasks of the `scope`s that it opened are cancelled and waited for. An `own FileWriter` closes without writing the rest.
+**A cancelled task ends as if the wait never returned:** no `catch` runs, in none of its functions, the `own` values are freed on the way out, and the tasks of the `scope`s that it opened, or opens before it ends, are cancelled and waited for. An `own FileWriter` closes without writing the rest.
 
 - So no function gets a new error: `sleep` throws nothing today and still does not. A `catch` could not wait anyway, and what is open on the other side of the network is undone by the other side when the connection closes.
-- What has to be undone in the program itself is done by who sees `isCancelled()`, or stays in a `Mutex`: **a task never ends while it holds a lock.** It ends when it lets go.
+- **With a lock held,** it ends in the same way, and the lock becomes [broken](#a-broken-lock), because what it protects can be half done. This only happens to a function that waits inside `lock`, for the network or for a second lock. Waiting there for the end without a limit would be worse: who opened the `scope` could never leave it.
+- What has to be undone in the program itself is done by who sees `isCancelled()`.
 - After `task.cancel()`, `task.join()` is `D0008`, even if the task had already ended.
 - Leaving the body of a `scope` with an error cancels the tasks. Leaving it with `return` or at its end waits for them.
 
@@ -237,11 +238,19 @@ There, the message goes to the error output as always, with the position and the
 The memory stays valid, because every defect stops before the operation that it refuses. The runtime checks that there is stack left before it starts to change an area or an object of its own, so an overflow never happens in the middle. What can be half done is the data of the program:
 
 - **in a `Mutex`,** the next one finds [a broken lock](#a-broken-lock);
-- **in an object captured by the answer of `serve`** or by a sibling in the same thread, nothing marks it. Who cannot accept this uses a `Mutex`, or `containDefects: false`.
+- **in an `Atomic`,** nothing is: each operation is whole;
+- **outside of a `Mutex`,** in an object captured by the answer of `serve` or by an `async` sibling, **what was already done stays done, what comes after the defect is not, and nothing marks it or undoes it.** Each operation of the language is whole: one assignment, or one `set`, `push` or `sort`, happened or did not, and a `Map` or an array can always still be used. What can be broken is a relation between two of them, as here:
+
+```ts
+stock.set(item, left - 1);
+sales.push(prices.get(item)!); // D0006 if there is no price: the stock already went down, and stays so
+```
+
+The next answers see the stock without the sale. Three ways out, in this order: calculate everything that can fail before the first change; keep the data that has to agree in one `Mutex`, which becomes broken and is refused until a `repair`; or `containDefects: false`, when it is better to stop than to go on. A file or another system changed by the answer is never undone either. A cancelled `async` answer can leave the same, but only at an `await`.
 
 ### A broken lock
 
-If a task ends by a defect while it holds a `Mutex`, the lock is let go and marked as broken. Every `lock` after that is `D0012`, until a `repair` ends normally. `repair(f)` is `lock` that also enters a broken one, for `f` to check or replace the data:
+If a task ends by a defect or a cancellation while it holds a `Mutex`, the lock is let go and marked as broken. Every `lock` after that is `D0012`, until a `repair` ends normally. `repair(f)` is `lock` that also enters a broken one, for `f` to check or replace the data:
 
 ```ts
 if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });
@@ -465,7 +474,7 @@ New effects: `thread.start`, `thread.read`, `memory.read` and `memory.collect`.
 | Defect | Name | When |
 | --- | --- | --- |
 | `D0011` | `deadlock` | A lock that would never be given |
-| `D0012` | `broken_lock` | `lock` of a `Mutex` that a defect left half done |
+| `D0012` | `broken_lock` | `lock` of a `Mutex` that a defect or a cancellation left half done |
 
 The position is that of the captured name in `T0323`, of the value in `T0324`, of the type in `T0325`, of the name called in `T0512` and `T0514`, of the `await` in `T0513`, and of the use in `T0515`. `T0324`, `T0512` and `T0513` have a fix. `T0514` has one when the function called is in the same module.
 
@@ -505,7 +514,7 @@ TLS, `https` and HTTP/2; lending parts of one `own` array to several tasks; a `T
 
 No program is refused. Four answers change:
 
-1. **A defect inside an answer of `serve`** no longer ends the process: the client receives 500, and the server goes on. `containDefects: false` brings back the old answer.
+1. **A defect inside an answer of `serve`** no longer ends the process: the client receives 500, and the server goes on, with [the data that the answer had already changed](#a-defect-in-a-task). `containDefects: false` brings back the old answer. **The notes of the version that brings it say this first,** with that example and the option, because a program that relied on being restarted now goes on.
 2. **`memory exhausted` inside an answer of `serve`** ends that answer, by the same option.
 3. **In a container with a limit of memory,** a program that goes over it ends with 105 and its message. Before, the system killed it.
 4. **`types signatures`** writes `waits` in the lines of the functions that can wait.
@@ -524,7 +533,7 @@ These goals were set before the implementation, and from then on can only become
 6. **Library:** the internal part of `std/thread` goes through 24 hours of running with random changes of thread, on Linux, without a defect. Each lock and queue is also checked against a model that tries all the orders of up to three threads and four operations.
 7. **Management:** each option of `scope` has a test, on both systems, that asks the system for the effect: number of threads, allowed cores, priority, and no live thread after the end.
 8. **Waiting:** 10,000 tasks that wait at an `await`, in a function with less than 1 KiB of variables, take at most 8 KiB each. In 100,000 random programs with `async` tasks, the order of the effects is one that changes tasks only at the `await`s.
-9. **Ending:** in 100,000 random programs, a cancellation or a contained defect at each possible point frees each `own` exactly once, runs no `catch` and leaves no lock held. One million answers with a defect, among them stack overflows, in a server with four threads: zero falls, and the memory after them is at most 10% above that after the first 10,000.
+9. **Ending:** in 100,000 random programs, a cancellation or a contained defect at each possible point frees each `own` exactly once, runs no `catch`, leaves no lock held, marks as broken exactly the locks that were, and always ends. After a defect at each possible point of the operations of `Map`, `Set` and arrays, the collection has the content of before or of after that operation. One million answers with a defect, among them stack overflows, in a server with four threads: zero falls, and the memory after them is at most 10% above that after the first 10,000.
 10. **Speed of threads:** the parallel sum with 4 threads is at least 3 times faster than with one, on a machine with 4 free cores.
 11. **Collector in the server:** `serveThreads` with 4 threads and 1,000,000 users in memory, in a `Mutex<Map<u32, User>>` and in a `Shared`, and `serve` with the same `Map` captured. For each, the part of the time in the collector, the longest pause and the p99 are published, with 1% of the requests changing the data. This is the test of [generations](#generations).
 12. **Memory given back:** after a peak of 300 MiB with less than 1 MiB still alive, `processBytes` is below 32 MiB after `collectMemory()`, and also two seconds after a server becomes idle.
@@ -537,7 +546,8 @@ These goals were set before the implementation, and from then on can only become
 The [plan](plano.md#types-5-concurrency-and-network) asked for three things before this document:
 
 - **State by thread:** decided in [section 8](#8-what-else-has-several-threads).
-- **Waiting:** the rules went through a model, and not through a compiler. It has the programs that the plan lists, except the group that lasts as long as the server, which is only written here. In 400,000 random programs, no accepted one occupies the thread of an `async` function, except by [what the text says that it does not catch](#in-the-type-of-a-function). The rules of the areas went through another, with 170,000 random programs without a failure. In both, each rule broken on purpose is noticed. The models do not prove the compiler, and do not cover cancellation, contained defects nor the body in parts.
+- **Waiting:** the rules went through a model, and not through a compiler. It has the programs that the plan lists, except the group that lasts as long as the server, which is only written here. In 400,000 random programs, no accepted one occupies the thread of an `async` function, except by [what the text says that it does not catch](#in-the-type-of-a-function). The rules of the areas went through another, with 170,000 random programs without a failure. A third covers how a task ends: in 30,000 random programs, cancelled at up to 60 points and with a defect at up to 30, nothing leaked, was freed twice, went through a `catch` or failed to end. In the three, each rule broken on purpose is noticed. The models do not prove the compiler, and do not cover the body in parts nor the inside of the operations of `Map` and arrays.
+- **The examples:** the parts of them that 0.7.0 already has were compiled with it, with the new forms replaced by the old ones.
 - **The minimal server:** measured with short rounds. With two threads it was not faster than with one in eight of the ten combinations, because the load generator, on the same machine, used all of its two cores. **So a machine with four cores does not measure a server with several threads,** and criterion 14 needs a larger one.
 
 ### Order

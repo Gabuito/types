@@ -221,12 +221,22 @@ static DWORD WINAPI threadMain(void *id) {
   work((int)(intptr_t)id, (u64)tib->StackBase);
   return 0;
 }
+// Quantos pedaços de mais de 64 MB este processo só reservou. O próprio Windows tem um, de 4 GB.
+static int largeReserves(void) {
+  MEMORY_BASIC_INFORMATION part;
+  int count = 0;
+  for (char *at = 0; VirtualQuery(at, &part, sizeof part); at = (char *)part.BaseAddress + part.RegionSize)
+    count += part.State == MEM_RESERVE && part.RegionSize > 64 << 20;
+  return count;
+}
+
 int main(int argc, char **argv) {
   static const char *names[] = {"ExitProcess", "GetStdHandle", "WriteFile", "ReadFile", "VirtualAlloc", "VirtualFree"};
   if (argc < 2) fail("uso: heap runtime.bin [voltas]");
   if (argc > 2) rounds = parse(argv[2]);
   HANDLE file = CreateFileA(argv[1], GENERIC_READ, 1, 0, OPEN_EXISTING, 0, 0);
   DWORD size = GetFileSize(file, 0), got;
+  int reserved = largeReserves();
   unsigned char *region = VirtualAlloc(0, DATA_SIZE + size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
   if (!ReadFile(file, region + DATA_SIZE, size, &got, 0) || got != size) fail("não leu o runtime");
   HMODULE kernel = GetModuleHandleA("kernel32.dll");
@@ -253,9 +263,8 @@ int main(int argc, char **argv) {
   WaitForMultipleObjects(THREADS, threads, TRUE, INFINITE);
   for (int i = 0; i < THREADS; i++) if (!finished[i]) fail("uma thread não terminou");
   checkHeld(region);
-  MEMORY_BASIC_INFORMATION part; // nenhuma área reserva endereços muito antes de precisar
-  for (char *at = 0; VirtualQuery(at, &part, sizeof part); at = (char *)part.BaseAddress + part.RegionSize)
-    if (part.State == MEM_RESERVE && part.RegionSize > 64 << 20) fail("endereços demais reservados");
+  // Nenhuma área reserva endereços muito antes de precisar.
+  if (largeReserves() != reserved) fail("endereços demais reservados");
   sayNumber(THREADS); say(PLACE); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
   return 0;
 }

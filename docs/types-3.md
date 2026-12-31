@@ -474,7 +474,7 @@ Rules of every function of `std`:
 
 - **Errors and effects** are those written here. A new feature of the library never adds an error to a function that already exists.
 - **Read-only:** none changes an argument without `ref`, stores a received object after returning or returns part of it. The exceptions are written in the function itself. So the way out "another function" of Types-1 does not go through `std`.
-- **Received functions** are called only during the call, in the same thread, and their errors and effects appear in `E` and `F`. No error is caught and hidden.
+- **Received functions** are called only during the call, in the same thread (except [two of Types-5](types-5.md#8-what-else-has-several-threads)), and their errors and effects appear in `E` and `F`. No error is caught and hidden.
 - **Effects** always have a point in their name, now and in the next stages. Without it, `uses io.out, random` could be an effect or a type of the program, in a list of type arguments.
 - **Wrong use by the programmer**, such as an invalid path pattern, is the defect `D0008`. What depends on data from outside is always a declared error.
 - Times are in milliseconds, `u32`. Zero does not mean "no limit": it is `D0008`.
@@ -728,7 +728,7 @@ export function serve<F extends Effect>(
 - **Effects:** those of `answer` reach who calls `serve`, through `F`, and therefore `main` and `types.json`. That of `io.err` belongs to the server itself, to report an invalid response.
 - **`NetFailed`** is only thrown if the `Listener` itself stops working. If descriptors run out or a connection fails to be accepted, the server goes on and tries again when another one closes, or in 100 milliseconds.
 - **Read-only:** `request` cannot be changed. It is never reused by the server, so the program can store it. The response is copied for sending before another call of `answer`, so the program can return the same object several times.
-- **Defects** end the process, as in every program. Types-5 solves this, as the [plan](plano.md#types-5-concurrency-and-network) says.
+- **Defects** end the process, as in every program. Types-5 solves this: [only the answer ends](types-5.md#a-defect-in-an-answer).
 - `server.stop()` makes the server stop accepting connections and finish the responses in progress, for up to `stopTimeout`. Then `serve` returns. Ctrl+C and the request of the system to end do the same while `serve` runs; a second request ends at once.
 
 The server takes care of many connections at the same time, but calls one `answer` at a time. While it runs, nothing else moves: the other connections, the time limits and the first Ctrl+C wait. This time does not count in the time limits of the other clients.

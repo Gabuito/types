@@ -142,7 +142,7 @@ param        = [ "ref" ] IDENT ":" type ;
 
 ### Ready for several threads
 
-Types-1 has only one thread, but [Types-5](plano.md#types-5-concurrency-and-network) will have threads of the system, each with its own managed area. A collector made as if there were only one would have to be made again. So, from now on:
+Types-1 has only one thread, but [Types-5](types-5.md) will have threads of the system, each with its own managed area. A collector made as if there were only one would have to be made again. So, from now on:
 
 1. **The managed area is an object of the runtime, not the process.** All the state of the collector (blocks, free lists, limits, counters, marking stack) is in one record. The generated code reaches it through a reserved register or through the storage of the thread, never through a fixed global address. This means must also live with the C library in the same process. That is why it is the standard mechanism of each system: on Linux, a thread variable of the executable; on Windows, any position of `TlsAlloc`. The test of criterion 9 also runs with the C library.
 2. **A collection only looks at its own area.** It starts from the stack and the registers of a single thread and never needs to stop another.

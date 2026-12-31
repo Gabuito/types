@@ -9,9 +9,10 @@ Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela o
   - `Mutex<T>`: qualquer dado, também um `Map` de objetos. Só se mexe nele dentro de `lock((ref value) => ...)`.
   - `Channel<T>`: uma fila entre threads.
 - **Tarefas:** `scope({ threads, stackSize, cores, priority }, (ref tasks) => { ... })` abre threads do sistema e só termina quando todas acabaram. O primeiro erro de uma tarefa cancela as outras e sobe pelo `scope`.
-- **Cancelar:** a tarefa acaba na próxima espera, sem passar por `catch`, e os seus `own` são soltos. Se tinha uma trava na mão, ela fica marcada como estragada.
-- **Esperar:** uma só função para cada ação. Em uma função `async`, a chamada que espera leva `await` e deixa a thread livre. Em uma comum, a mesma chamada, sem `await`, ocupa a thread até terminar. Vale também para as funções `async` do programa. Não há `then`, `Promise.all` nem espera esquecida.
-- **Travas:** esperar para sempre por uma trava é o defeito `D0011`. Uma trava que um defeito ou um cancelamento deixou pela metade é recusada com `D0012`, até um `repair`.
+- **Cancelar:** a tarefa acaba na próxima espera, sem passar por `catch`, e os seus `own` são soltos.
+- **Esperar:** uma só função para cada ação. Em uma função `async`, a chamada que espera leva `await` e deixa a thread livre. Em uma comum, a mesma chamada, sem `await`, ocupa a thread até terminar. Vale também para as funções `async` do programa. Não há `then`, `Promise.all` nem espera esquecida. O caso que o compilador não vê para com o defeito `D0011`, em vez de travar o servidor.
+- **Travas:** dentro de `lock` nada pode esperar, nem por outra trava: o compilador recusa. Assim não há ciclo de travas, e cancelar não deixa dados pela metade em um `Mutex`. Uma trava que um defeito deixou pela metade é recusada com `D0012`, até um `repair`. Uma conexão usada por várias tarefas fica em um `Channel`.
+- **O que sai de uma área:** um erro só leva campos que podem atravessar, uma variável de fora não é alterada de dentro de `lock` ou `region`, e um arquivo em gravação não vai para `Channel` nem `Mutex`.
 - **Memória**, em `std/memory`: `collectMemory()` coleta só a área da thread que chama, e `memoryStats()` diz a memória em uso, o número de coletas e o tempo gasto nelas. Depois de um pico, o que sobra volta ao sistema. Em um contêiner, o limite dele é respeitado. Não há como desligar o coletor.
 - **Coletor por gerações:** não, por ora. Reabre se, no servidor com várias threads e muitos dados em memória, o coletor passar de 20% do tempo ou fizer perder a meta de p99.
 - **Servidor HTTP:**

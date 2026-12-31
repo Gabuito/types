@@ -1,0 +1,39 @@
+{
+  "commit": "19b6a638d76646533cf10614833b2232a7dc3046",
+  "tree": "a504075e98823c3eaa5677b83fd7369d105fcc74",
+  "date": "2026-12-31T03:11:06.521Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "39 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 1685158: 0-mutate-1686167: FALHOU /tmp/types-mutate-1686167-3102.ty:  1 /tmp/types-mutate-E8RjeZ/case.ty:36:43: T0201 unknown_name: `free` is not declared\n; semente: 1 /tmp/types-mutate-E8RjeZ/case.ty:36:30: T0302 type_mismatch: free\n\n4500 entradas, 1 falhas, 220 correções aplicadas, sugestões deixadas de fora: {\"T0201\":41,\"T0302\":2,\"T0311\":7,\"T0102\":5}, respostas diferentes da semente dispensadas: {\"T0102\":169,\"palavra reservada\":0}, 58 com função usada como valor trocada, 0 operadores de textos, 481 nomes de funções predefinidas, 0 rótulos, 0 chamadas genéricas, 0 `for` sem mudança e 0 `print` de f64 trocados, 48 programas executados, 0 sem fim: {\"0\":79,\"3\":3,\"T0302\":309,\"T0102\":2713,\"T0201\":588,\"T0203\":57,\"T0305\":37,\"T0310\":29,\"T0319\":18,\"T0307\":106,\"T0101\":187,\"T0311\":69,\"T0306\":24,\"T0411\":22,\"T0505\":17,\"T0419\":10,\"T0202\":49,\"T0510\":2,\"T0204\":6,\"T0303\":26,\"T0304\":45,\"T0315\":2,\"T0301\":10,\"T0701\":19,\"T0308\":6,\"T0317\":8,\"T0205\":2,\"T0313\":2,\"T0316\":2,\"T0414\":2,\"T0416\":5,\"T0506\":4,\"T0312\":4,\"T04"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

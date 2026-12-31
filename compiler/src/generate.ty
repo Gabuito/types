@@ -870,7 +870,7 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
-    if (m.live === null && hasPart(parts, partOf(m, site & 0xffffff))) { // only types run --watch has some after the first 64
+    if (hasPart(parts, partOf(m, site & 0xffffff))) { // the runtime calls none after the first 64
       imports = imports | 1 << (site >> 24);
     }
   }

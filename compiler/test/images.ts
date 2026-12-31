@@ -45,7 +45,7 @@ const phrase = "frase que o programa escreve";
 const programs: [string, string, string[], ...string[]][] = [
   ["escrever", main("io.out", `print("${phrase}");`), always],
   ["defeito", `export function main(): void { f(0); }\nfunction f(a: u64): void { const b: u64 = 1 / a; }`, always],
-  ["contar memória", main("io.out", `print("${phrase}");`), [...always, "GetEnvironmentVariableA"], "--debug-alloc"],
+  ["contar memória", main("io.out", `print("${phrase}");`), [...always, "GetEnvironmentVariableW"], "--debug-alloc"],
   ["memória manual", main("io.out", caught(`const a: own u8[] = try alloc<u8>(9); print(a.length); print("${phrase}");`, "OutOfMemory")), [...always, ...memory]],
   ["entrada", main("io.in, io.out", caught("const a: own u8[] = try alloc<u8>(9); print(try readInput(ref a));", "OutOfMemory", "ReadFailed", "InputTooLong")),
     [...always, ...memory, "ReadFile"]],
@@ -163,6 +163,16 @@ function checkElf(name: string, bytes: Buffer) {
   const start = Number(bytes.readBigUInt64LE(24));
   say("começo no código", start >= code.address && start < code.address + code.size, true);
   say("constantes no código", [...texts, numbers].filter((value) => bytes.subarray(code.offset, code.offset + code.stored).includes(value)), []);
+}
+
+// Só um programa de types run --watch importa todas, e aí os nomes têm de terminar antes das outras constantes do runtime.
+{
+  const names = /"(ExitProcess [^"]+) "/.exec(readFileSync(join(root, "compiler/src/image.ty"), "utf8"))![1]!.split(" ");
+  const libraries = ["kernel32.dll", "bcrypt.dll", "advapi32.dll", "ws2_32.dll"];
+  let end = 0x68 + (names.length + libraries.length) * 16;
+  for (const name of names) end = Math.ceil(end / 2) * 2 + 2 + name.length + 1;
+  for (const name of libraries) end += name.length + 1;
+  expect("todas as funções do Windows cabem", end <= 0xc00, true);
 }
 
 for (const [name, source, imports, ...options] of programs) {

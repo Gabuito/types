@@ -89,7 +89,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
 ; needs to know about the runtime. In a program the imports are there.
 %define IMPORTS_AT   0x000      ; import directory, one entry for each library and a blank one
-%define IAT_AT       0x078      ; addresses, which the system fills in: for each library, those of
+%define IAT_AT       0x068      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0xc00
@@ -150,7 +150,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define I_VirtualAlloc      4
 %define I_VirtualFree       5
 %define I_CloseHandle       6
-%define I_GetEnvA           7
+%define I_CreateThread      7       ; this one and the last two from kernel32.dll are for types run --watch
 %define I_GetFileSizeEx     8
 %define I_CreateFileW       9
 %define I_GetFileType       10
@@ -200,17 +200,15 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define I_ReOpen            53
 %define I_QueryJob          54
 %define I_ProcessMemory     55
-%define I_KERNEL            56      ; those before are from kernel32.dll
-%define I_GenRandom         56      ; bcrypt.dll
-%define I_SECURITY          57      ; those from here on are from advapi32.dll
-%define I_GetSecurity       57
-%define I_SetSecurity       58
-; From 59 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
+%define I_CreateMapping     56
+%define I_MapView           57
+%define I_KERNEL            58      ; those before are from kernel32.dll
+%define I_GenRandom         58      ; bcrypt.dll
+%define I_SECURITY          59      ; those from here on are from advapi32.dll
+%define I_GetSecurity       59
+%define I_SetSecurity       60
+; From 61 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
 ; a program that imports all the others does not have them for that.
-; These, only for types run --watch, are from kernel32.dll again.
-%define I_CreateThread      80
-%define I_CreateMapping     81
-%define I_MapView           82
 ; Where the address of each is in a program that imports them all. The compiler puts there the right one.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL) + ((i) >= I_SECURITY)))
 

@@ -1336,9 +1336,9 @@ function giveOwner(ref m: Compiler, ref n: Node, type: u64): void throws Limit {
 
 // #hold(n, size): #end frees it from here on. Size is that of an element, or 0 for a resource.
 function holding(ref m: Compiler, n: Node, size: u64): Node throws Limit {
-  const number = try made(ref m, n, E_INT, TY_U64);
-  number.value = size;
-  const last = try link(ref m, n, number, null);
+  const bytes = try made(ref m, n, E_INT, TY_U64);
+  bytes.value = size;
+  const last = try link(ref m, n, bytes, null);
   return try asked(ref m, n, L_HOLD, try link(ref m, n, n, last));
 }
 

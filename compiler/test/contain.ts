@@ -1,0 +1,160 @@
+// What does not end the process: a defect, an overflow of the stack or missing memory in a task of a scope that contains
+// them, or in an answer of serve; the locks that they break; and repair at the limit of the memory.
+// Usage: node compiler/test/contain.ts [--wine] [--only NAME]
+import { spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, exe, windows, wine, workFolder } from "./system.ts";
+
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
+const folder = workFolder("contain");
+let [checks, failures] = [0, 0];
+function expect(name: string, actual: unknown, wanted: unknown, more = "") {
+  checks++;
+  if (JSON.stringify(actual) === JSON.stringify(wanted)) return;
+  failures++;
+  console.log(`FAILED ${name}\n  expected: ${JSON.stringify(wanted)?.slice(0, 600)}\n  found:    ${JSON.stringify(actual)?.slice(0, 600)}\n${more.slice(-1500)}`);
+}
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+const programs = ["", "--debug-alloc"].map((flag) => {
+  const file = join(folder, `contain${flag}${exe}`);
+  const command = [compiler, "build", ...(flag ? [flag] : []), join(import.meta.dirname, "contain.ty"), "-o", file];
+  const built = run(wine ? [...wine.prefix, wine.loader, ...command] : command);
+  if (built.exit !== 0) throw new Error(built.stderr);
+  return { file, debug: flag !== "" };
+});
+
+// ---------------------------------------------------------------- with a limit of memory
+const LIMIT = 64 * 1024 * 1024;
+let limited: ((command: string[]) => string[]) | null = null;
+if (!windows) {
+  mkdirSync(join(folder, "group/a"), { recursive: true });
+  writeFileSync(join(folder, "group/a/memory.max"), `${LIMIT}\n`);
+  writeFileSync(join(folder, "own.txt"), "0::/a\n");
+  if (run(["unshare", "-m", "true"]).exit === 0) limited = (command) => ["unshare", "-m", "sh", "-c",
+    `mount --bind "$0/group" /sys/fs/cgroup && mount --bind "$0/own.txt" /proc/$$/cgroup && exec "$@"`, folder, ...command];
+} else if (wine === null && process.env.TYPES_TEST_JOB !== undefined && existsSync(process.env.TYPES_TEST_JOB)) {
+  const holder = join(folder, "job.exe");
+  copyFileSync(process.env.TYPES_TEST_JOB, holder);
+  limited = (command) => [holder, "processo", `${LIMIT}`, ...command];
+}
+
+interface Ended { exit: number | null; out: string; err: string }
+function start(command: string[], isLimited: boolean, seen?: (out: string) => void): { child: ChildProcess; ended: Promise<Ended> } {
+  const own = isLimited ? limited!(command) : wine ? [...wine.prefix, wine.loader, ...command] : command;
+  const child = spawn(own[0]!, own.slice(1), { cwd: folder, timeout: 110_000, killSignal: "SIGKILL" });
+  let [out, err] = ["", ""];
+  child.stdout.on("data", (text) => { out += text; seen?.(out); });
+  child.stderr.on("data", (text) => (err += text));
+  return { child, ended: new Promise((done) => child.on("close", (exit) => done({ exit, out: out.replaceAll("\r", ""), err: err.replaceAll("\r", "") }))) };
+}
+const jobs: [string, () => Promise<void>][] = [];
+const clean = (debug: boolean, err: string) => !debug || / live=0 /.test(err);
+
+// ---------------------------------------------------------------- tasks
+for (const { file, debug } of programs) {
+  jobs.push([`kinds`, async () => {
+    const ended = await start([file, "kinds"], false).ended;
+    const one = [0, 1, 2, 3, 4, 5, 6, 7].map((kind) => `${kind} true true ${[2, 3, 7].includes(kind)}\n${[2, 3, 7].includes(kind) ? `false 0\n` : ""}`).join("");
+    expect(`kinds ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, one.repeat(3), true], ended.err);
+    const messages = (text: string) => ended.err.split(text).length - 1;
+    expect(`messages ${debug}`, [messages("defect D0001 "), messages("defect D0007 ")].every((n) => n > 0) || ended.err.slice(0, 3000), true);
+  }]);
+  if (limited !== null) jobs.push(["memories", async () => {
+    const ended = await start([file, "memories"], true).ended;
+    const one = [0, 1, 2, 3, 4, 5, 6, 7].map((kind) => `${kind} 0 ${kind === 1} ${kind === 4 || kind === 5}\n${kind === 1 || kind === 4 || kind === 5 ? "false 0\n" : ""}true\n`).join("");
+    expect(`memories ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, one.repeat(3), true], ended.err);
+  }]);
+}
+if (limited !== null) for (const kind of [0, 1, 3, 4, 5]) jobs.push(["repair", async () => {
+  const ended = await start([programs[0]!.file, "repair", `${kind}`], true).ended;
+  expect(`repair ${kind}`, [ended.exit, ended.out], [0, `${kind === 3 ? "0\n" : ""}${kind} true\n`], ended.err);
+}]);
+
+// ---------------------------------------------------------------- answers
+const over = (port: number) => new Promise<boolean>((done) => {
+  const socket = connect(port, "127.0.0.1", () => { socket.destroy(); done(false); }).on("error", () => done(true));
+});
+function ask(port: number, path: string, size = 0): Promise<string> {
+  return new Promise((done) => {
+    const socket = connect(port, "127.0.0.1");
+    let text = "";
+    socket.on("data", (data) => (text += data));
+    socket.on("error", () => {});
+    socket.on("close", () => done(text === "" ? "closed" : `${text.slice(9, 12)} ${text.split("\r\n\r\n")[1]}`));
+    socket.write(`${size ? "POST" : "GET"} ${path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n${size ? `Content-Length: ${size}\r\n` : ""}\r\n`);
+    if (size) socket.write(Buffer.alloc(size, 65));
+  });
+}
+function serving(name: string, contains: boolean, isLimited: boolean, debug: boolean, act: (port: number) => Promise<void>, check: (ended: Ended) => void): void {
+  jobs.push([name, async () => {
+    let found: (port: number) => void = () => {};
+    const port = new Promise<number>((done) => (found = done));
+    const { child, ended } = start([programs[debug ? 1 : 0]!.file, "serve", `${contains}`], isLimited, (out) => {
+      const seen = /port (\d+)\r?\n/.exec(out);
+      if (seen !== null) found(Number(seen[1]));
+    });
+    const first = await Promise.race([port, ended]);
+    if (typeof first === "number") await act(first);
+    await Promise.race([ended, pause(5000)]);
+    child.kill("SIGKILL");
+    check(await ended);
+  }]);
+}
+for (const debug of [false, true]) serving("answers", true, false, debug, async (port) => {
+  for (let i = 0; i < 3; i++) {
+    expect("index", await ask(port, "/index?secret=1"), "500 500 Internal Server Error\n");
+    expect("deep", await ask(port, "/deep"), "500 500 Internal Server Error\n");
+    expect("after them", await ask(port, "/"), "200 ok");
+  }
+  await ask(port, "/stop");
+}, ({ exit, out, err }) => {
+  expect(`answers ${debug}`, [exit, out.endsWith("stopped\n"), err.includes("  in the answer to GET /index\n"), err.includes("secret"), clean(debug, err)], [0, true, true, false, true], err);
+});
+serving("stops", false, false, false, async (port) => expect("without containing", await ask(port, "/index"), "closed"), ({ exit, err }) =>
+  expect("exit without containing", [exit, err.includes("in the answer to")], [101, false], err));
+if (limited !== null) {
+  for (const debug of [false, true]) serving("full", true, true, debug, async (port) => {
+    for (let i = 0; i < 3; i++) {
+      expect("memory", (await ask(port, "/memory")).slice(0, 3), "503");
+      expect("after it", await ask(port, "/"), "200 ok");
+    }
+    // Bodies that never end, which together are larger than the memory
+    const closed: number[] = [];
+    const all = Array.from({ length: 120 }, (_, i) => {
+      const socket = connect(port, "127.0.0.1");
+      socket.on("error", () => {}).on("close", () => closed.push(i));
+      socket.write("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1048576\r\n\r\n");
+      socket.write(Buffer.alloc(1_000_000, 65));
+      return socket;
+    });
+    await pause(3000);
+    expect("connections", closed.length > 0 && closed.length < 120 || closed.length, true);
+    expect("with them", await ask(port, "/"), "200 ok");
+    for (const socket of all) socket.destroy();
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect(`full ${debug}`, [exit, out.endsWith("stopped\n"), /^types: no memory in serve: connections closed: \d+$/m.test(err), clean(debug, err)], [0, true, true, true], err));
+  // The data of the server fills the memory. What asks for little is still answered. What does not fit closes, and after ten
+  // seconds without an answer, the process ends.
+  serving("dust", true, true, false, async (port) => {
+    await ask(port, "/dust");
+    for (let i = 0; i < 3; i++) expect("little", await ask(port, "/"), "200 ok");
+    const began = Date.now();
+    for (let i = 0; i < 30 && !(await over(port)); i++) {
+      expect("much", await ask(port, "/", 1_000_000), "closed");
+      await pause(700);
+    }
+    const took = Date.now() - began;
+    expect("ten seconds", took > 9_500 && took < 15_000 || took, true);
+  }, ({ exit, err }) => expect("end of dust", [exit, err.includes("memory exhausted\n")], [105, true], err));
+}
+
+await Promise.all(Array.from({ length: 3 }, async () => {
+  for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) if (only === null || job[0] === only) await job[1]();
+}));
+if (failures === 0) rmSync(folder, { recursive: true, force: true });
+console.log(`${checks} checks, ${failures} failures${limited === null ? "; without a limit of memory here" : ""}`);
+process.exit(failures === 0 ? 0 : 1);

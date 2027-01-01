@@ -70,9 +70,9 @@ for (const seen of ["seen", "no"]) {
     }));
   });
   // On Windows, waiting for the input does not collect.
-  if (!windows) jobs.push(async () => {
+  if (!windows) for (const kind of ["line", "scoped"]) jobs.push(async () => {
     let step = 0;
-    lowered(`readLine, ${seen}`, await start([program, "idle", "line", program, seen], (child, soFar) => {
+    lowered(`readLine, ${kind}, ${seen}`, await start([program, "idle", kind, program, seen], (child, soFar) => {
       if (step === 0 && soFar.includes("b")) { step = 1; void pause(2000).then(() => child.stdin!.end("fim\n")); }
     }));
   });

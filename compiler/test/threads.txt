@@ -584,7 +584,7 @@ told(2, (n) => { try scope((ref tasks) => {
   const said = new Atomic<boolean>(false); // if not, the error could cancel the other one before it starts
   const t = try tasks.spawn(() => { while (!said.read()) {} return try fail(n); });
   try { try scope((ref inner) => { const d = try inner.spawn(() => { print("dentro"); said.write(true); }); d.join(); t.join(); }); print("depois"); }
-  catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+  catch (e) { switch (e.kind) { case "ThreadFailed": said.write(true); break; } }
   print("depois");
 }); });
 told(3, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); print(wait(t)); }); });

@@ -43,7 +43,7 @@ function awaken(here: u64): void {
   if (at === AT_BELL) {
     ring(here);
   } else if (at === AT_INPUT) {
-    for (let i: u64 = 0; i < 1000 && #count(here + AT, 0) === AT_INPUT && interrupt(here); i++) {
+    while (#count(here + AT, 0) === AT_INPUT && interrupt(here)) { // it can be on the way to the reading, and not there yet
       const nothing = #here() + AT; // nobody wakes this one: it only lets some time pass
       waitWhile(nothing, 0, 1_000_000);
     }

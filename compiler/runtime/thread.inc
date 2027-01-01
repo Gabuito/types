@@ -614,16 +614,24 @@ weigh:
         mov     [rax+PK_SERIAL], rcx    ; if another thread does it too, one of the two counts it twice
 .numbered:
         mov     edx, ecx
-        and     edx, KNOWN-1
-        lea     r8, [rbx+rdx*8+HP_KNOWN]
-        shl     rcx, 12
+        and     edx, KNOWN/2-1
+        shl     edx, 4
+        lea     r8, [rbx+rdx+HP_KNOWN]
+        shl     rcx, 20
         or      rcx, r10
         mov     rdx, [r8]
         cmp     rdx, rcx
         je      .seen
         mov     [r8], rcx
         xor     rdx, rcx
-        cmp     rdx, 4096
+        cmp     rdx, CYCLES
+        jb      .had
+        xor     rdx, rcx                ; what was the first goes to the second place, and out of there what was in it
+        xchg    rdx, [r8+8]
+        cmp     rdx, rcx
+        je      .seen
+        xor     rdx, rcx
+        cmp     rdx, CYCLES
         jb      .had
 .new:   add     [rbx+HP_SINCE], r11
 .had:   add     [rbx+HP_OUTSIDE], r11

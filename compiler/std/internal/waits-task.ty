@@ -15,6 +15,8 @@ export const HOLDS: u64 = 56; // after #here: the Mutex that this thread has, or
 export const PACK_VALUE: u64 = 64; // where it is, in its pack
 export const M_BROKEN: u64 = 8;
 
+const WITHOUT_BELL: u64 = 100;
+
 // True in a task and in the body of a scope.
 export function isInside(): boolean {
   return isTask();
@@ -29,6 +31,12 @@ export function isOver(): boolean {
 // wasStopped has to come. Without room for it, or outside of a scope, NO_BELL.
 export function listenHere(): u64 {
   return listen();
+}
+
+// How many milliseconds to wait at once, of these. If the system refused the bell, nobody can wake who waits, which then
+// looks many times.
+export function lookAgain(bell: u64, ms: u64): u64 {
+  return bell === NO_BELL && isTask() ? Math.min(ms, WITHOUT_BELL) : ms;
 }
 
 export function wasStopped(bell: u64): boolean {

@@ -4,6 +4,7 @@ import { collectMemory, memoryStats } from "std/memory";
 import { listen, NetFailed } from "std/net";
 import { ProcessFailed, run } from "std/process";
 import { sleep } from "std/time";
+import { scope, ThreadFailed } from "std/thread";
 
 const MIB: u64 = 1048576;
 
@@ -192,8 +193,8 @@ function idle(
   itself: string,
   seen: boolean,
 ): void
-  throws NetFailed | ProcessFailed | ReadFailed
-  uses io.in, io.out, io.err, process.run, time.sleep, net.listen, memory.read, memory.collect {
+  throws NetFailed | ProcessFailed | ReadFailed | ThreadFailed
+  uses io.in, io.out, io.err, process.run, thread.start, time.sleep, net.listen, memory.read, memory.collect {
   switch (kind) {
     case "sleep":
       peak(300, seen);
@@ -216,6 +217,11 @@ function idle(
       writeError(`b\n`);
       print((try readLine()) ?? "nada");
       break;
+    case "scoped": // the same, in the body of a scope
+      peak(300, seen);
+      writeError(`b\n`);
+      try scope((ref _tasks) => { print((try readLine()) ?? "nada"); });
+      break;
     default:
       break;
   }
@@ -223,7 +229,7 @@ function idle(
 }
 
 export function main(): void
-  uses io.in, io.out, io.err, os.args, process.run, time.sleep, net.listen, memory.read, memory.collect { // of all the cases
+  uses io.in, io.out, io.err, os.args, process.run, thread.start, time.sleep, net.listen, memory.read, memory.collect { // of all the cases
   const a = args();
   try {
     switch (a[0]) {
@@ -265,6 +271,7 @@ export function main(): void
       case "NetFailed":
       case "ProcessFailed":
       case "ReadFailed":
+      case "ThreadFailed":
       case "OutOfMemory":
         writeError(`${e.kind}\n`);
         break;

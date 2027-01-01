@@ -399,9 +399,9 @@ function tell(report: Report): void {
   if (report.result === "passed") {
     return;
   }
-  print(`${report.result === "failed" ? "FAILED" : "TIMED OUT"} ${report.at} ${oneLine(report.test)} (${report.ms} ms)`);
+  print(`${report.result === "failed" ? "FAILED" : "TIMED OUT"} ${oneLine(report.at)} ${oneLine(report.test)} (${report.ms} ms)`);
   const place = report.failedAt;
-  print(`  ${report.reason ?? ""}${place === null ? "" : ` at ${place}`}`);
+  print(`  ${report.reason ?? ""}${place === null ? "" : ` at ${oneLine(place)}`}`);
   const index = report.index;
   const length = report.length;
   if (index !== null && length !== null) {
@@ -414,7 +414,7 @@ function tell(report: Report): void {
     if (omitted !== null && i === FIRST_CALLS) {
       print(`  ${MORE}${omitted} more calls`);
     }
-    print(`  ${CALLED}${call.function} at ${call.at}`);
+    print(`  ${CALLED}${call.function} at ${oneLine(call.at)}`);
   }
   const output = report.output ?? "";
   if (output !== "") {

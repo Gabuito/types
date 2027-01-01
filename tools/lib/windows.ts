@@ -14,7 +14,7 @@ export const groups: Record<string, string[][]> = {
   system: [["std"], ["std", "--collect"], ["process"], ["net", "--collect"], ["http", "--collect"],
     ["json", "--collect", "--seed", "1", "--count", "1000"], ["overflow", "--seed", "1"], ["memory"],
     ["watch", "--seed", "1", "--count", "250", "--probe", "out/windows/watch.exe"],
-    ["watch", "--collect", "--only", "sorteio", "--seed", "101", "--count", "60"], ["costs"], ["audit"]],
+    ["watch", "--collect", "--only", "sorteio", "--seed", "101", "--count", "60"], ["costs"], ["audit"], ["outside"]],
   generated: [["called", "--seed", "1", "--count", "300"], ["loops", "--seed", "1", "--count", "40"],
     ["places", "--seed", "1", "--count", "200"], ["bounds"], ["visit", "--seed", "1", "--count", "6000"],
     ...["exp", "log", "sin", "cos", "pow"].map((name) => ["math", "--only", name, "--seed", "1", "--count", "10000"]),

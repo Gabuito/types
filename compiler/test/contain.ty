@@ -163,6 +163,42 @@ function server(contains: boolean): void throws NetFailed uses io.out, io.err, n
   print("stopped");
 }
 
+// Four threads that answer, and a lock between them that the answers break and repair.
+function servers(): void throws NetFailed | ThreadFailed
+  uses io.out, io.err, net.listen, thread.start, memory.read {
+  const broken = new Mutex<u64[]>([1, 2, 3]);
+  try scope((ref tasks) => {
+    for (let i: u32 = 0; i < 4; i++) {
+      const listener = try listen({ port: 0 });
+      print(`port ${listener.port()}`);
+      try tasks.spawn(() => {
+        const some: u64[] = [1, 2, 3, 4];
+        try serve(listener, {}, (request, control) => {
+          switch (request.path) {
+            case "/stop": control.stop(); break;
+            case "/now": return textResponse(200, `${memoryStats().processBytes}`);
+            case "/deep":
+              let own: u64[] = [...some];
+              return textResponse(200, `${deep(0, ref own)}`);
+            case "/lock":
+              if (broken.isBroken()) {
+                broken.repair((ref all) => { all.splice(3, all.length); });
+              }
+              const size = broken.lock((ref all) => {
+                all.push(4);
+                return all[all.length];
+              });
+              return textResponse(200, `${size}`);
+            default: return textResponse(200, `${some[request.path.length]}`);
+          }
+          return textResponse(200, "ok");
+        });
+      });
+    }
+  });
+  print("stopped");
+}
+
 export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, memory.read, memory.collect {
   const a = args();
   try {
@@ -170,6 +206,7 @@ export function main(): void uses io.out, io.err, os.args, net.listen, thread.st
       case "kinds": kinds(); break;
       case "memories": memories(); break;
       case "repair": try go(parse<u32>(a[1]) ?? 0); break;
+      case "servers": try servers(); break;
       case "serve": try server(a[1] === "true"); break;
       default: break;
     }

@@ -321,6 +321,7 @@ store:
 %define RP_SIZE    RP_FILE + PATH_MAX*2
 
 run_program:
+        STOP_HERE
         HOST_ENTER RP_SIZE
         mov     r12, rax
         mov     r14, rsp
@@ -561,6 +562,7 @@ store:
         PART    run
 ; run_program(image): this process becomes the program, from a file that exists only in memory
 run_program:
+        STOP_HERE
         HOST_ENTER 32
         mov     r12, rax
         call    flush

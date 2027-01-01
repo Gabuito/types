@@ -275,7 +275,15 @@ close_resource:
         cmp     rcx, -1
         je      .r
         mov     qword [rax+RESOURCE_HANDLE], -1
-        push    rbp
+        THREAD  r10
+        cmp     qword [r10+TH_MARK], 0
+        je      .now
+        push    rax
+        push    rcx
+        SHARED  36                      ; own_forget
+        pop     rcx
+        pop     rax
+.now:   push    rbp
         mov     rbp, rsp
         push    rsi
         push    rdi

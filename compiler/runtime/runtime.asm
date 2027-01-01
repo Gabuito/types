@@ -87,6 +87,18 @@ part_base:
         call    rcx
 %endmacro
 
+; Entry %1 of thread.inc, if this thread runs a task or the body of a scope. Changes what a call does, but rax.
+%macro IN_TASK 1
+        THREAD  r10
+        cmp     qword [r10+TH_CONTEXT], 0
+        je      %%no
+        push    rax
+        SHARED  %1
+        pop     rax
+%%no:
+%endmacro
+%define STOP_HERE    IN_TASK 38         ; stop_here: if it was cancelled, it ends
+
 ; The state of this thread, to a register: any on Linux, and r10 on Windows, where it changes only that one.
 ; A single field on Linux can also be reached as [fs:TH_...].
 %macro THREAD 1
@@ -302,7 +314,7 @@ run:
         je      .count
         mov     r12d, ebx
         lea     rbx, [D(D_THREAD)]      ; the heap of the first thread
-        SHARED  31                      ; let_go, for what is `own` in a Mutex or a Channel
+        SHARED  34                      ; let_go, for what is `own` in a Mutex or a Channel
         mov     ebx, r12d
 .count: lea     rsi, [s_live]
         call    err_z

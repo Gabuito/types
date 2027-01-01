@@ -740,6 +740,7 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
 
 // ---------------------------------------------------------------- serving
 
+const ENDED: u64 = 0xffffffff; // what #tryRun returns when what it called was stopped
 const SECOND: u64 = 1_000_000_000;
 const PIECE: u64 = 16384; // each one that is received or sent gives a second more
 const READ_AT_ONCE: usize = 65536;
@@ -810,28 +811,49 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
       wanted[0] = true;
     },
   };
-  let goes: boolean = true;
-  while (goes) {
-    for (const client of nextOnes(ref hall)) {
-      let count: u32 = 0;
-      while (step(ref hall, ref client)) {
-        const request = takeRequest(ref client.talk);
-        const before = steady();
-        const response = answer(request, server);
-        hall.lost += steady() - before;
-        hall.stops = hall.stops || wanted[0];
-        reply(ref hall, ref client, response);
-        count++;
-        if (count === MOST_IN_A_ROW) {
-          enqueue(ref hall, ref client);
-          break;
+  const all: () => void throws NetFailed uses io.err, net.listen, F = () => {
+    let goes: boolean = true;
+    while (goes) {
+      const ones = nextOnes(ref hall);
+      #waits(); // it can be that what serves was cancelled meanwhile
+      for (const client of ones) {
+        let count: u32 = 0;
+        while (step(ref hall, ref client)) {
+          const request = takeRequest(ref client.talk);
+          const before = steady();
+          const response = answer(request, server);
+          hall.lost += steady() - before;
+          hall.stops = hall.stops || wanted[0];
+          reply(ref hall, ref client, response);
+          count++;
+          if (count === MOST_IN_A_ROW) {
+            enqueue(ref hall, ref client);
+            break;
+          }
         }
       }
+      goes = try welcome(ref hall);
     }
-    goes = try welcome(ref hall);
+  };
+  const failed = #tryRun(all); // the clients are not values with an owner
+  const fields = #fields();
+  if (failed !== 0) {
+    for (const client of hall.clients) {
+      if (client !== null && client.stage !== "closed") {
+        closeSocket(client.socket);
+      }
+    }
   }
   closePoller(ref hall.poller);
   inside.handle = hall.door; // it is closed
+  if (failed === ENDED) {
+    #end();
+  }
+  if (failed !== 0) {
+    const again: () => void throws NetFailed = #thrower(failed);
+    #throwFields(fields); // nothing comes between this and the error, because a collection would not see it
+    try again();
+  }
 }
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {

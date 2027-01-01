@@ -36,6 +36,7 @@ import {
   E_WRITE,
   FUNCTION_LITERAL,
   L_GIVEN,
+  L_HOLD,
   L_OWNED,
   L_RUN,
   L_THROWN,
@@ -1205,7 +1206,7 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
 // The call that a try before this expression is for, or null: the last one of a chain.
 function triedCall(m: Compiler, n: Node): Node | null {
   const kind: u64 = n.kind;
-  if (kind === E_CALL && n.value === L_OWNED) {
+  if (kind === E_CALL && (n.value === L_OWNED || n.value === L_HOLD)) {
     return triedCall(m, n.first!.first!);
   }
   if (kind === E_CALL || kind === E_APPLY) {
@@ -1261,7 +1262,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
       try flowExpression(ref m, ref given);
     }
     checkPlaces(ref m, call);
-    errors = errorsOf(m, callOf(call)!) & ~m.hidden;
+    errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
   } else if (name < W_MAIN) { // predefined function or conversion
@@ -1315,7 +1316,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     m.loose = loose;
     checkBorrows(ref m, call);
     checkPlaces(ref m, call);
-    errors = errorsOf(m, callOf(call)!) & ~m.hidden;
+    errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
   }

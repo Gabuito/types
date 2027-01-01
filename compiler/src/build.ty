@@ -1,4 +1,3 @@
-import { numberOf } from "./thread.ty";
 import { errorsOf } from "./check.ty";
 import {
   elementOf,
@@ -57,7 +56,7 @@ import {
   E_WIDEN,
   E_WRITE,
   LAST_ERROR,
-  L_ENTER,
+  L_HERE,
   L_GIVEN,
   L_IMPORTED,
   L_INSIDE,
@@ -2006,7 +2005,7 @@ function callFunction(ref m: Compiler, ref g: Graph, ref n: Node, into: Place | 
   if (f.isRaw) {
     const fails: boolean = f.hostError !== 0 || f.throwsMask !== 0;
     const i: u64 = codeWith(ref m, ref g, ref n, fails ? CODE_THROWS : 0);
-    if (!onlyReads(f) || f.name >= L_ENTER) { // and those of runtime/thread.inc also change what is not an argument
+    if (!onlyReads(f) || f.name >= L_HERE) { // and those of runtime/wait.inc and thread.inc also change what is not an argument
       changeAll(ref g, i);
     }
     if (fails) {
@@ -2892,15 +2891,6 @@ function tryStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
   }
   const error: u64 = read(ref g, variable, TY_U64);
   releaseMask(ref g, n.note);
-  if ((m.func!.throwsMask & m.hidden) !== 0) { // the error that no `catch` sees
-    const hidden: u64 = constant(ref g, numberOf(m.hidden));
-    const ends: u64 = nextBlock(ref g);
-    const next: u64 = nextBlock(ref g);
-    branch(ref g, compared(ref g, OP_EQ, TY_U64, error, hidden), ends, next);
-    startSealed(ref g, ends);
-    throwError(ref g, hidden);
-    startSealed(ref g, next);
-  }
   if (n.flag !== 0) {
     const undo = n.second!;
     const symbol = symbolOf(undo)!;

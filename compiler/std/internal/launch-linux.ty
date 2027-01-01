@@ -9,6 +9,7 @@ import {
   addressOf, addressOfText, asKind, blankFacts, collect, Collected, DENIED, failed, IS_FILE, isFailure, newRunning, NOT_FOUND, NOTHING, Order, OTHER,
   placeOf, put32, put64, roomOf, Running, textAt, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
+import { listenHere, STOPPED, wasStopped } from "std/internal/stop";
 import { ask, askPath, closeHandle, listNames, lookAt, openFile, outcome, readFrom, steady, variable } from "std/internal/system";
 
 const CALL_WRITE: u64 = 1;
@@ -407,13 +408,14 @@ function receiveRest(ref pipes: u8[], which: usize, ref c: Collected, limit: usi
 }
 
 // Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
-// none. True if it ended, or if there is no more to do with it: then finish must come.
+// none. True if it ended, or if there is no more to do with it: then finish must come. It is so when the task that runs it
+// is cancelled.
 export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   if (r.result !== 0) {
     return true;
   }
   const input = writeEnd(r.pipes, 0);
-  const list = zeros(32);
+  const list = zeros(40);
   const now = steady();
   if (now >= r.deadline) {
     r.result = TIMED_OUT;
@@ -423,9 +425,16 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
     put32(ref list, i * 8, i === 0 ? input : readEnd(r.pipes, i));
     put32(ref list, i * 8 + 4, i === 0 ? 4 : 1); // to write or to read
   }
-  const ready = ask(CALL_POLL, addressOf(list), 4, Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff)));
-  if (failed(ready)) {
-    r.result = ready;
+  const bell = listenHere();
+  if (bell === STOPPED) {
+    r.result = STOPPED;
+    return true;
+  }
+  put32(ref list, 32, bell);
+  put32(ref list, 36, 1);
+  const ready = ask(CALL_POLL, addressOf(list), 5, Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff)));
+  if (wasStopped(bell) || failed(ready)) {
+    r.result = failed(ready) ? ready : STOPPED;
     return true;
   }
   const events: u64[] = [];

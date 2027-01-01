@@ -1,0 +1,138 @@
+// How a thread that waits in the system learns that what it runs was cancelled, on Windows. See stop-linux.ty, which has
+// the same functions. The bell is a socket that sends to itself, because that is what WSAPoll waits for.
+import { addressOf, NOTHING, put32, zeros } from "std/internal/bytes";
+
+// Places in the list of src/image.ty.
+const CLOSE: u64 = 6; // CloseHandle
+const START: u64 = 61; // WSAStartup
+const SOCKET: u64 = 62; // WSASocketW
+const CLOSE_SOCKET: u64 = 63;
+const CONNECT: u64 = 64;
+const BIND: u64 = 65;
+const SEND: u64 = 68;
+const RECEIVE: u64 = 69;
+const GET_NAME: u64 = 73;
+const SET_MODE: u64 = 74; // ioctlsocket
+const OPEN_THREAD: u64 = 90;
+const STOP_READING: u64 = 91; // CancelSynchronousIo
+
+const BELL: u64 = 16; // after #here: its number and 1 more
+const CONTEXT: u64 = 24;
+const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
+const NUMBER: u64 = 32; // of the thread, while it reads the input
+const AT_BELL: u64 = 1;
+const LOW: u64 = 0xffffffff;
+
+export const STOPPED: u64 = 0xffffffffffffffef; // a failure: it was cancelled while it waited, and has to end
+export const NO_BELL: u64 = 0xffffffffffffffff;
+
+function field(at: u64): u64 uses memory.raw {
+  // They are of this thread.
+  raw {
+    return ptr<u64>(#here() + at).read();
+  }
+}
+
+export function isInside(): boolean {
+  return field(CONTEXT) !== 0;
+}
+
+export function eventHere(): u64 {
+  return #here() + EVENT;
+}
+
+export function seenHere(): u64 {
+  return field(EVENT) & 0xffffffff;
+}
+
+function makeBell(): u64 uses memory.raw {
+  const about = zeros(512);
+  const place = zeros(16);
+  place[0] = 2; // AF_INET
+  place[4] = 127;
+  place[7] = 1;
+  const size = zeros(8);
+  put32(ref size, 0, 16);
+  const on = zeros(8);
+  on[0] = 1;
+  // The system reads and writes in arrays that are alive, with the sizes that it is given.
+  raw {
+    #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0);
+    const bell: u64 = #call(#imported(SOCKET), 2, 2, 17, 0, 0, 0x80); // of datagrams, which no other program inherits
+    if (bell === NOTHING) {
+      return 0;
+    }
+    if ((#call(#imported(BIND), bell, addressOf(place), 16, 0, 0, 0) & LOW) !== 0
+      || (#call(#imported(GET_NAME), bell, addressOf(place), addressOf(size), 0, 0, 0) & LOW) !== 0
+      || (#call(#imported(CONNECT), bell, addressOf(place), 16, 0, 0, 0) & LOW) !== 0 // only its own are for it
+      || (#call(#imported(SET_MODE), bell, 0x8004667e, addressOf(on), 0, 0, 0) & LOW) !== 0) { // FIONBIO
+      #call(#imported(CLOSE_SOCKET), bell, 0, 0, 0, 0, 0);
+      return 0;
+    }
+    return bell + 1;
+  }
+}
+
+export function listenHere(): u64 uses memory.raw {
+  if (!isInside()) {
+    return NO_BELL;
+  }
+  let bell = field(BELL);
+  if (bell === 0) {
+    bell = makeBell();
+    if (bell === 0) {
+      return #publish(0) ? STOPPED : NO_BELL;
+    }
+    // The field is of this thread.
+    raw {
+      ptr<u64>(#here() + BELL).write(bell);
+    }
+  }
+  return #publish(AT_BELL) ? STOPPED : bell - 1;
+}
+
+export function wasStopped(bell: u64): boolean uses memory.raw {
+  if (bell === NO_BELL) {
+    return false;
+  }
+  const isStopped = #publish(0);
+  const one = zeros(8);
+  // Takes what it has, if it rang: it can have been for something before.
+  raw {
+    #call(#imported(RECEIVE), bell, addressOf(one), 8, 0, 0, 0);
+  }
+  return isStopped;
+}
+
+export function ring(here: u64): void uses memory.raw {
+  const one = zeros(8);
+  // That thread does not end while this runs.
+  raw {
+    const bell: u64 = ptr<u64>(here + BELL).read();
+    #call(#imported(SEND), bell - 1, addressOf(one), 1, 0, 0, 0);
+  }
+}
+
+export function closeBell(): void uses memory.raw {
+  const bell = field(BELL);
+  if (bell !== 0) {
+    // Nobody else uses it any more.
+    raw {
+      #call(#imported(CLOSE_SOCKET), bell - 1, 0, 0, 0, 0, 0);
+      ptr<u64>(#here() + BELL).write(0);
+    }
+  }
+}
+
+// Stops the reading of the input in that thread, if it started: who calls looks again, and repeats it. Always true.
+export function interrupt(here: u64): boolean uses memory.raw {
+  // That thread does not end while this runs.
+  raw {
+    const thread: u64 = #call(#imported(OPEN_THREAD), 1, 0, ptr<u64>(here + NUMBER).read(), 0, 0, 0); // THREAD_TERMINATE
+    if (thread !== 0) {
+      #call(#imported(STOP_READING), thread, 0, 0, 0, 0, 0);
+      #call(#imported(CLOSE), thread, 0, 0, 0, 0, 0);
+    }
+  }
+  return true;
+}

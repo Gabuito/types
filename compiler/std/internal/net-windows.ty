@@ -4,6 +4,7 @@ import {
   addressOf, CLOSED, DENIED, failed, IDLE, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, TIMED_OUT, UNREACHABLE, withCode,
   word16, word32, word64, zeros,
 } from "std/internal/bytes";
+import { isInside, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/stop";
 import { steady, wideOf } from "std/internal/system";
 
 // Places in the list of src/image.ty: from 59 on, they are from ws2_32.dll.
@@ -122,21 +123,34 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
   // The system reads and writes in an array that is alive, with the size that it is given.
   raw {
     while (true) {
-      const entry = zeros(16);
+      const bell = listenHere();
+      if (bell === STOPPED) {
+        return STOPPED;
+      }
+      const entry = zeros(32);
       put64(ref entry, 0, socket);
       put32(ref entry, 8, what);
+      put64(ref entry, 16, bell);
+      put32(ref entry, 24, TO_READ);
       let ms: u64 = FAILED;
       if (deadline !== NOTHING) {
         const now = steady();
         if (now >= deadline) {
+          wasStopped(bell);
           return TIMED_OUT;
         }
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
       isLoose = isLoose && ms > IDLE;
-      const count = answerOf(#call(#imported(POLL), addressOf(entry), 1, isLoose ? IDLE : ms, 0, 0, 0));
-      if (count !== 0) {
+      const count = answerOf(#call(#imported(POLL), addressOf(entry), bell === NO_BELL ? 1 : 2, isLoose ? IDLE : ms, 0, 0, 0));
+      if (wasStopped(bell)) {
+        return STOPPED;
+      }
+      if (failed(count) || word16(entry, 10) !== 0) {
         return failed(count) ? count : 0;
+      }
+      if (count !== 0) {
+        continue;
       }
       if (isLoose) {
         #settle();
@@ -267,6 +281,7 @@ export function closeSocket(socket: u64): void uses memory.raw {
 // ---------------------------------------------------------------- many at the same time
 
 const ENTRY: usize = 16; // the socket, what to wait for, and what happened
+const SHORT_WAIT: u64 = 10; // ms, for a task that looks for a name to know soon that it was cancelled
 const LONGEST_WAIT: u64 = 100; // ms, for hasRung to know soon
 
 // Waits for many sockets, each with a number that who uses it chose.
@@ -341,6 +356,9 @@ export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
       if (p.count === 0) {
         #call(#imported(SLEEP), now, 0, 0, 0, 0, 0);
       } else {
+        if (#publish(0)) { // cancelled: LONGEST_WAIT is soon enough to see it
+          break;
+        }
         count = #call(#imported(POLL), addressOf(p.entries), u64(p.count), now, 0, 0, 0) & 0xffffffff;
       }
       p.rang = p.rang || #stops() !== 0;
@@ -428,7 +446,15 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
     if (result === PENDING) {
       const now = steady();
       const ms: u64 = now >= deadline ? 0 : Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
-      isLate = (#call(#imported(WAIT), event, ms, 0, 0, 0, 0) & 0xffffffff) !== 0;
+      const end = now + ms * 1_000_000;
+      isLate = true;
+      while (isLate && !#publish(0)) { // a task can be cancelled meanwhile
+        const time = steady();
+        if (time >= end) {
+          break;
+        }
+        isLate = (#call(#imported(WAIT), event, isInside() ? Math.min(ms, SHORT_WAIT) : ms, 0, 0, 0, 0) & 0xffffffff) !== 0;
+      }
       if (isLate) {
         #call(#imported(STOP_NAME), addressOf(request), 0, 0, 0, 0, 0);
         #call(#imported(WAIT), event, 0xffffffff, 0, 0, 0, 0);

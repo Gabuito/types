@@ -321,7 +321,10 @@ s_first_file:  db "/memory.limit_in_bytes", 0
 %define CHUNK     0x100000
 
 alloc:                                  ; rax = how many, rcx = the size of each
-        push    rbx
+        THREAD  r10
+        cmp     qword [r10+TH_MARK], 0
+        jne     .noted
+.now:   push    rbx
         mov     edx, 1
         cmp     byte [D(D_THREADED)], 0
         jne     .counts
@@ -423,6 +426,18 @@ alloc:                                  ; rax = how many, rcx = the size of each
         lock xadd [D(D_COUNT)], rdx
         inc     rdx
         jmp     .number
+.noted: push    rcx                     ; #end frees it: see own_add
+        call    .now
+        test    rax, rax
+        jz      .end
+        mov     r8, [rsp]
+        SHARED  35
+        jnc     .end
+        mov     rcx, [rsp]
+        call    free.now
+        xor     eax, eax
+.end:   pop     rcx
+        ret
 
 ; own_pages: like os_pages, for alloc. If there is no room, what the heap of this thread does not use any
 ; more goes back to the system first.
@@ -462,7 +477,13 @@ size_class:
 free:
         test    rax, rax
         jz      .r
-        mov     r8, rax
+        THREAD  r10
+        cmp     qword [r10+TH_MARK], 0
+        je      .now
+        push    rcx
+        SHARED  36
+        pop     rcx
+.now:   mov     r8, rax
         mov     rax, [r8+OBJ_LEN]
         mul     rcx
         cmp     byte [D(D_THREADED)], 0

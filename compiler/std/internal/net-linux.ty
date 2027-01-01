@@ -4,6 +4,7 @@ import {
   addressOf, CLOSED, DENIED, failed, IDLE, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE,
   withCode, word32, word64, zeros,
 } from "std/internal/bytes";
+import { listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/stop";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
 
 const CALL_POLL: u64 = 7;
@@ -84,9 +85,10 @@ function setOption(socket: u64, level: u64, option: u64): void {
 }
 
 // Waits until this can be read or written, which is 0, or until a moment, which is TIMED_OUT. The system can also
-// refuse to wait, and who asks again and again would never stop: that is the other failure.
+// refuse to wait, and who asks again and again would never stop: that is the other failure. STOPPED is for a task that
+// was cancelled.
 export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
-  const entry = zeros(8);
+  const entry = zeros(16);
   let isLoose: boolean = #isLoose();
   // The system reads and writes in an array that is alive, with the size that it is given.
   raw {
@@ -102,9 +104,21 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
       isLoose = isLoose && ms > IDLE;
-      const count: u64 = #call(CALL_POLL, addressOf(entry), 1, isLoose ? IDLE : ms, 0, 0, 0);
-      if (count === 1) {
-        return 0;
+      const bell = listenHere();
+      if (bell === STOPPED) {
+        return STOPPED;
+      }
+      put32(ref entry, 8, bell); // a negative number does not count
+      put32(ref entry, 12, TO_READ);
+      const count: u64 = #call(CALL_POLL, addressOf(entry), 2, isLoose ? IDLE : ms, 0, 0, 0);
+      if (wasStopped(bell)) {
+        return STOPPED;
+      }
+      if (count === 1 || count === 2) {
+        if (word32(entry, 4) >> 16 !== 0) {
+          return 0;
+        }
+        continue;
       }
       if (count === 0 && isLoose) {
         #settle();
@@ -251,9 +265,24 @@ export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u6
 export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
   const isLoose = ms > IDLE && #isLoose();
   const now = isLoose ? IDLE : ms === NOTHING ? ms : Math.min(ms, 0x7fffffff);
+  const bell = listenHere();
+  if (bell === STOPPED) {
+    return 0;
+  }
+  if (bell !== NO_BELL) { // what is ready stays so for the call below
+    const entry = zeros(16);
+    put32(ref entry, 0, p.handle);
+    put32(ref entry, 4, TO_READ);
+    put32(ref entry, 8, bell);
+    put32(ref entry, 12, TO_READ);
+    ask(CALL_POLL, addressOf(entry), 2, now, 0, 0);
+    if (wasStopped(bell)) {
+      return 0;
+    }
+  }
   // The system writes to an array no more than the events that fit in it.
   raw {
-    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), now, 0, 0);
+    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), bell === NO_BELL ? now : 0, 0, 0);
     if (count === 0 && isLoose) {
       #settle();
     }

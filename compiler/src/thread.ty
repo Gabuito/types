@@ -1163,7 +1163,19 @@ function checkLock(
   const isOwned: boolean = isLinear(type);
   const received: u64 = isOwned ? TY_REF | heldBy(type) : type;
   const marked: boolean = !isOwned;
-  if (value.kind === E_NAME && functionNamed(m, valueName(m, value)) !== null) {
+  const named = value.kind === E_NAME ? functionNamed(m, valueName(m, value)) : null;
+  if (named !== null) {
+    const back: u64 = named.result;
+    if (!isLinear(back) && back !== TY_VOID && crossing(m, back) !== CROSSES) {
+      try rejectNode(
+        ref m,
+        crossing(m, back) === CROSSES_COPIED ? 324 : 323,
+        value,
+        "%1n returns %2t, and only who has the `Mutex` uses what is in it: write `(ref value) => copy %1m(ref value)`",
+        back,
+        0,
+      );
+    }
     try callLater(ref m, ref value, received, marked);
   }
   try borderOn(ref m, value, BORDER_LOCK, plain(m, name) === W_LOCK ? "lock" : "repair");

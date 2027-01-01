@@ -1190,3 +1190,82 @@ print(`${m.lock((ref all) => all.map((n) => `${n}`).join(","))} ${total.read()}`
 ---
 1,2,3 false
 1,2,3,2 2
+=== T0324 a field of a literal that a function gives
+interface Box { list: u32[]; }
+function saved(): u32[] { return [1]; }
+***
+const m = new Mutex<Box>({ list: §saved() });
+=== T0324 an element of a literal
+***
+const a: u32[] = [1];
+const m = new Mutex<u32[][]>([[2], §a]);
+=== T0324 an object inside of an object that is written there
+interface Box { list: u32[]; }
+interface Big { box: Box; }
+***
+const a: u32[] = [1];
+const m = new Mutex<Big>({ box: { list: §a } });
+=== T0324 what ... has
+interface Box { list: u32[]; n: u32; }
+***
+const a: Box = { list: [1], n: 1 };
+const m = new Mutex<Box>({ ...§a, n: 2 });
+=== T0324 an array with ... of another one
+***
+const a: u32[][] = [[1]];
+const m = new Mutex<u32[][]>(§[...a]);
+=== T0324 one of the two sides
+***
+const a: u32[] = [1];
+const m = new Mutex<u32[]>(a.length > 0 ? §a : [2]);
+=== T0324 a named function that returns what the Mutex has
+function find(ref all: u32[][]): u32[] { return all[0]; }
+***
+const m = new Mutex<u32[][]>([[1]]);
+const a = m.lock(§find);
+=== T0323 a parameter that is a function, in a lock
+function f(m: Mutex<u32[]>, work: (ref all: u32[]) => void): void { m.lock((ref all) => §work(ref all)); }
+***
+=== T0302 another text in a Channel of literals
+type Two = "a" | "b";
+***
+#ChannelClosed const c = new Channel<Two>(1);
+const text = "a".repeat(1);
+try c.send(§text);
+=== T0302 another text in a Mutex of literals
+type Two = "a" | "b";
+***
+const m = new Mutex<Two>("a");
+m.lock((ref t) => { t = §"c"; });
+=== ok literals in what goes to a Mutex, at any depth
+interface Box { list: u32[][]; name: string; next: Box | null; }
+type Way = "left" | "right";
+function turn(way: Way): Way { return way === "left" ? "right" : "left"; }
+***
+#ChannelClosed const a: u32[] = [1];
+const old: Box = { list: [a], name: "old", next: null };
+const m = new Mutex<Box>({ list: [copy a, [2, 3], []], name: "new", next: { ...copy old, name: "in" } });
+a.push(9);
+old.list.push([7]);
+print(m.lock((ref b) => `${b.list[0].length} ${b.list[1].length} ${b.next!.name} ${b.next!.list.length} ${b.next!.list[0].length}`));
+const way = new Mutex<Way>("left");
+way.lock((ref w) => { w = turn(w); });
+const c = new Channel<Way>(1);
+try c.send(way.lock((ref w) => w));
+const got = try c.receive();
+switch (got) { case "left": print("l"); break; case "right": print("r"); break; }
+---
+1 2 in 1 1
+r
+=== ok a task returns new Map(), and an object with null
+interface Item { id: u32; next: Item | null; }
+***
+try scope((ref tasks) => {
+  const t = try tasks.spawn(() => new Map<string, u32>());
+  const u = try tasks.spawn((): Item => ({ id: 4, next: null }));
+  const all = t.join();
+  all.set("a", 1);
+  print(`${all.size} ${u.join().id}`);
+});
+---
+1 4

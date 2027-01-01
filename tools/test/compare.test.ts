@@ -121,4 +121,7 @@ test("o relatório separa um computador real de uma máquina virtual, sem o mode
   assert.equal(machineName("windows-x64", "QEMU Virtual CPU version 2.5+"), "uma máquina virtual");
   assert.equal(machineName("linux-x64-wsl", "Processador de Alguém 9000", true), "uma máquina virtual");
   assert.equal(machineName("linux-x64", "Processador da nuvem"), "Processador da nuvem");
+  process.env["GITHUB_ACTIONS"] = "true";
+  assert.equal(machineName("windows-x64", "Processador de Alguém 9000"), "uma máquina virtual do GitHub");
+  delete process.env["GITHUB_ACTIONS"];
 });

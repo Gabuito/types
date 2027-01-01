@@ -20,6 +20,7 @@ import {
 import { largeName, writeLarge } from "./lib/large.ts";
 import { type Outcome, run } from "./lib/process.ts";
 import { type Target, compileReference, levels, names, referenceFile } from "./lib/references.ts";
+import { compilerTests } from "./lib/windows.ts";
 import { startWine } from "./lib/wine.ts";
 import { summarize } from "./lib/summary.ts";
 
@@ -502,12 +503,7 @@ function withoutPaths(value: unknown): unknown {
 
 // No host, quem roda estes testes é compiler/test.sh, chamado por tools/validate.ts.
 function testCompiler(): NonNullable<Results["compilerTests"]> {
-  const commands = [["programs"], ["host", "--partial"], ["fuzz", "--seed", "1", "--count", "300"],
-    ["fuzz-managed", "--seed", "1", "--count", "300"], ["numbers"], ["collector"],
-    ["images"], ["methods"], ["collections", "--thousands", "100"], ["fuzz-passing", "--seed", "1", "--count", "300"],
-    ["docs"], ["unused", "--seed", "1", "--count", "300"],
-    ["library"], ["modules"], ["passages"], ["split", "--seed", "1", "--count", "300"]];
-  return commands.flatMap(([name, ...args]) => {
+  return compilerTests.flatMap(([name, ...args]) => {
     console.error(`testes do compilador: ${name}`);
     const file = join(root, "compiler", "test", `${name}.js`);
     const folder = join(work, `compiler-${name}`);
@@ -525,7 +521,7 @@ if (wsl && [root, out].some((folder) => folder.startsWith("/mnt/"))) {
   notes.push("Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.");
 }
 
-const compilerTests = compiler && !wanted && existsSync(kitCommit) ? testCompiler() : undefined;
+const tested = compiler && !wanted && existsSync(kitCommit) ? testCompiler() : undefined;
 
 const sha256 = compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex");
 const results = withoutPaths({
@@ -540,13 +536,13 @@ const results = withoutPaths({
   node: process.version,
   notes,
   checks,
-  compilerTests,
+  compilerTests: tested,
   measures: measures.sort(
     (a, b) => implementations.indexOf(a.implementation) - implementations.indexOf(b.implementation),
   ),
   problems: [
     ...findProblems(checks, applicable),
-    ...(compilerTests ?? []).filter((item) => item.ok === false).map(({ name, detail }) => `testes do compilador, ${name}: ${detail}`),
+    ...(tested ?? []).filter((item) => item.ok === false).map(({ name, detail }) => `testes do compilador, ${name}: ${detail}`),
   ],
 }) as Results;
 

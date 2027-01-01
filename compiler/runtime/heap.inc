@@ -36,11 +36,14 @@
 %define GROW_BLOCKS  16                 ; made usable at a time. Windows: each is a piece of its own
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
+%define OTHER_BITS   35                 ; 32 GB for each heap after the first one
 ; Windows: the first heap, at 16 TB; the others, every 256 GB after it. A heap grows where it is, so nobody else may be
 ; there. In each process, Windows draws a place below 1 TB for the stacks and another, from 1 to 3 TB, for memory without
 ; a chosen address, and goes up from them. Executables and libraries are near 127 TB.
 %define HEAP_PLACE   0x100000000000
 %define HEAP_PLACES  256
+%define OTHER_PLACES 1024
+%define MARK_STEP    0x10000            ; Windows: how much of the mark stack becomes usable at a time
 
 ; states of a block, one byte each in the table
 %define BS_FREE      0
@@ -77,6 +80,12 @@
 %define HP_STARTED   192                ; when this collection started, in nanoseconds: see stats.inc
 %define HP_TIME      200                ; time of all the collections
 %define HP_LONGEST   208                ; and of the longest one
+%define HP_SHARES    216                ; handles of what is shared: see thread.inc
+%define HP_RANGES    224                ; in a collection, where what they lead to is: see share_ranges
+%define HP_RANGED    232                ; and how many of those there are
+%define HP_RAW       240                ; Linux: the address that the system gave, before HP_BASE
+%define HP_MARKEND   240                ; Windows: end of what is usable of the mark stack
+%define HP_FOREIGN   248                ; 1 = something here may refer to memory that is not of this heap
 %define HP_PTR       0x100              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
@@ -108,6 +117,7 @@ heap_start:
         push    rsi
         push    rdi
         lea     rbx, [D(D_THREAD)]
+        mov     edx, MAX_BITS
         call    heap_open
         test    rax, rax
         jz      exhausted
@@ -139,10 +149,12 @@ s_limit:      db "TYPES_HEAP_LIMIT", 0
 s_exhausted:  db "memory exhausted", 10, 0
         TEXT
 
-; heap_open: fills in the heap at rbx, all zeros. Rax = end of the stack of its thread. Returns rbx, or 0.
+; heap_open: fills in the heap at rbx, all zeros. Rax = end of the stack of its thread, and edx = MAX_BITS for the
+; first one, or OTHER_BITS. Returns rbx, or 0.
 heap_open:
         push    r12
         push    r13
+        mov     r12d, edx
         mov     [rbx+HP_STACK], rax
         mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
         mov     qword [rbx+HP_MARKS], B_MAPS
@@ -150,18 +162,35 @@ heap_open:
         mov     rax, 0x7fffffffffffffff
         mov     [rbx+HP_LIMIT], rax
         mov     eax, MARK_ENTRIES*16
+%if WINDOWS
+        mov     edx, MARK_STEP
+        call    os_room
+%else
         call    os_pages
+%endif
         test    rax, rax
         jz      .r
         mov     [rbx+HP_STACKED], rax
 %if WINDOWS
+        add     rax, MARK_STEP
+        mov     [rbx+HP_MARKEND], rax
         mov     r13, HEAP_PLACE
+        cmp     r12d, OTHER_BITS
+        jne     .place
+        mov     eax, 1                  ; the places come after those that the first one can try
+        lock xadd [D(D_PLACE)], rax
+        and     eax, OTHER_PLACES-1
+        shl     rax, OTHER_BITS
+        mov     rcx, HEAP_PLACE + (4 << MAX_BITS)
+        lea     r13, [rax+rcx]
 .place: mov     rax, r13
         mov     edx, GROW_BLOCKS*BLOCK
         call    os_commit
         test    rax, rax
         jnz     .got
-        mov     rax, 1 << MAX_BITS
+        mov     ecx, r12d
+        mov     eax, 1
+        shl     rax, cl
         add     r13, rax
         mov     rax, HEAP_PLACE + (HEAP_PLACES << MAX_BITS)
         cmp     r13, rax
@@ -170,9 +199,11 @@ heap_open:
         jmp     .r
 .got:   mov     [rbx+HP_BASE], r13
         mov     qword [rbx+HP_READY], GROW_BLOCKS
-        mov     eax, 1 << (MAX_BITS-16)
+        lea     ecx, [r12-16]
+        mov     eax, 1
+        shl     rax, cl
 %else
-        mov     r13d, MAX_BITS
+        mov     r13d, r12d
 .reserve:
         mov     ecx, r13d
         mov     eax, 1
@@ -184,7 +215,10 @@ heap_open:
         cmp     r13d, MIN_BITS
         jae     .reserve
         jmp     .r
-.got:   mov     [rbx+HP_BASE], rax
+.got:   mov     [rbx+HP_RAW], rax
+        add     rax, BLOCK-1
+        and     rax, -BLOCK
+        mov     [rbx+HP_BASE], rax
         lea     ecx, [r13-16]
         mov     eax, 1
         shl     rax, cl
@@ -192,12 +226,17 @@ heap_open:
         mov     [rbx+HP_BLOCKS], rax
         add     rax, 4095
         and     rax, -4096
+%if WINDOWS
+        mov     edx, 4096
+        call    os_room
+%else
         call    os_pages
+%endif
         test    rax, rax
         jz      .r
         mov     [rbx+HP_TABLE], rax
 %if WINDOWS
-        lock add qword [D(D_HELD)], GROW_BLOCKS*BLOCK
+        lock add qword [D(D_HELD)], GROW_BLOCKS*BLOCK + MARK_STEP + 4096
 %endif
         mov     rax, rbx
 .r:     pop     r13
@@ -205,7 +244,7 @@ heap_open:
         ret
 
 %if WINDOWS == 0
-; os_reserve: addresses for rax bytes, aligned to a block and not usable yet. Returns 0 if refused.
+; os_reserve: addresses for rax bytes and one more block, not usable yet. Returns 0 if refused.
 os_reserve:
         push    rbp
         mov     rbp, rsp
@@ -221,10 +260,7 @@ os_reserve:
         mov     eax, 9
         syscall
         cmp     rax, -4096
-        jae     .no
-        add     rax, BLOCK-1
-        and     rax, -BLOCK
-        jmp     .r
+        jb      .r
 .no:    xor     eax, eax
 .r:
         lea     rsp, [rbp-16]
@@ -644,6 +680,16 @@ gc_grow:
         test    rax, rax
         jz      .no
 %if WINDOWS
+        test    qword [rbx+HP_READY], 4095 ; the next page of the table
+        jnz     .tabled
+        mov     rax, [rbx+HP_TABLE]
+        add     rax, [rbx+HP_READY]
+        mov     edx, 4096
+        call    os_commit.again
+        test    rax, rax
+        jz      .no
+        lock add qword [D(D_HELD)], 4096 ; heap_close takes off all of the table
+.tabled:
         add     qword [rbx+HP_READY], GROW_BLOCKS
         cmp     [rbx+HP_READY], r12
         jb      .piece
@@ -852,20 +898,30 @@ gc_collect:
         jmp     .clear
 
 .roots: mov     r15, [rbx+HP_STACKED]
+%if WINDOWS
+        mov     rbp, [rbx+HP_MARKEND]
+%else
         lea     rbp, [r15+MARK_ENTRIES*16]
-        mov     rdi, rsp
+%endif
+        cmp     qword [rbx+HP_SHARES], 0
+        je      .mine
+        SHARED  0                       ; share_ranges
+.mine:  mov     rdi, rsp
 .root:  mov     rax, [rdi]
         mov     rcx, rax
         sub     rcx, r12
         cmp     rcx, r13
-        jae     .not
+        jae     .far
         call    gc_root
 .not:   add     rdi, 8
         cmp     rdi, [rbx+HP_STACK]
         jb      .root
         call    gc_drain
         call    gc_missed
-        call    gc_sweep
+        cmp     qword [rbx+HP_SHARES], 0
+        je      .sweep
+        SHARED  2                       ; share_sweep
+.sweep: call    gc_sweep
         mov     rax, [rbx+HP_TRIGGER]   ; what will be given out until the next one
         call    gc_give
         mov     rax, [C(C_CLOCK)]
@@ -888,6 +944,10 @@ gc_collect:
         pop     rbp
         pop     rbx
         ret
+.far:   cmp     qword [rbx+HP_RANGED], 0 ; an address of what is shared, if there is any
+        je      .not
+        SHARED  1                       ; share_mark
+        jmp     .not
 
 ; gc_root: marks the object at rax, if there is one. Rcx = distance from the first block.
 gc_root:
@@ -928,8 +988,14 @@ gc_root:
         ret
 
 gc_collect.copying:
+        cmp     qword [rbx+HP_PAGE], 1
+        je      .shared
         mov     rsp, [rbx+HP_COPYING]
         jmp     graph_copy.stopped
+.shared:
+        mov     rsp, [rbx+HP_RANGES]
+        SHARED  3                       ; cross_stopped, which does not return
+        ud2
 
 ; gc_mark: rax = what may be a reference. Marks the object and leaves it on the mark stack if
 ; it has references of its own. Changes rcx, rdx, r8 and r9.
@@ -938,7 +1004,7 @@ gc_mark:
         mov     rcx, rax
         sub     rcx, r12
         cmp     rcx, r13                ; also 0, and memory of others, which is not ours to mark
-        jae     .r
+        jae     .far
         test    al, 1
         jnz     .r
         movzx   edx, ax
@@ -960,9 +1026,55 @@ gc_mark:
         mov     qword [r15+8], 0        ; elements already seen
         add     r15, 16
 .r:     ret
+.far:   cmp     qword [rbx+HP_RANGED], 0
+        je      .r
+        SHARED  1
+        ret
 .missed:
+%if WINDOWS
+        call    mark_more
+        jc      .full
+        mov     [r15], rax
+        mov     qword [r15+8], 0
+        add     r15, 16
+        ret
+.full:
+%endif
         mov     qword [rbx+HP_MISSED], 1
         ret
+
+%if WINDOWS
+; mark_more: another piece of the mark stack. The carry is set if there is none. Changes rcx and rdx.
+mark_more:
+        mov     rcx, [rbx+HP_STACKED]
+        add     rcx, MARK_ENTRIES*16
+        cmp     rbp, rcx
+        jae     .no
+        push    rax
+        push    r8
+        push    r9
+        push    r10
+        push    r11
+        mov     eax, MARK_STEP
+        lock add [D(D_HELD)], rax
+        mov     rax, rbp
+        mov     edx, MARK_STEP
+        call    os_commit.again
+        pop     r11
+        pop     r10
+        pop     r9
+        pop     r8
+        test    rax, rax
+        pop     rax
+        jz      .none
+        add     rbp, MARK_STEP
+        mov     [rbx+HP_MARKEND], rbp
+        clc
+        ret
+.none:  lock sub qword [D(D_HELD)], MARK_STEP
+.no:    stc
+        ret
+%endif
 
 ; gc_drain: marks everything that is reached from the mark stack
 gc_drain:
@@ -1011,6 +1123,7 @@ gc_drain:
 .r:     pop     rdi
         pop     rsi
         ret
+gc_drain_end:
 
 ; gc_missed: when the mark stack was full, looks again inside everything already marked, until
 ; nothing is missing. The mark stack never grows, whatever the shape of the data.

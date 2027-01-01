@@ -83,7 +83,7 @@ expect(tested.exit === 0 && /\b1 passed/.test(said(tested)), "os testes do proje
 // ------------------------------------------------------------------ o que o texto cita
 
 // Todo código de erro e de defeito que o texto cita existe, com o nome que ele dá.
-const names = new Map([...["types-0", "types-1", "types-2", "types-3", "types-4"].map((name) => readFileSync(join(root, `docs/${name}.md`), "utf8")).join("\n").matchAll(/`([TD]\d{4})` \| `(\w+)`/g)].map((m) => [m[1]!, m[2]!]));
+const names = new Map([...["types-0", "types-1", "types-2", "types-3", "types-4", "types-5"].map((name) => readFileSync(join(root, `docs/${name}.md`), "utf8")).join("\n").matchAll(/`([TD]\d{4})` \| `(\w+)`/g)].map((m) => [m[1]!, m[2]!]));
 for (const [, code, name] of text.matchAll(/`([TD]\d{4})`(?: (\w+_\w+))?/g)) {
   expect(names.has(code!) && (name === undefined || names.get(code!) === name), `${code} ${name ?? ""}`, `na norma: ${names.get(code!) ?? "não existe"}`);
 }
@@ -108,7 +108,7 @@ for (const name of modules) {
   for (const [, kind, word] of listed) {
     if (kind !== "type") expect(new RegExp(`^// .+\\n${kind} ${word}\\b`, "m").test(page), `std/${name}: ${word} não tem a linha que o explica`);
     if (kind === "function") {
-      expect(source.includes(`export ${new RegExp(`^function ${word}\\b.*(?=;$)`, "m").exec(page)?.[0]} {\n`), `std/${name}: a assinatura de ${word}`);
+      expect([...page.matchAll(new RegExp(`^function ${word}\\b.*(?=;$)`, "gm"))].every(([line], i) => source.includes(`export ${line} {\n`) || source.includes(`\n//: ${line};\n`)) && page.includes(`function ${word}`), `std/${name}: a assinatura de ${word}`);
       expect(new RegExp(`\\b${word}\\b`).test(text), `guide.md não cita ${word}, de std/${name}`);
     }
   }

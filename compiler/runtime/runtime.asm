@@ -51,6 +51,7 @@ consts:
         dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
         dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
         dd      part_files - blob, part_run - blob, part_stats - blob, part_live - blob
+        dd      part_thread - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -78,6 +79,14 @@ part_base:
         jmp     near %1
 %endmacro
 
+; Entry %1 of thread.inc, from a part that a program can have without that one. Changes rcx and rdx before it.
+%macro SHARED 1
+        mov     rcx, [C(C_SHARE)]
+        lea     rdx, [blob + ENTRY_SIZE*%1]
+        add     rcx, rdx
+        call    rcx
+%endmacro
+
 ; The state of this thread, to a register: any on Linux, and r10 on Windows, where it changes only that one.
 ; A single field on Linux can also be reached as [fs:TH_...].
 %macro THREAD 1
@@ -92,7 +101,7 @@ part_base:
 %endmacro
 ; The heap of this thread, to a register. On Linux its address is in the last word of the thread
 ; variables of the executable, which end where fs points: a C library in the same process keeps
-; its own data from there on. On Windows it is in the place that TlsAlloc gave.
+; its own data from there on. On Windows the first word of the state has it.
 ; For the places after the first 64, HEAP_FAR has the rest, at label %2, and returns to %3.
 %macro HEAP 3
   %if WINDOWS
@@ -100,7 +109,7 @@ part_base:
         cmp     %1, 64
         jae     %2
         mov     %1, [gs:%1*8+0x1480]    ; TlsSlots
-%3:
+%3:     mov     %1, [%1]                ; its first word: see set_heap
   %else
         mov     %1, [fs:TH_HEAP]
   %endif
@@ -146,7 +155,41 @@ entries:                                ; gdb stops at the routine where the pro
 %macro ENDING 0
         mov     rbp, [CALLER]
         and     rsp, -16
+        call    alone
 %endmacro
+
+; Only a program that opened a thread goes further than the first two instructions of these.
+alone:                                  ; this thread is the one that ends the process. Preserves every register
+        cmp     byte [D(D_THREADED)], 0
+        je      .r
+        push    rcx
+        push    rdx
+        SHARED  6
+        pop     rdx
+        pop     rcx
+.r:     ret
+hold_writer:                            ; nobody else writes to the output until let_writer. Preserves rcx and rdx
+        cmp     byte [D(D_THREADED)], 0
+        je      .r
+        push    rcx
+        push    rdx
+        SHARED  5
+        pop     rdx
+        pop     rcx
+.r:     ret
+let_writer:                             ; preserves rax
+        cmp     byte [D(D_THREADED)], 0
+        je      .r
+        SHARED  24                      ; let_output
+.r:     ret
+turn_reader:                            ; ecx = 1: nobody else reads the input until this comes with 0. Preserves rax
+        cmp     byte [D(D_THREADED)], 0
+        je      .r
+        push    rax
+        mov     eax, ecx
+        SHARED  7
+        pop     rax
+.r:     ret
 
 %if WINDOWS
 ; %1 = the state of this thread, which is in the place that TlsAlloc gave.
@@ -554,6 +597,7 @@ u2f:
 
 ; put: append rcx bytes at rdx to the output buffer
 put:
+        call    hold_writer
         push    rsi
         push    rdi
         mov     rsi, rdx
@@ -592,8 +636,9 @@ newline:
         mov     al, 10
         call    putc
         cmp     byte [D(D_EAGER)], 0
-        jne     flush
-        ret
+        je      let_writer
+        call    flush
+        jmp     let_writer
 
 ; flush: sends what waits in the buffer, or ends the process
 flush:
@@ -604,6 +649,17 @@ flush:
 
 ; send: the same, but returns the result of os_write. What was not sent is lost.
 send:
+        cmp     byte [D(D_THREADED)], 0
+        je      send_now
+        SHARED  8                       ; is_writer
+        push    rax
+        call    hold_writer
+        call    send_now
+        pop     rcx
+        test    ecx, ecx
+        jz      let_writer
+        ret
+send_now:
         push    rsi
         push    rdi
         lea     rsi, [D(D_OUTBUF)]
@@ -685,6 +741,8 @@ u64_digits:
         PART    stats
 %include "stats.inc"
 %include "live.inc"
+        PART    thread
+%include "thread.inc"
 text_end:
 
         [section .sites]

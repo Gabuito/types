@@ -4,8 +4,8 @@
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
 // resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é
-// corrigido. Da 0.4.0 à 0.5.3, só as da 0.6.0. Contra a 0.6.0, nenhuma.
-// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0|0.5.0|0.5.1|0.5.2|0.5.3|0.6.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
+// corrigido. Da 0.4.0 à 0.5.3, só as da 0.6.0. Contra a 0.6.0 e a 0.7.0, nenhuma.
+// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0|0.5.0|0.5.1|0.5.2|0.5.3|0.6.0|0.7.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -54,7 +54,7 @@ const { values: options } = parseArgs({
 });
 const { cases, documents } = versions[options.old]!;
 const isExact = !["0.1.0", "0.2.1"].includes(options.old); // o mesmo texto, sem mudar nada, com o mesmo resultado
-const isLatest = options.old === "0.6.0"; // já tem as recusas, os defeitos e a lista de quem chamou de hoje
+const isLatest = ["0.6.0", "0.7.0"].includes(options.old); // já tem as recusas, os defeitos e a lista de quem chamou de hoje
 const exceptions = isLatest ? [] : ["0.4.0", "0.5.0", "0.5.1", "0.5.2", "0.5.3"].includes(options.old) ? latest : isExact ? [...breaking, ...latest] : [...excuses, ...breaking, ...latest];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);

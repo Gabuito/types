@@ -1,0 +1,201 @@
+// What std/thread asks to Linux. thread-windows.ty has the same functions.
+import { addressOf, failed, NOTHING, textAt, TO_READ, zeros } from "std/internal/bytes";
+import { closeHandle, openFile, readFrom } from "std/internal/system";
+
+const CALL_FUTEX: u64 = 202;
+const CALL_GET_PRIORITY: u64 = 140;
+const CALL_SET_PRIORITY: u64 = 141;
+const CALL_SET_CORES: u64 = 203; // sched_setaffinity
+const CALL_GET_CORES: u64 = 204; // sched_getaffinity
+const CALL_GET_PROCESS: u64 = 39;
+const WAIT: u64 = 128; // FUTEX_WAIT, only in this process
+const WAKE: u64 = 129; // FUTEX_WAKE
+const MOST_CORES: usize = 1024; // bytes with one bit for each
+
+// This thread stops while the number at the address is still this one, or until that many nanoseconds passed.
+export function waitWhile(address: u64, value: u64, time: u64): void uses memory.raw {
+  const limit = zeros(16);
+  put(ref limit, 0, time / 1_000_000_000);
+  put(ref limit, 8, time % 1_000_000_000);
+  // The system reads a number that is there while somebody can wait for it, and an array that is alive.
+  raw {
+    #call(CALL_FUTEX, address, WAIT, value, time === NOTHING ? 0 : addressOf(limit), 0, 0);
+  }
+}
+
+// Threads that wait for a change there look at it again.
+export function wake(address: u64, all: boolean): void uses memory.raw {
+  // The system uses only the address.
+  raw {
+    #call(CALL_FUTEX, address, WAKE, all ? 0x7fffffff : 1, 0, 0, 0);
+  }
+}
+
+function put(ref bytes: u8[], at: usize, value: u64): void {
+  for (let i: usize = 0; i < 8; i++) {
+    bytes[at + i] = u8(value >> u64(i * 8) & 255);
+  }
+}
+
+const LAST_FAILURE: u64 = 0xfffffffffffff001; // the results from here on are the opposite of the number of an error
+
+function isFailure(result: u64): boolean {
+  return result >= LAST_FAILURE;
+}
+
+// The cores where the process can run. They are those of the first thread, which no scope changes.
+export function coresHere(): u32[] uses memory.raw {
+  // It gets nothing, and the system only answers with a number.
+  raw {
+    return coresOf(#call(CALL_GET_PROCESS, 0, 0, 0, 0, 0, 0));
+  }
+}
+
+// The same, if this thread has other ones, which its own threads would get. Or null.
+export function coresAround(): u32[] | null {
+  const all = coresHere();
+  const mine = coresOf(0);
+  return all.length === mine.length && all.every((core, i) => core === mine[i]) ? null : all;
+}
+
+function coresOf(thread: u64): u32[] uses memory.raw {
+  const bits = zeros(MOST_CORES);
+  const cores: u32[] = [];
+  // The system writes to an array that is alive, with the size that it gets.
+  raw {
+    const size: u64 = #call(CALL_GET_CORES, thread, u64(MOST_CORES), addressOf(bits), 0, 0, 0);
+    if (isFailure(size)) {
+      return cores;
+    }
+  }
+  for (let i: usize = 0; i < MOST_CORES * 8; i++) {
+    if ((bits[i / 8] >> u8(i % 8) & 1) !== 0) {
+      cores.push(u32(i));
+    }
+  }
+  return cores;
+}
+
+// This thread only runs in these cores from here on.
+export function stayIn(cores: readonly u32[]): boolean uses memory.raw {
+  const bits = zeros(MOST_CORES);
+  for (const core of cores) {
+    const place = usize(core / 8);
+    if (place >= MOST_CORES) {
+      return false;
+    }
+    bits[place] = bits[place] | 1 << u8(core % 8);
+  }
+  // The system reads an array that is alive, with the size that it gets.
+  raw {
+    return !isFailure(#call(CALL_SET_CORES, 0, u64(MOST_CORES), addressOf(bits), 0, 0, 0));
+  }
+}
+
+// What the system gives to this thread before others. The higher the number is, the less it runs.
+export function priorityHere(): i64 uses memory.raw {
+  // The system gets only numbers, and writes nothing in the memory of the program.
+  raw {
+    return 20 - wrap<i64>(#call(CALL_GET_PRIORITY, 0, 0, 0, 0, 0, 0)); // the system gives 40 to 1
+  }
+}
+
+// This thread runs after the others, or before them, from here on.
+export function setPriority(level: i64): boolean uses memory.raw {
+  // The system gets only numbers, and writes nothing in the memory of the program.
+  raw {
+    return !isFailure(#call(CALL_SET_PRIORITY, 0, 0, wrap<u64>(level), 0, 0, 0));
+  }
+}
+
+// The number for a priority below or above this one.
+export function levelOf(isLow: boolean, now: i64): i64 {
+  return isLow ? Math.min(now + 10, 19) : Math.max(now - 5, -20);
+}
+
+// How many cores the limits of the container let the process use at the same time, or null.
+export function coreLimit(): u32 | null {
+  let least: u32 | null = null;
+  for (const line of readSmall("/proc/self/cgroup").split("\n")) {
+    const parts = line.split(":");
+    if (parts.length < 3 || (parts[1] !== "" && !parts[1].split(",").includes("cpu"))) {
+      continue;
+    }
+    const root = parts[1] === "" ? "/sys/fs/cgroup" : "/sys/fs/cgroup/cpu";
+    let folder = parts[2];
+    while (true) { // the limits of the groups around count too
+      const place = `${root}${folder === "/" ? "" : folder}`;
+      const limit = parts[1] === ""
+        ? limitIn(readSmall(`${place}/cpu.max`).trim().split(" "))
+        : limitIn([readSmall(`${place}/cpu.cfs_quota_us`).trim(), readSmall(`${place}/cpu.cfs_period_us`).trim()]);
+      if (limit !== null && (least === null || limit < least)) {
+        least = limit;
+      }
+      if (folder === "/" || folder === "") {
+        break;
+      }
+      folder = folder.slice(0, lastSlash(folder));
+    }
+  }
+  return least;
+}
+
+function lastSlash(path: string): usize {
+  let last: usize = 0;
+  for (let i: usize = 0; i < path.length; i++) {
+    last = path[i] === 47 ? i : last;
+  }
+  return last;
+}
+
+function limitIn(parts: string[]): u32 | null {
+  const quota = parts.length === 2 ? parse<u64>(parts[0]) : null;
+  const period = parts.length === 2 ? parse<u64>(parts[1]) : null;
+  if (quota === null || period === null || period === 0 || quota / period >= 0xffffffff) {
+    return null;
+  }
+  return Math.max(1, u32((quota + period - 1) / period));
+}
+
+export interface Group {
+  readonly cores: u32[];
+  readonly bytes: u64;
+}
+
+// The cores that share the largest cache with each core of the list, as in `0-3,8`, and the bytes of that cache.
+export function groupOf(core: u32): Group | null {
+  const folder = `/sys/devices/system/cpu/cpu${core}/cache/index3`;
+  const list = readSmall(`${folder}/shared_cpu_list`).trim();
+  const size = readSmall(`${folder}/size`).trim();
+  const kibibytes = size.endsWith("K") ? parse<u64>(size.slice(0, size.length - 1)) : null;
+  if (list === "" || kibibytes === null) {
+    return null;
+  }
+  const cores: u32[] = [];
+  for (const part of list.split(",")) {
+    const ends = part.split("-");
+    const first = parse<u32>(ends[0]);
+    const last = parse<u32>(ends[ends.length - 1]);
+    if (first === null || last === null) {
+      return null;
+    }
+    for (let i = first; i <= last; i++) {
+      cores.push(i);
+    }
+  }
+  return { cores, bytes: kibibytes * 1024 };
+}
+
+const SMALL: usize = 4096;
+
+// The first bytes of a file of the system, or nothing.
+function readSmall(path: string): string {
+  const file = openFile(path, TO_READ);
+  if (failed(file)) {
+    return "";
+  }
+  const bytes = zeros(SMALL);
+  const size = readFrom(file, addressOf(bytes), u64(SMALL));
+  closeHandle(file);
+  return failed(size) ? "" : textAt(bytes, 0, usize(size));
+}

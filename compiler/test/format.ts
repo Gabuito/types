@@ -255,6 +255,20 @@ function readTables(all: Buffer): string {
   const [moved, shapes] = [".reloc", ".xdata"].map((name) => pe.sections.find((one) => one.name === name)!);
   return JSON.stringify([pe.symbols(), entries.map((one) => [one.start, one.end, one.info - shapes!.address]), all.toString("latin1", moved!.offset, moved!.offset + moved!.size), shapes!.size]);
 }
+// Das constantes do runtime ao fim do que é só para ler, como o cabeçalho diz.
+function imageSize(file: Buffer): number {
+  if (file.toString("latin1", 0, 2) === "MZ") {
+    const pe = file.readUInt32LE(60);
+    const first = pe + 24 + file.readUInt16LE(pe + 20);
+    for (let at = first; at < first + 40 * file.readUInt16LE(pe + 6); at += 40) {
+      if (file.toString("latin1", at, at + 7) === ".rdata\0") return file.readUInt32LE(at + 12) + file.readUInt32LE(at + 8) - 0x1000;
+    }
+    return -1;
+  }
+  const loads = Array.from({ length: file.readUInt16LE(56) }, (_, i) => 64 + 56 * i).filter((at) => file.readUInt32LE(at) === 1);
+  const start = Math.min(...loads.map((at) => Number(file.readBigUInt64LE(at + 16))));
+  return Math.max(...loads.map((at) => Number(file.readBigUInt64LE(at + 16) + file.readBigUInt64LE(at + 40)))) - start;
+}
 // Os dois binários só diferem em posições: as da mesma palavra em cada texto.
 function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from: string, to: string) {
   checks++;
@@ -270,6 +284,12 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
   }
   if (left.start !== right.start || !left.rest[1]!.equals(right.rest[1]!)) return fail(name, `binário de ${what}`, `o que está em volta da lista de quem chamou`);
   const [a, b] = [Buffer.from(left.rest[0]!), Buffer.from(right.rest[0]!)];
+  // O tamanho da imagem inclui a lista, e o resto dela já tem de ser igual: em cada um, é o que o cabeçalho diz, e mais nenhum.
+  for (const [all, mine] of [[one, a], [other, b]] as const) {
+    const at = (all.toString("latin1", 0, 2) === "MZ" ? 0x400 : 0x1000) + 0xc88;
+    if (Number(all.readBigUInt64LE(at)) !== imageSize(all)) return fail(name, `binário de ${what}`, `o tamanho da imagem: ${all.readBigUInt64LE(at)} e ${imageSize(all)}`);
+    mine.fill(0, at, at + 8);
+  }
   for (const all of [a, b]) {
     const isWindows = all.toString("latin1", 0, 2) === "MZ", constants = isWindows ? 0x400 : 0x1000;
     if (isWindows) all.writeUInt32LE(0, all.readUInt32LE(60) + 88); // a soma do arquivo todo
@@ -287,9 +307,9 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
     const inCode = (start: number) => [a, b].every((one) => one[start] === 0xba && one[start + 5] === 0xb9)
       && same(a.readUInt32LE(start + 1) * 2 ** 23 + a.readUInt32LE(start + 6), b.readUInt32LE(start + 1) * 2 ** 23 + b.readUInt32LE(start + 6));
     // Ou em dois `mov dword [estado da thread + lugar], metade`: 12 bytes cada um no Linux, por fs, e 10 no Windows, por rcx.
-    const [store, long] = a.toString("latin1", 0, 2) === "MZ" ? ["c781", 10] : ["64c70425", 12];
+    const [store, long] = one.toString("latin1", 0, 2) === "MZ" ? ["c781", 10] : ["64c70425", 12];
     const half = (one: Buffer, start: number) => one.readUInt32LE(start + long - 4);
-    const inStore = (start: number) => [a, b].every((one) => [start, start + long].every((from) => one.toString("hex", from, from + store.length / 2) === store))
+    const inStore = (start: number) => [a, b].every((all) => [start, start + long].every((from) => all.toString("hex", from, from + store.length / 2) === store))
       && same(half(a, start) + half(a, start + long) * 2 ** 32, half(b, start) + half(b, start + long) * 2 ** 32);
     const inData = (start: number) => same(Number(a.readBigUInt64LE(start)), Number(b.readBigUInt64LE(start)));
     const backs = Array.from({ length: 24 }, (_, back) => i - back);

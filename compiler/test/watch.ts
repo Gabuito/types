@@ -645,9 +645,13 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
   // O que cada mudança trocou: as versões de todas as funções, por mudança.
   const versions: Map<string, number>[] = [];
   const known = () => new Map(functions.map((one) => [one.key, one.constant < 0 ? one.version : constants[one.constant]!]));
+  // E as instâncias da genérica que o texto de cada função usa, por mudança.
+  const used: Map<string, string[]>[] = [];
+  const instances = () => new Map(functions.map((one) => [one.key, [...textOf(one).matchAll(/\bf3<(.+?)>(?=[(;])/g)].map((all) => all[1]!).filter((type) => type !== "T")]));
   try {
     await session.until(() => session.lines.length > 20, "o programa", windows ? 180_000 : 10_000); // a saída vem em blocos, e lá sleep(1) leva 16 ms
     versions.push(known());
+    used.push(instances());
     for (let i = 0; i < count; i++) {
       version++;
       const changed = new Set<Drawn>();
@@ -680,10 +684,11 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
       if (!said.startsWith("replaced ") && !(said === "no function changed" && expected === "")) throw new Error(`mudança ${version}: ${said}`);
       if (without(names.split(", ")) !== expected) throw new Error(`mudança ${version}: trocou ${names}, e não ${expected}`);
       versions.push(known());
+      used.push(instances());
     }
     await sleep(60);
     if (session.exit !== null) throw new Error(`o programa terminou com ${session.exit}: ${session.said.join("\n")}`);
-    checkDrawn(session.lines.slice(0, -1), versions);
+    checkDrawn(session.lines.slice(0, -1), versions, used);
     passed++;
     drawn.changes += count;
   } catch (error) {
@@ -693,11 +698,11 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
   running.delete(session);
 }
 
-const drawn = { changes: 0, calls: 0, crossed: 0, old: 0 };
+const drawn = { changes: 0, calls: 0, crossed: 0, old: 0, left: 0 };
 
 // O que o programa escreveu, em ordem: "+f v" quando uma chamada começa, "-f v" quando termina, "*f a b" quando um literal
 // guardado por f roda.
-function checkDrawn(lines: string[], versions: Map<string, number>[]): void {
+function checkDrawn(lines: string[], versions: Map<string, number>[], used: Map<string, string[]>[]): void {
   let now = 0; // a mudança mais nova que alguma chamada já mostrou
   const open: [name: string, version: number, since: number][] = [];
   for (const [i, line] of lines.entries()) {
@@ -718,7 +723,15 @@ function checkDrawn(lines: string[], versions: Map<string, number>[]): void {
     drawn.calls++;
     // A chamada tem que ser do texto de agora, ou de uma mudança que ninguém tinha visto ainda.
     if (versions[now]!.get(name!) !== version) {
-      const next = versions.findIndex((all, at) => at > now && all.get(name!) === version);
+      let next = versions.findIndex((all, at) => at > now && all.get(name!) === version);
+      // Uma instância que o texto novo não usa fica como estava (types-4.md), e quem já rodava com o texto antigo ainda a chama.
+      const caller = open.at(-1);
+      if (next < 0 && name === "f3" && caller !== undefined) {
+        const last = (type: string, at: number) => used.findLastIndex((all, one) => one <= at && [...all.values()].some((types) => types.includes(type)));
+        const isLeft = (type: string, at: number) => { const one = last(type, at); return one >= 0 && one < at && versions[one]!.get(name) === version; };
+        next = versions.findIndex((_, at) => at >= now && used[caller[2]]!.get(caller[0])!.some((type) => isLeft(type, at)));
+        if (next >= 0) drawn.left++;
+      }
       if (next < 0) throw new Error(`linha ${i}: ${line} não é o texto da mudança ${now}, em que ${name} tem ${versions[now]!.get(name!)}`);
       now = next;
     }
@@ -733,7 +746,7 @@ const each = Math.min(total, 125); // mudanças de cada programa
 const seeds = Array.from({ length: Math.ceil(total / each) }, (_, i) => Number(options.seed) * 1000 + i);
 if (isWanted("sorteio")) {
   await inParallel(seeds, Number(options.jobs), (seed) => runDrawn(seed, each));
-  console.log(`${drawn.changes} mudanças sorteadas, ${drawn.calls} chamadas, ${drawn.crossed} atravessadas por uma mudança, ${drawn.old} usos de um literal antigo`);
+  console.log(`${drawn.changes} mudanças sorteadas, ${drawn.calls} chamadas, ${drawn.crossed} atravessadas por uma mudança, ${drawn.old} usos de um literal antigo, ${drawn.left} de uma instância que o texto novo não usa`);
   if (failed === 0 && (drawn.crossed === 0 || drawn.old === 0)) fail("sorteio", "nenhuma chamada foi atravessada, ou nenhum literal ficou antigo");
 }
 // ---------------------------------------------------------------- a memória

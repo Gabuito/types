@@ -95,6 +95,12 @@ draw_secret:
         push    rsi
         push    rdi
         sub     rsp, 24
+        lock bts qword [D(D_DRAWING)], 0
+        jnc     .again
+.wait:  pause                           ; another thread draws it
+        cmp     qword [D(D_SECRET)], 0
+        je      .wait
+        jmp     .drawn
 .again:
 %if WINDOWS
         mov     rbx, rsp
@@ -134,7 +140,7 @@ draw_secret:
         xor     rcx, rdi
         mov     [D(D_SECRET + 24)], rcx
         mov     [D(D_SECRET)], rax
-        add     rsp, 24
+.drawn: add     rsp, 24
         pop     rdi
         pop     rsi
         pop     rbx

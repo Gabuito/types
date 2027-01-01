@@ -1,0 +1,776 @@
+// Threads, and what they share. Each thread has the memory of its own objects apart from that of the others: see
+// runtime/thread.inc. What goes from one to another is copied to a pack, which is outside of all of them, or is in one
+// already. The compiler checks what a function that runs in another thread uses: see src/thread.ty.
+import { IDLE, NOTHING } from "std/internal/bytes";
+import { steady } from "std/internal/system";
+import { coreLimit, coresAround, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile, wake } from "std/internal/thread";
+
+// The system did not give another thread.
+export class ThreadFailed extends Error {}
+
+// This core is not one of those that the process can use.
+export class InvalidCores extends Error {
+  readonly core: u32;
+}
+
+// The system does not let the program have this priority.
+export class PermissionDenied extends Error {}
+
+// It was not ready after this time.
+export class TimedOut extends Error {}
+
+// Nobody sees this one: what waits for a task that will give nothing throws it, and the compiler takes it to the end of
+// the body of the scope, past each `catch`. By then, the scope has the error to throw.
+export class #Ended extends Error {}
+
+function ended(): void throws #Ended {
+  throw new #Ended();
+}
+
+export interface #Held<T extends Nullable> {
+  readonly value: T;
+}
+
+// ---------------------------------------------------------------- values that several threads read
+
+// A value that nobody changes any more. All that has it has the same one, and it goes away with the last of them.
+//: interface Shared<T> {
+//:   read(): readonly T;
+//:   split(n: usize): Shared<T>[]; // of an array: up to n parts of it, in order, without copying an element
+//: }
+//: new Shared<T>(value: T) // the value is written as copy x
+export interface Shared<T> {
+  readonly #box: #Held<T>;
+  readonly #pack: u64;
+  readonly #next: u64;
+}
+
+// Builds a value that is shared from the start, without a copy. What build creates and does not return also stays while
+// the value does.
+export function region<T, E extends Error, F extends Effect>(build: () => T throws E uses F): Shared<T> throws E uses F {
+  const run: () => #Held<T> throws E uses F = () => ({ value: try build() });
+  const pack = #seal(run);
+  const outer = #enter();
+  const inside: () => #Held<T> throws E uses F = #unseal(pack); // what it uses from outside is copied to the new area
+  #drop(pack);
+  const failed = #tryRun(inside);
+  if (failed !== 0) {
+    const fields = #leave(outer, 1, #fields());
+    const again: () => #Held<T> throws E uses F = #thrower(failed);
+    #throwFields(fields); // nothing comes between this and the error, because a collection would not see it
+    try again();
+  }
+  const held: #Held<T> = #result();
+  const shared: Shared<T> = #leave(outer, 0, held);
+  return shared;
+}
+
+// new Shared(copy value)
+export function #newShared<T>(value: T): Shared<T> {
+  const held: #Held<T> = { value };
+  const pack = #seal(held);
+  return #share(pack, word(pack + PACK_ROOT));
+}
+
+export function #readShared<T>(shared: Shared<T>): T {
+  return shared.#box.value;
+}
+
+// Up to so many parts of the array, in its order, with lengths that differ by one at most. None is empty. Size is that of
+// an element in memory.
+export function #splitShared<T>(shared: Shared<T[]>, parts: usize, size: u64): Shared<T[]>[] {
+  if (parts === 0) {
+    #misuse(8);
+  }
+  const all: Shared<T[]>[] = [];
+  const length = u64(shared.#box.value.length);
+  const count = Math.min(u64(parts), length);
+  for (let i: u64 = 0; i < count; i++) {
+    const start = length / count * i + Math.min(i, length % count);
+    all.push(partOf(shared, start, length / count + (i < length % count ? 1 : 0), size));
+  }
+  return all;
+}
+
+// A pack with an array that has the elements of another one, which it does not copy, and with a handle of the pack where
+// they are.
+function partOf<T>(shared: Shared<T[]>, start: u64, length: u64, size: u64): Shared<T[]> {
+  const box = #place(shared.#box);
+  const whole = word(box);
+  const pack = #take(PART);
+  const held = pack + PACK_VALUE + 16; // before each object there is its size
+  const items = held + 48;
+  const handle = items + 48;
+  put(pack, 1);
+  put(pack + PACK_HANDLES, handle);
+  put(pack + PACK_START, pack);
+  put(pack + PACK_END, pack + PART);
+  put(pack + PACK_SIZE, PART);
+  put(held - 16, 32);
+  put(held, items);
+  put(held + 8, word(box + 8) | PACKED);
+  put(items - 16, 32);
+  put(items, length);
+  put(items + 8, word(whole + 8) | PACKED | VIEW);
+  put(items + 16, word(whole + 16) + start * size);
+  put(items + 24, (length * size + 31) / 16 * 16);
+  put(handle - 16, 32);
+  put(handle, box);
+  put(handle + 8, PACKED | SHARE);
+  put(handle + 16, shared.#pack);
+  #count(shared.#pack, 1);
+  return #share(pack, held);
+}
+
+const PART: u64 = 208;
+const PACKED: u64 = 0x400; // the kinds of an object there
+const VIEW: u64 = 0x800;
+const SHARE: u64 = 0x200;
+
+// ---------------------------------------------------------------- numbers that several threads change
+
+// A number or a `boolean` that several threads change, one at a time.
+//: interface Atomic<T> {
+//:   read(): T;
+//:   write(value: T): void;
+//:   update(change: (value: T) => T): T; // the value from before. It can call change more than once
+//: }
+//: new Atomic<T>(value: T)
+export interface Atomic<T> {
+  readonly #place: u64; // of its value
+  readonly #pack: u64;
+  readonly #next: u64;
+}
+
+// In a pack: see runtime/thread.inc.
+const PACK_HANDLES: u64 = 16;
+const PACK_START: u64 = 24;
+const PACK_END: u64 = 32;
+const PACK_SIZE: u64 = 48;
+const PACK_ROOT: u64 = 56;
+const PACK_VALUE: u64 = 64;
+const CELL: u64 = 72; // bytes of one that only has a number
+
+// new Atomic<T>(value)
+export function #newAtomic<T>(value: T): Atomic<T> {
+  const pack = #take(CELL);
+  put(pack, 1);
+  put(pack + PACK_SIZE, CELL);
+  #swap(pack + PACK_VALUE, value);
+  return #share(pack, pack + PACK_VALUE);
+}
+
+export function #readAtomic<T>(atomic: Atomic<T>): T uses memory.raw {
+  // Who has the handle keeps the number there, and a processor reads 8 bytes at once.
+  raw {
+    return #peek(atomic.#place);
+  }
+}
+
+export function #writeAtomic<T>(atomic: Atomic<T>, value: T): void {
+  #swap(atomic.#place, value);
+}
+
+// Returns what it had before.
+export function #updateAtomic<T>(atomic: Atomic<T>, change: (value: T) => T): T {
+  while (true) {
+    const old = #readAtomic(atomic);
+    if (#exchange(atomic.#place, old, change(old))) {
+      return old;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- memory that several threads use
+
+// All of these numbers have 8 bytes, at addresses that #take gave.
+function word(address: u64): u64 uses memory.raw {
+  // Who calls has not given it back yet.
+  raw {
+    return ptr<u64>(address).read();
+  }
+}
+
+function put(address: u64, value: u64): void uses memory.raw {
+  // Who calls has not given it back yet.
+  raw {
+    ptr<u64>(address).write(value);
+  }
+}
+
+const FREE: u64 = 0; // a lock
+const TAKEN: u64 = 1;
+const WANTED: u64 = 2; // and somebody waits for it
+const TRIES: u64 = 100;
+
+function lock(address: u64): void {
+  for (let i: u64 = 0; i < TRIES; i++) {
+    if (word(address) === FREE && #exchange(address, FREE, TAKEN)) {
+      return;
+    }
+  }
+  while (#swap(address, WANTED) !== FREE) {
+    waitWhile(address, WANTED, NOTHING);
+  }
+}
+
+function unlock(address: u64): void {
+  if (#swap(address, FREE) === WANTED) {
+    wake(address, false);
+  }
+}
+
+// A scope. The first word is the lock for all the others, and for those of its tasks and threads.
+const G_QUEUED: u64 = 8; // grows with each change that a thread without a task waits for,
+const G_ENDED: u64 = 16; // and with each task that ended
+const G_FIRST: u64 = 24; // the tasks that wait for their turn
+const G_LAST: u64 = 32;
+const G_TASKS: u64 = 40; // all of them
+const G_WORKERS: u64 = 48;
+const G_THREADS: u64 = 56; // how many threads there are,
+const G_IDLE: u64 = 64; // those without a task,
+const G_WAITING: u64 = 72; // and how many tasks wait for their turn,
+const G_RUNNING: u64 = 80; // run,
+const G_FINISHED: u64 = 88; // or ended
+const G_LIMIT: u64 = 96; // the options
+const G_STACK: u64 = 104;
+const G_CORES: u64 = 112; // a pack, or 0
+const G_PRIORITY: u64 = 120; // 0 = that of who opened it, 1 = low, 2 = high
+const G_ERROR: u64 = 128; // the number of the first error, or 0,
+const G_FIELDS: u64 = 136; // and a pack with its fields, or 0
+const G_CLOSED: u64 = 144; // 1 = there will be no other task
+const GROUP: u64 = 152;
+
+const T_GROUP: u64 = 0;
+const T_WORK: u64 = 8; // a pack with the function
+const T_STATE: u64 = 16;
+const T_RESULT: u64 = 24; // a pack with what it returned
+const T_QUEUE: u64 = 32; // the next one that waits
+const T_NEXT: u64 = 40; // the next one of all
+const T_DROP: u64 = 48; // a pack with the function that frees the result that nobody took, or 0
+const TASK: u64 = 56;
+
+const RUNNING: u64 = 1; // before that, 0
+const FINISHED: u64 = 2;
+const LOST: u64 = 3; // it threw, or never started
+const GIVEN: u64 = 4; // it ended, and the result, which has an owner, was given
+
+const W_GROUP: u64 = 40; // before it is what #open uses
+const W_NEXT: u64 = 48;
+const WORKER: u64 = 56;
+
+// Who has the lock waits for the number at group + event to change.
+function rest(group: u64, event: u64, time: u64): void {
+  const seen = word(group + event);
+  unlock(group);
+  waitWhile(group + event, seen & 0xffffffff, time);
+  lock(group);
+}
+
+// The same, for a wait that can be long: isLoose says if there is memory to give back after a second of it. Then it is
+// done instead, and who waits looks again at what it waits for.
+function restLong(group: u64, event: u64, start: u64, time: u64, ref isLoose: boolean): void {
+  const spent = isLoose ? steady() - start : 0;
+  if (isLoose && spent >= IDLE * 1_000_000) {
+    unlock(group);
+    #settle();
+    lock(group);
+    isLoose = false;
+    return;
+  }
+  rest(group, event, isLoose ? Math.min(time, IDLE * 1_000_000 - spent) : time);
+}
+
+function tell(group: u64, event: u64): void {
+  #count(group + event, 1);
+  wake(group + event, true);
+}
+
+// ---------------------------------------------------------------- threads
+
+// The task ended, and who waits for it finds its result.
+function endTask(task: u64, state: u64): void {
+  const group = word(task + T_GROUP);
+  lock(group);
+  put(task + T_STATE, state);
+  put(group + G_RUNNING, word(group + G_RUNNING) - 1);
+  put(group + G_FINISHED, word(group + G_FINISHED) + 1);
+  tell(group, G_ENDED);
+  unlock(group);
+}
+
+// What each thread of a scope does: one task after the other.
+function serveTasks(record: u64): void {
+  const group = word(record + W_GROUP);
+  prepare(group);
+  let start = steady();
+  let isLoose = #isLoose();
+  lock(group);
+  while (true) {
+    const task = word(group + G_FIRST);
+    if (task !== 0) {
+      put(group + G_FIRST, word(task + T_QUEUE));
+      put(group + G_WAITING, word(group + G_WAITING) - 1);
+      put(task + T_STATE, RUNNING);
+      put(group + G_RUNNING, word(group + G_RUNNING) + 1);
+      if (word(group + G_ERROR) === 0) {
+        unlock(group);
+        runTask(task);
+      } else {
+        unlock(group);
+        dropWork(word(task + T_WORK));
+        endTask(task, LOST);
+      }
+      start = steady();
+      isLoose = #isLoose();
+      lock(group);
+    } else if (word(group + G_CLOSED) !== 0) {
+      break;
+    } else {
+      put(group + G_IDLE, word(group + G_IDLE) + 1);
+      restLong(group, G_QUEUED, start, NOTHING, ref isLoose);
+      put(group + G_IDLE, word(group + G_IDLE) - 1);
+    }
+  }
+  unlock(group);
+}
+
+// What the options ask was tried before by who opened the scope.
+function prepare(group: u64): void {
+  const cores = word(group + G_CORES);
+  if (cores !== 0) {
+    const held: #Held<u32[]> = #unseal(cores);
+    stayIn(held.value);
+  }
+  const priority = word(group + G_PRIORITY);
+  if (priority !== 0) {
+    setPriority(levelOf(priority === 1, priorityHere()));
+  }
+}
+
+function runTask(task: u64): void {
+  const work = word(task + T_WORK);
+  const run: (task: u64) => void = #unseal(work);
+  #drop(work);
+  run(task);
+}
+
+// The error with this number is the one that the scope throws, if it is the first. False if it is not, and then the pack
+// with its fields goes away.
+function fail(group: u64, error: u64, fields: u64): boolean {
+  lock(group);
+  const isFirst = word(group + G_ERROR) === 0;
+  if (isFirst) {
+    put(group + G_ERROR, error);
+    put(group + G_FIELDS, fields);
+  }
+  unlock(group);
+  if (!isFirst && fields !== 0) {
+    #drop(fields);
+  }
+  return isFirst;
+}
+
+// ---------------------------------------------------------------- tasks
+
+export type Priority = "low" | "normal" | "high";
+
+// { } is enough, and so is none. Each comment ends in what an option is if it is left out.
+export interface ScopeOptions {
+  readonly threads?: u32; // how many run at the same time: all
+  readonly stackSize?: usize; // bytes of each thread: 1 MiB
+  readonly cores?: readonly u32[]; // where they run: the cores of the process
+  readonly priority?: Priority; // "normal", that of who opens the scope
+}
+
+// The tasks of a scope. Tasks<E> is the type of a parameter that receives them and can spawn a task that throws E. What
+// f captures crosses to another thread: numbers, text, structs, Shared, Atomic, own, and copy x of anything else.
+//: interface Tasks {
+//:   spawn<T>(f: () => T): Task<T> throws ThreadFailed uses thread.start;
+//:   stats(): TaskStats;
+//: }
+export interface Tasks {
+  readonly #group: u64;
+}
+
+// What a function that runs in another thread returns, when it ends. Its error is thrown by scope, not by join.
+//: interface Task<T> {
+//:   join(): T;
+//:   join(options: { timeout: u32 }): T throws TimedOut; // in milliseconds
+//: }
+export interface Task<T extends Nullable> {
+  readonly #task: u64;
+  #held: #Result | null; // the #Held<T>, once it was asked for
+}
+
+export interface #Result {}
+
+// How many of each there are now.
+export interface TaskStats {
+  readonly threads: u32;
+  readonly running: u32;
+  readonly waiting: u32;
+  readonly finished: u32;
+}
+
+const STACK: usize = 1_048_576;
+const SMALLEST_STACK: usize = 65_536;
+
+// Runs body, and returns what it returns once all of its tasks ended. It throws what body and the tasks throw.
+// options can be left out.
+//: function scope<R>(options: ScopeOptions, body: (ref tasks: Tasks) => R): R;
+export function scope<R extends Nullable, E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => R throws E uses F, drop: ((value: R) => void) | null, check: (options: ScopeOptions) => void throws C): R throws E | C uses F {
+  if (options.threads === 0 || (options.stackSize ?? STACK) < SMALLEST_STACK || options.cores?.length === 0) {
+    #misuse(8);
+  }
+  try check(options);
+  const group = #take(GROUP);
+  put(group + G_LIMIT, u64(options.threads ?? 0));
+  put(group + G_STACK, u64(options.stackSize ?? STACK));
+  const cores = options.cores ?? coresAround();
+  if (cores !== null) {
+    const held: #Held<u32[]> = { value: [...cores] };
+    put(group + G_CORES, #seal(held));
+  }
+  put(group + G_PRIORITY, options.priority === "low" ? 1 : options.priority === "high" ? 2 : 0);
+  const tasks: Tasks = { #group: group };
+  const run: () => #Held<R> throws E uses F = () => ({ value: try body(ref tasks) });
+  const failed = #tryRun(run);
+  const held: #Held<R> = #result();
+  const mine = #fields();
+  const isFirst = failed !== 0 && fail(group, failed, 0);
+  finish(group);
+  const error = word(group + G_ERROR);
+  const pack = word(group + G_FIELDS);
+  #give(group, GROUP);
+  if (error !== 0) {
+    if (failed === 0 && drop !== null) {
+      drop(held.value);
+    }
+    const again: () => #Held<R> throws E uses F = #thrower(error);
+    if (isFirst) {
+      #throwFields(mine);
+    } else if (pack !== 0) {
+      const fields = #unseal(pack);
+      #drop(pack);
+      #throwFields(fields);
+    }
+    try again();
+  }
+  return held.value;
+}
+
+export function #scopeNothing<E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => void throws E uses F, check: (options: ScopeOptions) => void throws C): void throws E | C uses F {
+  const all: (ref tasks: Tasks) => u8 throws E uses F = (ref tasks) => {
+    try body(ref tasks);
+    return 0;
+  };
+  try scope(options, all, null, check);
+}
+
+// Before the body runs: an option that asks for what the system does not give throws.
+export function #checkCores(options: ScopeOptions): void throws InvalidCores {
+  const known = coresHere();
+  for (const core of options.cores ?? []) {
+    if (!known.includes(core)) {
+      throw new InvalidCores({ core });
+    }
+  }
+}
+
+export function #checkPriority(options: ScopeOptions): void throws PermissionDenied {
+  if (options.priority === "high") {
+    const now = priorityHere();
+    if (!setPriority(levelOf(false, now))) {
+      throw new PermissionDenied();
+    }
+    setPriority(now);
+  }
+}
+
+export function #checkBoth(options: ScopeOptions): void throws InvalidCores | PermissionDenied {
+  try #checkCores(options);
+  try #checkPriority(options);
+}
+
+export function #checkNone(options: ScopeOptions): void {}
+
+// Waits for the tasks, and ends the threads.
+function finish(group: u64): void {
+  const start = steady();
+  let isLoose = #isLoose();
+  lock(group);
+  while (word(group + G_WAITING) + word(group + G_RUNNING) !== 0) {
+    restLong(group, G_ENDED, start, NOTHING, ref isLoose);
+  }
+  put(group + G_CLOSED, 1);
+  tell(group, G_QUEUED);
+  unlock(group);
+  let worker = word(group + G_WORKERS);
+  while (worker !== 0) {
+    #close(worker);
+    const next = word(worker + W_NEXT);
+    #give(worker, WORKER);
+    worker = next;
+  }
+  let task = word(group + G_TASKS);
+  while (task !== 0) {
+    if (word(task + T_DROP) !== 0) {
+      if (word(task + T_STATE) === FINISHED) {
+        const free: (task: u64) => void = #unseal(word(task + T_DROP));
+        free(task);
+      }
+      #drop(word(task + T_DROP));
+    }
+    if (word(task + T_RESULT) !== 0) {
+      #drop(word(task + T_RESULT));
+    }
+    const next = word(task + T_NEXT);
+    #give(task, TASK);
+    task = next;
+  }
+  if (word(group + G_CORES) !== 0) {
+    #drop(word(group + G_CORES));
+  }
+}
+
+// tasks.spawn(f). Takes is true if f takes variables with an owner: then f runs also to let them go, and #begin ends it.
+// Drop is for a result with an owner.
+export function #spawn<T extends Nullable, E extends Error, F extends Effect>(tasks: Tasks, f: () => T throws E uses F, takes: boolean, drop: ((value: T) => void) | null): Task<T> throws ThreadFailed uses thread.start, F {
+  const run: () => #Held<T> throws E uses F = () => ({ value: try f() });
+  const work: (task: u64) => void uses F = (task) => {
+    if (task === 0) {
+      if (takes) {
+        #tryRun(givesOne);
+        #tryRun(run);
+        #tryRun(givesNone);
+      }
+      return;
+    }
+    const failed = #tryRun(run);
+    if (failed === 0) {
+      const held: #Held<T> = #result();
+      put(task + T_RESULT, #seal(held));
+      endTask(task, FINISHED);
+    } else {
+      const fields = #fields();
+      fail(word(task + T_GROUP), failed, fields === 0 ? 0 : #seal(fields));
+      endTask(task, LOST);
+    }
+  };
+  const free: (task: u64) => void = (task) => {
+    const held: #Held<T> = #unseal(word(task + T_RESULT));
+    drop!(held.value);
+  };
+  const task = try start(tasks.#group, #seal(work), drop === null ? 0 : #seal(free));
+  return { #task: task, #held: null };
+}
+
+export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => void throws E uses F, takes: boolean): Task<u8> throws ThreadFailed uses thread.start, F {
+  const all: () => u8 throws E uses F = () => { try f(); return 0; };
+  return try #spawn(tasks, all, takes, null);
+}
+
+function givesOne(): u64 {
+  return 1;
+}
+
+function givesNone(): u64 {
+  return 0;
+}
+
+// The first thing that a task with variables of its own calls, once it has them.
+export function #begin(): void throws #Ended {
+  const known: u64 = #result();
+  if (known === 1) {
+    ended();
+  }
+}
+
+// The task with this work never runs.
+function dropWork(work: u64): void {
+  const run: (task: u64) => void = #unseal(work);
+  #drop(work);
+  run(0);
+}
+
+// Puts a task in the list, and opens a thread for it if none is free.
+function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
+  const task = #take(TASK);
+  put(task + T_GROUP, group);
+  put(task + T_WORK, work);
+  put(task + T_DROP, drop);
+  lock(group);
+  const threads = word(group + G_THREADS);
+  const limit = word(group + G_LIMIT);
+  if (word(group + G_WAITING) >= word(group + G_IDLE) && (limit === 0 || threads < limit)) {
+    const worker = #take(WORKER);
+    put(worker + W_GROUP, group);
+    const serve: (record: u64) => void = serveTasks;
+    if (!#open(serve, word(group + G_STACK), worker)) {
+      unlock(group);
+      #give(worker, WORKER);
+      #give(task, TASK);
+      if (drop !== 0) {
+        #drop(drop);
+      }
+      dropWork(work);
+      throw new ThreadFailed();
+    }
+    put(worker + W_NEXT, word(group + G_WORKERS));
+    put(group + G_WORKERS, worker);
+    put(group + G_THREADS, threads + 1);
+  }
+  if (word(group + G_FIRST) === 0) {
+    put(group + G_FIRST, task);
+  } else {
+    put(word(group + G_LAST) + T_QUEUE, task);
+  }
+  put(group + G_LAST, task);
+  put(group + G_WAITING, word(group + G_WAITING) + 1);
+  put(task + T_NEXT, word(group + G_TASKS));
+  put(group + G_TASKS, task);
+  if (word(group + G_IDLE) !== 0) {
+    tell(group, G_QUEUED);
+  }
+  unlock(group);
+  return task;
+}
+
+// task.join()
+export function #joinTask<T extends Nullable>(task: Task<T>): T throws #Ended {
+  waitFor(task.#task, NOTHING);
+  return known(task);
+}
+
+// task.join({ timeout })
+export function #joinWithin<T extends Nullable>(task: Task<T>, timeout: u32): T throws TimedOut | #Ended {
+  try waitUntil(task.#task, timeout);
+  return known(task);
+}
+
+export function #joinNothing(task: Task<u8>): void throws #Ended {
+  waitFor(task.#task, NOTHING);
+  if (word(task.#task + T_STATE) === LOST) {
+    ended();
+  }
+}
+
+// The same for a result with an owner, which is given once.
+export function #joinTaken<T extends Nullable>(task: Task<T>): T throws #Ended {
+  waitFor(task.#task, NOTHING);
+  const held: #Held<T> = resultOf(task.#task);
+  return held.value;
+}
+
+export function #joinTakenWithin<T extends Nullable>(task: Task<T>, timeout: u32): T throws TimedOut | #Ended {
+  try waitUntil(task.#task, timeout);
+  const held: #Held<T> = resultOf(task.#task);
+  return held.value;
+}
+
+function known<T extends Nullable>(task: Task<T>): T throws #Ended {
+  const before = task.#held;
+  if (before !== null) {
+    const same: #Held<T> = #given(before);
+    return same.value;
+  }
+  if (word(task.#task + T_STATE) === LOST) {
+    ended();
+  }
+  const held: #Held<T> = #unseal(word(task.#task + T_RESULT));
+  const mine: Task<T> = #given(task); // for a parameter to be changed
+  mine.#held = #given(held);
+  return held.value;
+}
+
+function resultOf<T extends Nullable>(task: u64): #Held<T> throws #Ended {
+  const state = word(task + T_STATE);
+  if (state === LOST) {
+    ended();
+  }
+  if (state === GIVEN) {
+    #misuse(8);
+  }
+  put(task + T_STATE, GIVEN);
+  const held: #Held<T> = #unseal(word(task + T_RESULT));
+  return held;
+}
+
+function waitUntil(task: u64, timeout: u32): void throws TimedOut {
+  if (timeout === 0) {
+    #misuse(8);
+  }
+  if (!waitFor(task, u64(timeout) * 1_000_000)) {
+    throw new TimedOut();
+  }
+}
+
+// False if so many nanoseconds passed before.
+function waitFor(task: u64, time: u64): boolean {
+  const group = word(task + T_GROUP);
+  const start = steady();
+  let isLoose = #isLoose();
+  lock(group);
+  while (word(task + T_STATE) < FINISHED) {
+    const spent = time === NOTHING ? 0 : steady() - start;
+    if (spent > time) {
+      unlock(group);
+      return false;
+    }
+    restLong(group, G_ENDED, start, time === NOTHING ? NOTHING : time - spent + 1, ref isLoose);
+  }
+  unlock(group);
+  return true;
+}
+
+// tasks.stats()
+export function #stats(tasks: Tasks): TaskStats {
+  const group = tasks.#group;
+  lock(group);
+  const stats: TaskStats = {
+    threads: u32(word(group + G_THREADS)),
+    running: u32(word(group + G_RUNNING)),
+    waiting: u32(word(group + G_WAITING)),
+    finished: u32(word(group + G_FINISHED)),
+  };
+  unlock(group);
+  return stats;
+}
+
+// ---------------------------------------------------------------- the machine
+
+// Cores that share the largest cache.
+export interface CoreGroup {
+  readonly cores: u32[];
+  readonly cacheBytes: u64;
+}
+
+// How many cores the process can use at the same time.
+export function cpuCount(): u32 uses thread.read {
+  const cores = Math.max(1, u32(coresHere().length));
+  return Math.min(cores, coreLimit() ?? cores);
+}
+
+// Null if the system does not say.
+export function coreGroups(): CoreGroup[] | null uses thread.read {
+  const groups: CoreGroup[] = [];
+  const seen = new Set<u32>();
+  const known = coresHere();
+  for (const core of known) {
+    if (seen.has(core)) {
+      continue;
+    }
+    const group = groupOf(core);
+    if (group === null) {
+      return null;
+    }
+    const cores = group.cores.filter((one) => known.includes(one));
+    for (const one of cores) {
+      seen.add(one);
+    }
+    seen.add(core);
+    groups.push({ cores, cacheBytes: group.bytes });
+  }
+  return groups;
+}

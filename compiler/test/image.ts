@@ -67,13 +67,14 @@ export class Pe {
     const found = new Map<number, string>();
     const [start, size] = this.directory(1);
     for (let entry = start; ; entry += 20) {
-      const names = this.bytes.readUInt32LE(this.at(entry));
+      const addresses = this.bytes.readUInt32LE(this.at(entry + 16));
+      // Sem espaço para a segunda lista, o sistema lê os nomes da primeira.
+      const names = this.bytes.readUInt32LE(this.at(entry)) || addresses;
       if (names === 0) {
         if (entry + 20 !== start + size) throw new Error("o diretório de importações não termina onde diz");
         return found;
       }
       const library = this.text(this.bytes.readUInt32LE(this.at(entry + 12)));
-      const addresses = this.bytes.readUInt32LE(this.at(entry + 16));
       for (let i = 0; ; i += 8) {
         const name = this.bytes.readBigUInt64LE(this.at(names + i));
         if (name !== this.bytes.readBigUInt64LE(this.at(addresses + i))) throw new Error("as duas listas de importações diferem");

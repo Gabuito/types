@@ -52,6 +52,7 @@ export const isDevice = (platform: string) => platform === "windows-x64" || plat
 // virtual que mostra o processador do hospedeiro só se conhece pelo --virtual.
 export function machineName(platform: string, model = "?", virtual = false): string {
   if (!isDevice(platform)) return model;
+  if (process.env["GITHUB_ACTIONS"]) return "uma máquina virtual do GitHub";
   return virtual || /QEMU|KVM|Virtual/i.test(model) ? "uma máquina virtual" : "um computador real";
 }
 

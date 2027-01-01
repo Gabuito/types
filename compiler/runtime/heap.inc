@@ -92,12 +92,19 @@
 %define HP_MARKEND   240                ; Windows: end of what is usable of the mark stack
 %define HP_FOREIGN   248                ; 1 = something here may refer to memory that is not of this heap
 %define HP_KEPT      0x100              ; an object that stays while the heap does, or 0: what a `Mutex` has
-%define HP_LEADS     0x108              ; 1 = a handle that came here can lead to a `Mutex` or a `Channel`: see area_settle
-%define HP_PTR       0x110              ; by class: the current run,
+%define HP_LEADS     0x108              ; what #lock looks at in the end. Bit 0: a handle that came here can lead to a `Mutex` or a
+                                        ; `Channel`: see area_settle. Bit 1: what came is too large to stay: see weigh
+%define HP_OUTSIDE   0x110              ; bytes of what came here with handles since the last collection
+%define HP_CYCLE     0x118              ; a number that is another one after each collection, below 4096
+%define HP_PTR       0x120              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
 %define HP_AVAILABLE (HP_CURRENT + CLASSES*8) ; and other blocks with free slots
-%if HP_SIZE != HP_AVAILABLE + CLASSES*8
+%define HP_FEW       (HP_AVAILABLE + CLASSES*8) ; where HP_RANGES is when they are few: the system takes longer than all the
+%define FEW_RANGES   16                 ; rest of a small collection
+%define HP_KNOWN     (HP_FEW + FEW_RANGES*24) ; the last packs that weigh counted here: PK_SERIAL << 12 | HP_CYCLE, at the place of
+%define KNOWN        64                 ; the serial. A power of two
+%if HP_SIZE != HP_KNOWN + KNOWN*8
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
 
@@ -172,7 +179,8 @@ heap_open:
         test    edx, OF_MUTEX           ; a thread or a `region` never has less because of them
         jz      .bits
         mov     r12d, LATE_BITS
-.bits:  mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
+.bits:  call    new_cycle
+        mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
         mov     qword [rbx+HP_MARKS], B_MAPS
         mov     qword [rbx+HP_USED], B_MAPS + MAP_SIZE
         mov     rax, 0x7fffffffffffffff
@@ -1299,6 +1307,15 @@ gc_sweep:
         cmp     rbp, rax
         cmova   rax, rbp
         mov     [rbx+HP_TRIGGER], rax
+        mov     qword [rbx+HP_OUTSIDE], 0
+
+; new_cycle: another HP_CYCLE for the heap rbx. All of them take from one count, so that an area does not find its own number
+; in what was seen by one that was in the same place. Changes rax.
+new_cycle:
+        mov     eax, 1
+        lock xadd [D(D_CYCLE)], rax
+        and     eax, 4095
+        mov     [rbx+HP_CYCLE], rax
         ret
 
 ; class_of: rax = size. Returns rcx = its class. Changes rax and rdx.

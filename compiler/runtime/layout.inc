@@ -22,7 +22,7 @@
 ; library, and then they are the thread variables of the executable, which end where fs points. The first
 ; word there is its own address.
 %define TH_SIZE      0xe0
-%define HP_SIZE      0x590
+%define HP_SIZE      0x920
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
                                         ; ArbitraryUserPointer of the thread: one instruction, and not a search for the
@@ -61,36 +61,38 @@
 ; The state of the first thread. A thread that the program opens gets its own from heap_new.
 field D_STATE,     0x000, TH_SIZE + HP_SIZE
 %define D_THREAD   (D_STATE + TH_SIZE)
-field D_ARGS,      0x820, 8            ; Linux: argc and argv; 0 = no arguments
-field D_OUTLEN,    0x828, 8            ; bytes waiting in the output buffer
-field D_LIVE,      0x830, 8            ; bytes of elements currently allocated
-field D_PEAK,      0x838, 8
-field D_COUNT,     0x840, 8            ; calls to alloc
-field D_FAILAT,    0x848, 8            ; allocation that must fail (0 = none)
-field D_HELD,      0x850, 8            ; bytes that alloc and the heaps of all the threads have from the system
-field D_MOST,      0x858, 8            ; and how many they can have, or 0 if nobody looked: see claim
-field D_TLS,       0x868, 8            ; Windows: place of TlsAlloc where each thread keeps the address
+field D_ARGS,      0xa20, 8            ; Linux: argc and argv; 0 = no arguments
+field D_OUTLEN,    0xa28, 8            ; bytes waiting in the output buffer
+field D_LIVE,      0xa30, 8            ; bytes of elements currently allocated
+field D_PEAK,      0xa38, 8
+field D_COUNT,     0xa40, 8            ; calls to alloc
+field D_FAILAT,    0xa48, 8            ; allocation that must fail (0 = none)
+field D_HELD,      0xa50, 8            ; bytes that alloc and the heaps of all the threads have from the system
+field D_MOST,      0xa58, 8            ; and how many they can have, or 0 if nobody looked: see claim
+field D_TLS,       0xa68, 8            ; Windows: place of TlsAlloc where each thread keeps the address
                                        ; of its state. Linux: 1 = fs belongs to the C library
-field D_ENV,       0x900, 8            ; Linux: environment
-field D_INBUF,     0x908, 8            ; input read before it was asked for: a u8 array,
-field D_INPOS,     0x910, 8            ; what was used of it,
-field D_INEND,     0x918, 8            ; and what there is
-field D_PIPE,      0x920, 8            ; Linux: what SIGPIPE did when the program started
-field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
-field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
-field D_EAGER,     0x9b0, 8            ; 1 = each line that the program writes goes out at once
-field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
-field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
-field D_UNIT,      0x9d0, 8            ; types run --watch: the table of the functions, or 0: see live.inc
-field D_ACTIVE,    0x9d8, 8            ; and how many calls of each one did not return, 4 bytes each
-field D_THREADED,  0x9e0, 8            ; 1 = the program opened a thread, at some time: see thread.inc
-field D_ENDING,    0x9e8, 8            ; the state of the thread that is ending the process, or 0
-field D_WRITER,    0x9f0, 8            ; the state of the thread that is writing to the output, or 0
-field D_READER,    0x9f8, 8            ; and of the one that is reading the input
-field D_COMMON,    0xa00, 16*8         ; blocks that threads freed, for any of them: one list per size class
-field D_PLACE,     0xa80, 8            ; Windows: how many areas got a place after the first one
-field D_DRAWING,   0xa88, 8            ; 1 = some thread is drawing D_SECRET
-field D_AREAS,     0xa90, 8            ; how many heaps there are, besides the first one and those that are frozen
+field D_ENV,       0xb00, 8            ; Linux: environment
+field D_INBUF,     0xb08, 8            ; input read before it was asked for: a u8 array,
+field D_INPOS,     0xb10, 8            ; what was used of it,
+field D_INEND,     0xb18, 8            ; and what there is
+field D_PIPE,      0xb20, 8            ; Linux: what SIGPIPE did when the program started
+field D_SECRET,    0xb40, 4*8          ; 4 q: see hash.inc
+field D_AHEAD,     0xb70, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
+field D_EAGER,     0xbb0, 8            ; 1 = each line that the program writes goes out at once
+field D_BELL,      0xbb8, 8            ; Linux: what #onStop rings
+field D_STOPS,     0xbc0, 8            ; how many times someone asked the program to end, after #onStop
+field D_UNIT,      0xbd0, 8            ; types run --watch: the table of the functions, or 0: see live.inc. Src/image.ty repeats these two places
+field D_ACTIVE,    0xbd8, 8            ; and how many calls of each one did not return, 4 bytes each
+field D_THREADED,  0xbe0, 8            ; 1 = the program opened a thread, at some time: see thread.inc
+field D_ENDING,    0xbe8, 8            ; the state of the thread that is ending the process, or 0
+field D_WRITER,    0xbf0, 8            ; the state of the thread that is writing to the output, or 0
+field D_READER,    0xbf8, 8            ; and of the one that is reading the input
+field D_COMMON,    0xc00, 16*8         ; blocks that threads freed, for any of them: one list per size class
+field D_PLACE,     0xc80, 8            ; Windows: how many areas got a place after the first one
+field D_DRAWING,   0xc88, 8            ; 1 = some thread is drawing D_SECRET
+field D_AREAS,     0xc90, 8            ; how many heaps there are, besides the first one and those that are frozen
+field D_CYCLE,     0xc98, 8            ; how many times a heap was made or collected, about: see HP_CYCLE
+field D_SERIAL,    0xca0, 8            ; how many packs have a number: see PK_SERIAL
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported

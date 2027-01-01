@@ -292,7 +292,7 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     const made: u64 = failed === 0 ? #result() : #fields();
     #change(outer);
     back = #cross(made); // nobody else touches the area yet
-    if (word(area + AREA_LEADS) !== 0) { // what f used from outside could lead back to this area: it does not stay there
+    if (word(area + AREA_LEADS) !== 0) { // what f used from outside could lead back to this area, or is large: it does not stay
       #change(area);
       const nothing: #Result | null = null;
       put(place + M_VALUE, #keep(nothing));

@@ -20,7 +20,7 @@ if ((task !== "prepare" && !group) || !/^[0-9a-f]{64}$/.test(wanted ?? "")) {
 const compiler = join(root, "build", "windows-x64", "types.exe");
 const folder = join(root, "out", "windows");
 const references = join(root, "references", "windows-x64");
-const helpers = ["watch", "overflow", "memory"].filter((name) => existsSync(join(root, "compiler", "test", `${name}.c`)));
+const helpers = ["watch", "overflow", "memory", "walk"].filter((name) => existsSync(join(root, "compiler", "test", `${name}.c`)));
 
 function need(what: string, { exit, failure, stdout, stderr }: Outcome): void {
   if (failure || exit !== 0) throw new Error(`${what}: ${failure ?? `código ${exit}`}\n${stdout}${stderr}`);

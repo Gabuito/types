@@ -2,11 +2,13 @@
 // voltar pela pilha a partir de qualquer instrução, e os endereços que o Windows muda quando põe o programa em outro lugar.
 // Cada programa é executado uma instrução por vez, no gdb (walk.py) e no Windows, com RtlVirtualUnwind (walk.c).
 // Uso: node compiler/test/walk.ts [--seed N] [--count N] [--limit N] [--work PASTA]
+//      node compiler/test/walk.ts --walker ARQUIVO, no Windows real, com o walk.c já compilado: lá não há gdb, e dez cópias de
+//      um programa também têm de ficar em endereços diferentes
 //      node compiler/test/walk.ts --save PASTA, que deixa ali os programas para Windows, para executar em outro lugar
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { run } from "../../tools/lib/process.ts";
 import { startWine } from "../../tools/lib/wine.ts";
@@ -14,7 +16,7 @@ import { type Symbol, Pe, elfSections, elfSymbols, frameEntries } from "./image.
 import { compiler, root, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
-  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "24" }, limit: { type: "string", default: "4000" }, save: { type: "string" }, work: { type: "string" } },
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "24" }, limit: { type: "string", default: "4000" }, save: { type: "string" }, walker: { type: "string" }, work: { type: "string" } },
 });
 const folder = workFolder("walk");
 let checks = 0;
@@ -119,10 +121,14 @@ function checkMoved(name: string, bytes: Buffer, pe: Pe) {
 }
 
 // ---------------------------------------------------------------- andar pelos programas
-const wine = startWine();
-const walker = join(folder, "walk.exe");
-const c = run(["x86_64-w64-mingw32-gcc", "-O1", "-Wall", "-Werror", "-o", walker, join(import.meta.dirname, "walk.c")]);
-expect("compilar walk.c", [c.exit, c.stderr], [0, ""]);
+const native = process.platform === "win32";
+if (native && options.walker === undefined) throw new Error("falta --walker: o walk.c já compilado");
+const wine = native ? null : startWine();
+const walker = options.walker === undefined ? join(folder, "walk.exe") : resolve(options.walker);
+if (options.walker === undefined) {
+  const c = run(["x86_64-w64-mingw32-gcc", "-O1", "-Wall", "-Werror", "-o", walker, join(import.meta.dirname, "walk.c")]);
+  expect("compilar walk.c", [c.exit, c.stderr], [0, ""]);
+}
 
 function walk(command: string[], input: string): Promise<string> {
   return new Promise((done) => {
@@ -136,7 +142,7 @@ const total = { gdb: [0, 0, 0], windows: [0, 0, 0] };
 async function follow(name: string, system: "gdb" | "windows", file: string, at: Places, input: string, isRight = true) {
   const command = system === "gdb"
     ? ["gdb", "-q", "-batch", "-ex", `set $entrada="${input}"`, "-ex", `set $limite=${options.limit}`, "-ex", `set $programa=${at.first}`, "-ex", `set $fins="${at.ends}"`, "-x", join(import.meta.dirname, "walk.py"), file]
-    : [...wine.prefix, wine.loader, walker, file, options.limit, String(at.first), at.ends];
+    : [...(wine === null ? [] : [...wine.prefix, wine.loader]), walker, file, options.limit, String(at.first), at.ends];
   const output = await walk(command, input);
   const counts = /(\d+) instruções, (\d+) lugares, (\d+) voltas, (\d+) erros/.exec(output);
   const wrong = output.split("\n").filter((line) => / em [0-9a-f]+, nível/.test(line));
@@ -171,7 +177,7 @@ for (const [i, { name, source, input }] of programs.entries()) {
       writeFileSync(join(options.save, `p${i}.txt`), `${firstPe.first} ${firstPe.ends}\n`);
       return;
     }
-    await follow(name, "gdb", linux, first, input);
+    if (!native) await follow(name, "gdb", linux, first, input);
     await follow(name, "windows", windows, firstPe, input);
     if (name !== "registradores") return;
     // O teste nota um quadro errado: em cada sistema, o da primeira função fica com 8 bytes a mais.
@@ -181,7 +187,7 @@ for (const [i, { name, source, input }] of programs.entries()) {
     const bad = Buffer.from(elf);
     bad[bad.indexOf(0x0e, bad.indexOf(place32, frames.offset) + 9) + 1]! += 8; // DW_CFA_def_cfa_offset
     writeFileSync(linux, bad);
-    await follow(name, "gdb", linux, first, input, false);
+    if (!native) await follow(name, "gdb", linux, first, input, false);
     const info = pe.at(entries.find((one) => one.start === firstPe.first)!.info);
     const last = info + 4 + (bytes[info + 2]! - 1) * 2; // UWOP_ALLOC_SMALL, ou o tamanho de um UWOP_ALLOC_LARGE
     bytes[last + (bytes[last + 1]! % 16 === 2 ? 1 : 0)]! += bytes[last + 1]! % 16 === 2 ? 0x10 : 1;
@@ -197,7 +203,30 @@ if (options.save !== undefined) {
 await Promise.all(Array.from({ length: Math.max(1, cpus().length - 1) }, async () => {
   for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) await job();
 }));
+// O Windows sorteia o endereço de cada arquivo, e não o de cada execução: por isso, cópias com nomes diferentes.
+async function countBases(): Promise<number> {
+  const source = join(folder, "espera.ty");
+  writeFileSync(source, main("io.in, io.out", 'print("pronto"); try { print(try readLine() ?? "nada"); } catch (e) { switch (e.kind) { case "ReadFailed": print(e.kind); break; } }'));
+  const bases = new Set<string>();
+  for (let i = 0; i < 10; i++) {
+    const copy = join(folder, `copia${i}.exe`);
+    const built = run([compiler, "build", source, "-o", copy]);
+    expect("espera: compilar", [built.exit, built.stderr], [0, ""]);
+    if (built.exit !== 0) return 0;
+    const child: ChildProcess = spawn(copy, { stdio: ["pipe", "pipe", "inherit"] });
+    let output = "";
+    const ended = new Promise((done) => child.on("close", done));
+    await Promise.race([ended, new Promise<void>((done) => child.stdout!.on("data", (data) => { output += data; done(); }))]);
+    const asked = run(["powershell", "-NoProfile", "-Command", `(Get-Process -Id ${child.pid}).MainModule.BaseAddress.ToInt64().ToString('x')`]);
+    child.stdin!.end("fim\n");
+    expect(`cópia ${i}`, [await ended, output.replaceAll("\r", ""), /^[0-9a-f]+$/.test(asked.stdout.trim())], [0, "pronto\nfim\n", true]);
+    bases.add(asked.stdout.trim());
+  }
+  expect("dez cópias em pelo menos dois endereços", bases.size >= 2, true);
+  return bases.size;
+}
+const bases = native ? await countBases() : 0;
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
 const say = ([steps, places, frames]: number[]) => `${steps} instruções em ${places} lugares, ${frames} voltas`;
-console.log(`semente ${options.seed}: ${programs.length} programas; gdb: ${say(total.gdb)}; Windows (Wine): ${say(total.windows)}; ${checks} verificações, ${failures} falhas`);
+console.log(`semente ${options.seed}: ${programs.length} programas; ${native ? `Windows: ${say(total.windows)}; dez cópias em ${bases} endereços` : `gdb: ${say(total.gdb)}; Windows (Wine): ${say(total.windows)}`}; ${checks} verificações, ${failures} falhas`);
 process.exit(failures ? 1 : 0);

@@ -729,7 +729,7 @@ export function serve<F extends Effect>(
 - **Effects:** those of `answer` reach who calls `serve`, through `F`, and therefore `main` and `types.json`. That of `io.err` belongs to the server itself, to report an invalid response.
 - **`NetFailed`** is only thrown if the `Listener` itself stops working. If descriptors run out or a connection fails to be accepted, the server goes on and tries again when another one closes, or in 100 milliseconds.
 - **Read-only:** `request` cannot be changed. It is never reused by the server, so the program can store it. The response is copied for sending before another call of `answer`, so the program can return the same object several times.
-- **Defects** end the process, as in every program. Types-5 solves this: [only the answer ends](types-5.md#a-defect-in-an-answer).
+- **Defects** end the process, as in every program, until 0.7.0. Since Types-5, [only the answer ends](types-5.md#a-defect-in-an-answer).
 - `server.stop()` makes the server stop accepting connections and finish the responses in progress, for up to `stopTimeout`. Then `serve` returns. Ctrl+C and the request of the system to end do the same while `serve` runs; a second request ends at once.
 
 The server takes care of many connections at the same time, but calls one `answer` at a time. While it runs, nothing else moves: the other connections, the time limits and the first Ctrl+C wait. This time does not count in the time limits of the other clients.

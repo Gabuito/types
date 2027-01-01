@@ -289,6 +289,16 @@ const ordered = (list: string[]) => list.every((one, i) => {
   return a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && list[i - 1]! < one)));
 });
 
+// `print<u8>(1)` says that `print` is not declared only if the file does nothing but call it. If the other mistake leaves it without
+// its parentheses, as in `b[print 0]`, the same place says that it is not a generic function. This leaves with issue 176.
+function hasOtherMessage(alone: string, both: string, text: string, whole: string): boolean {
+  const [, at, name] = /^\S*?:(\d+:\d+): T0201 unknown_name: `(\w+)` is not declared$/.exec(alone.split("\n")[0]!) ?? [];
+  if (name === undefined) return false;
+  const uncalled = new RegExp(`\\b${name}\\b(?!\\s*[(<])`);
+  return !uncalled.test(text) && uncalled.test(whole)
+    && both.split("\n").some((one) => one.endsWith(`:${at}: T0302 type_mismatch: \`${name}\` is not a generic function, so it takes no types`));
+}
+
 async function test(number: number, worker: number, plan: { base: string; whole: string; alone: string[]; names: string[] }) {
   const file = join(folder, `case-${worker}.ty`);
   const title = `${options.seed}-${number}`;
@@ -382,11 +392,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       continue;
     }
     if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
-    // `print<u8>(1)` says that the name is not declared only when the whole file does nothing but call it. When the other
-    // mistake leaves it without its parentheses, as in `b[print 0]`, the same place says that it is not a generic function.
-    const called = unknown?.[1]!.split("`")[1];
-    if (called && !new RegExp(`\\b${called}\\b(?!\\s*[(<])`).test(text) && new RegExp(`\\b${called}\\b(?!\\s*[(<])`).test(plan.whole)
-      && found.text.includes(`:${line}:${column}: T0302 type_mismatch: \`${called}\` is not a generic function, so it takes no types`)) {
+    if (hasOtherMessage(first.text, found.text, text, plan.whole)) {
       totals["com a outra mensagem de um nome"]++;
       continue;
     }
@@ -486,6 +492,29 @@ for (const [name, whole] of examples) {
   await fixAll(file, "caso fixo: o que o `try` traria", whole);
   const after = (await check(compiler, file)).errors.join();
   if (after !== "10:10 T0501,13:25 T0102") fail("caso fixo: o que o `try` traria", whole, after);
+}
+{ // from seed 10633130, case 2076, reduced, and each condition of hasOtherMessage missing, which is still a failure
+  const one = "function make(): void { print<u8>(1); }\nexport function main(): void uses io.out { const b: u32[] = [1]; print(b[0]); }\n";
+  const both = one.replace("b[0]", "b[print 0]");
+  const file = join(folder, "case-0.ty");
+  const textOf = async (text: string) => (writeFileSync(file, text), (await check(compiler, file)).text);
+  const [alone, found] = [await textOf(one), await textOf(both)];
+  const cases: [boolean, string, string, string, string][] = [
+    [true, alone, found, one, both],
+    [false, alone, found.replace(":1:25:", ":1:26:"), one, both], // another column
+    [false, alone, found.replace(":1:25:", ":2:25:"), one, both], // another line
+    [false, alone, found.replace("`print` is not a", "`other` is not a"), one, both], // another name
+    [false, alone, found.replace("T0302", "T0305"), one, both], // another code
+    [false, alone.replace("T0201", "T0302"), found, one, both],
+    [false, alone, found.replace("so it takes no types", "so it takes one"), one, both], // another message
+    [false, alone, found, one, one], // the other mistake does not leave the name without a call
+    [false, alone, found, both, both], // the name was already without a call
+    [false, alone, "", one, both], // the error is gone
+  ];
+  for (const [i, [expected, ...given]] of cases.entries()) if (hasOtherMessage(...given) !== expected) fail("caso fixo: a outra mensagem de um nome", both, `caso ${i}: ${alone}; ${found}`);
+  const count = totals["com a outra mensagem de um nome"];
+  await test(-4, 0, { base: one, whole: both, alone: [one, one], names: ["make", "main"] });
+  if (totals["com a outra mensagem de um nome"] !== count + 2) fail("caso fixo: a outra mensagem de um nome", both, "não contou");
 }
 totals["sem par por um ' solto"] = unpaired;
 if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);

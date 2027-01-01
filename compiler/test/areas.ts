@@ -162,7 +162,8 @@ function program(number: number): Program {
     let inner = null as Place | null;
     for (let one: Place | null = place; one; one = one.outer) {
       inner = { ...one, canFail: one.canFail || (inner?.canFail ?? false), canMiss: one.canMiss || (inner?.canMiss ?? false) };
-      all[one.at] = one.open(inner);
+      // A scope cut before its tasks gets one, or its `try` and the `catch` around it would have nothing to do.
+      all[one.at] = one.open(inner) + (one.kind === "scope" ? " try tasks.spawn(() => {});" : "");
       all.push(...one.close(inner));
     }
     refused = { lines: all, at: lines.length, waits };
@@ -494,10 +495,7 @@ async function batch(first: number, size: number): Promise<void> {
     const { stderr } = await run(compiler, ["check", file]);
     const found = new Map(stderr.split("\n").filter(Boolean).map((text) => [Number(/\.ty:(\d+):/.exec(text)?.[1]), text]));
     for (const [at, text] of wanted) if (!found.has(at)) fail(`${file}:${at} foi aceita: ${text}`);
-    // A scope whose tasks were cut off opens no thread, so it needs no `try`, or the `catch` around it has one error less. Both
-    // are only told where nothing else is wrong.
-    const isOfTheCut = (text: string) => file.includes("espera") && (text.includes("T0503") || /T0505 .*throws `ThreadFailed`/.test(text));
-    for (const [at, text] of found) if (!wanted.has(at) && !isOfTheCut(text)) fail(`o modelo aceita: ${text}`);
+    for (const [at, text] of found) if (!wanted.has(at)) fail(`o modelo aceita: ${text}`);
   };
   const expected = made.map((one) => String(one.sum));
   const runs = async (name: string, flags: string[], env: Record<string, string>) => {

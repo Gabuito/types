@@ -268,7 +268,7 @@ GitHub offers [ARM64 machines at no cost to public repositories](https://docs.gi
 
 **What stays without a proof**
 
-- **The speed.** These machines are virtual, shared and have few cores. Their times are not published as a measure. The official one needs a machine of our own or rented, of each system, and until then the speed on ARM64 is "not measured".
+- **The speed.** These machines are virtual, shared and have few cores. Their times are not published as a measure. The official one needs a machine of our own or rented, of each system, and until then the speed on ARM64 is "not measured". The stage stays open only in this item, and the next ones go on.
 - **The order of the memory.** Passing many times shows that no mistake appeared, in those processors and with 3 or 4 cores, and not that there is none. That is why the reading of the table above is also a criterion.
 - **Other processors and versions of macOS,** besides those that GitHub offers.
 - **What a person sees on a Mac,** such as the warning about a program downloaded by the browser. A signature without an identity does not avoid it.

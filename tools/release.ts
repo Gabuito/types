@@ -10,9 +10,10 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { git, root, withHistory, releases } from "./lib/git.ts";
 import { copyLicense, licenseFiles } from "./lib/license.ts";
+import { typesTotals } from "./lib/model.ts";
 import { run } from "./lib/process.ts";
 import { checkLine, readApproved } from "./lib/release.ts";
-import { headline, platformName } from "./lib/summary.ts";
+import { platformName } from "./lib/summary.ts";
 import { type VersionFile, checkVersion } from "./lib/version.ts";
 
 const { values: options } = parseArgs({ options: { publish: { type: "boolean", default: false } } });
@@ -48,8 +49,8 @@ mkdirSync(out, { recursive: true });
 copyLicense(root, out);
 const title = file.name ? `${file.name} (${version})` : `Types ${version}`;
 const notes = [title, ""];
-if (file.breaking.length > 0) notes.push(file.security === undefined ? "Quebra de compatibilidade:" : `Quebra de compatibilidade, por segurança. ${file.security}`, "", ...file.breaking.map((item) => `- ${item}`), "");
-else if (file.compatibleSince !== version) notes.push(`Compatível com os programas da ${file.compatibleSince} em diante.`, "");
+if (file.breaking.length > 0) notes.push(file.security === undefined ? "Breaking changes:" : `Breaking changes, for security. ${file.security}`, "", ...file.breaking.map((item) => `- ${item}`), "");
+else if (file.compatibleSince !== version) notes.push(`Compatible with the programs of ${file.compatibleSince} and later.`, "");
 notes.push(readFileSync(written, "utf8").trim(), "");
 const files: string[] = [];
 let sums = "";
@@ -64,8 +65,9 @@ for (const [platform, folder, exe] of [
   if (missing.length > 0 && !preview) {
     throw new Error(`versão final com verificações sem aprovação em ${platform}: ${missing.map((c) => c.id).join(", ")}`);
   }
-  notes.push(`- **${platformName[platform]}:** ${headline(results)}.`);
-  if (missing.length > 0) notes.push(`  Sem aprovação: ${missing.map((check) => check.id).join(", ")}.`);
+  const totals = typesTotals(results.checks);
+  notes.push(`- **${platformName[platform]}:** ${totals.pass} of ${totals.total} checks of Types passed.`);
+  if (missing.length > 0) notes.push(`  Not approved: ${missing.map((check) => check.id).join(", ")}.`);
 
   if (results.compilerSha256 === null) {
     if (!preview) throw new Error(`não há compilador para ${platform}`);
@@ -88,7 +90,7 @@ for (const name of [...licenseFiles, "version.json"]) {
 }
 writeFileSync(join(out, "SHA256SUMS"), sums);
 files.push("SHA256SUMS");
-notes.push("", `[Validação completa](https://github.com/${repository}/blob/historico/commits/${commit}/README.md)`);
+notes.push("", `[Complete validation](https://github.com/${repository}/blob/historico/commits/${commit}/README.md)`);
 const body = notes.join("\n");
 writeFileSync(join(out, "notes.md"), `${body}\n`);
 console.log(body);

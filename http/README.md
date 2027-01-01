@@ -1,84 +1,84 @@
-# Provas do marco HTTP
+# Proofs of the HTTP milestone
 
-Programas que conferem e medem um servidor escrito em Types, com as regras de [docs/marco-http.md](../docs/marco-http.md).
-Rodam só no Linux, e nenhum faz parte de `node tools/validate.ts`. O marco só conta com várias threads, no Types-5:
-até lá, os resultados são intermediários.
+Programs that check and measure a server written in Types, with the rules of [docs/marco-http.md](../docs/marco-http.md).
+They run only on Linux, and none is part of `node tools/validate.ts`. The milestone only counts with several threads, in Types-5:
+until then, the results are intermediate.
 
-| Arquivo | O que faz |
+| File | What it does |
 | --- | --- |
-| `servers/types/main.ty` | O servidor das cargas do marco |
-| `safety.ts` | Conexões lentas, memória cheia, limites, arquivos, contrabando atrás do nginx e do HAProxy, e duração |
-| `differ.ts` | Compara o leitor de `std/http` com o Hyper e o llhttp em entradas sorteadas |
-| `speed.ts` | Vazão, latência e memória nas cargas do marco, contra o Express e o servidor mínimo em C |
-| `servers/express/`, `servers/minimal/` | Os outros servidores de `speed.ts`. O mínimo devolve bytes prontos e só dá o teto da máquina |
-| `tools/` | Os clientes de `safety.ts` e o comparador de `differ.ts`, em Rust. `vendor.sh` baixa o llhttp e confere as somas |
+| `servers/types/main.ty` | The server of the loads of the milestone |
+| `safety.ts` | Slow connections, full memory, limits, files, smuggling behind nginx and HAProxy, and duration |
+| `differ.ts` | Compares the reader of `std/http` with Hyper and llhttp on random inputs |
+| `speed.ts` | Throughput, latency and memory in the loads of the milestone, against Express and the minimal server in C |
+| `servers/express/`, `servers/minimal/` | The other servers of `speed.ts`. The minimal one returns ready bytes and only gives the ceiling of the machine |
+| `tools/` | The clients of `safety.ts` and the comparator of `differ.ts`, in Rust. `vendor.sh` downloads llhttp and checks the sums |
 
-As respostas a cada entrada estão em `compiler/test/http.ts`, que faz parte da validação.
+The responses to each input are in `compiler/test/http.ts`, which is part of the validation.
 
 ```sh
-node http/safety.ts                      # uma hora; --only GRUPO,GRUPO e --seconds N encurtam
-node http/differ.ts --count 100000000    # cerca de três minutos com três processos
-node http/speed.ts                       # quase oito horas; --rounds, --seconds e --warm encurtam
+node http/safety.ts                      # one hour; --only GROUP,GROUP and --seconds N shorten it
+node http/differ.ts --count 100000000    # about three minutes with three processes
+node http/speed.ts                       # almost eight hours; --rounds, --seconds and --warm shorten it
 ```
 
-`speed.ts` precisa do oha 1.17.0 (`cargo install oha --version 1.17.0 --locked`), do Node 26 e de uma máquina de quatro
-núcleos sem mais nada rodando. Por decisão do dono do projeto, a comparação com Axum e Actix espera a versão estável.
+`speed.ts` needs oha 1.17.0 (`cargo install oha --version 1.17.0 --locked`), Node 26 and a machine with four
+cores and nothing else running. By a decision of the owner of the project, the comparison with Axum and Actix waits for the stable version.
 
-## A velocidade, com uma thread
+## The speed, with one thread
 
-**Este resultado é intermediário e não cumpre o marco**, que só conta com várias threads e com o Axum e o Actix.
+**This result is intermediate and does not meet the milestone**, which only counts with several threads and with Axum and Actix.
 
-Em 25/12/2026, no commit 093b08b, em uma máquina virtual com 4 núcleos de um Intel Xeon de 2,1 GHz (kernel 6.18), com o
-Express 5.3.0, o Node 26.15.1 e o oha 1.17.0. O servidor em Types usa uma thread, e o Express, um processo. As medidas
-foram mais curtas que as do documento do marco: 3 rodadas de 8 segundos, com 3 de aquecimento, e não 10 de 30 com 10.
-Em cada carga, a mediana das rodadas. O p99 é o do ritmo em que os dois servidores aguentam a carga: 70% da vazão do mais lento.
+On 2026-12-25, at commit 093b08b, on a virtual machine with 4 cores of a 2.1 GHz Intel Xeon (kernel 6.18), with
+Express 5.3.0, Node 26.15.1 and oha 1.17.0. The server in Types uses one thread, and Express, one process. The measurements
+were shorter than those of the document of the milestone: 3 rounds of 8 seconds, with 3 of warm-up, and not 10 of 30 with 10.
+In each load, the median of the rounds. The p99 is that of the rate at which both servers bear the load: 70% of the throughput of the slower one.
 
-| Carga, conexões | Types, por segundo | Express, por segundo | Mínimo em C, por segundo | p99 da Types | p99 do Express | Memória da Types | Memória do Express |
+| Load, connections | Types, per second | Express, per second | Minimal in C, per second | p99 of Types | p99 of Express | Memory of Types | Memory of Express |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Texto, 64 | 90.845 | 36.076 | 146.525 | 0,73 ms | 54,03 ms | 4,4 MiB | 101,4 MiB |
-| Texto, 1.024 | 113.137 | 23.859 | 140.852 | 0,80 ms | 34,43 ms | 5,0 MiB | 130,2 MiB |
-| JSON, 64 | 86.404 | 30.317 | 150.428 | 0,78 ms | 191,41 ms | 4,5 MiB | 101,7 MiB |
-| JSON, 1.024 | 77.386 | 24.065 | 154.614 | 0,91 ms | 213,37 ms | 5,2 MiB | 132,7 MiB |
-| Validação, 64 | 55.800 | 17.423 | 131.705 | 0,83 ms | 53,91 ms | 4,5 MiB | 110,9 MiB |
-| Validação, 1.024 | 59.699 | 18.170 | 141.381 | 0,93 ms | 32,01 ms | 5,2 MiB | 137,5 MiB |
-| Arquivo de 64 KiB, 64 | 35.457 | 8.030 | 54.181 | 0,72 ms | 114,81 ms | 4,6 MiB | 202,0 MiB |
-| Arquivo de 64 KiB, 1.024 | 26.371 | 7.333 | 52.709 | 0,83 ms | 86,97 ms | 5,9 MiB | 253,9 MiB |
-| Uma conexão por requisição, 64 | 53.827 | 19.730 | 57.490 | 1,61 ms | 150,54 ms | 4,6 MiB | 176,7 MiB |
-| Uma conexão por requisição, 1.024 | 45.642 | 21.341 | 50.624 | 2,03 ms | 67,58 ms | 5,0 MiB | 175,7 MiB |
+| Text, 64 | 90,845 | 36,076 | 146,525 | 0.73 ms | 54.03 ms | 4.4 MiB | 101.4 MiB |
+| Text, 1,024 | 113,137 | 23,859 | 140,852 | 0.80 ms | 34.43 ms | 5.0 MiB | 130.2 MiB |
+| JSON, 64 | 86,404 | 30,317 | 150,428 | 0.78 ms | 191.41 ms | 4.5 MiB | 101.7 MiB |
+| JSON, 1,024 | 77,386 | 24,065 | 154,614 | 0.91 ms | 213.37 ms | 5.2 MiB | 132.7 MiB |
+| Validation, 64 | 55,800 | 17,423 | 131,705 | 0.83 ms | 53.91 ms | 4.5 MiB | 110.9 MiB |
+| Validation, 1,024 | 59,699 | 18,170 | 141,381 | 0.93 ms | 32.01 ms | 5.2 MiB | 137.5 MiB |
+| File of 64 KiB, 64 | 35,457 | 8,030 | 54,181 | 0.72 ms | 114.81 ms | 4.6 MiB | 202.0 MiB |
+| File of 64 KiB, 1,024 | 26,371 | 7,333 | 52,709 | 0.83 ms | 86.97 ms | 5.9 MiB | 253.9 MiB |
+| One connection per request, 64 | 53,827 | 19,730 | 57,490 | 1.61 ms | 150.54 ms | 4.6 MiB | 176.7 MiB |
+| One connection per request, 1,024 | 45,642 | 21,341 | 50,624 | 2.03 ms | 67.58 ms | 5.0 MiB | 175.7 MiB |
 
-Pela média geométrica das cargas, a Types tem 3,2 vezes a vazão do Express (intervalo de 3,1 a 3,4) e 0,60 da vazão do
-servidor mínimo (0,58 a 0,63), com 3% da memória do Express. **A meta do marco contra o Express é 5 vezes a vazão, e esta
-versão não chega lá.** O gerador de carga ficou acima de 90% da CPU dele com o servidor mínimo em quase todas as cargas e
-com os dois na carga de uma conexão por requisição: nesses casos, a vazão real pode ser maior.
+By the geometric mean of the loads, Types has 3.2 times the throughput of Express (interval from 3.1 to 3.4) and 0.60 of the throughput of the
+minimal server (0.58 to 0.63), with 3% of the memory of Express. **The target of the milestone against Express is 5 times the throughput, and this
+version does not get there.** The load generator was above 90% of its CPU with the minimal server in almost all the loads and
+with both in the load of one connection per request: in those cases, the real throughput may be higher.
 
-## Uma hora de carga
+## One hour of load
 
-Em 25/12/2026, com o binário da 0.3.0 (f2d55df), em uma máquina virtual com 4 núcleos: 15,8 milhões de respostas aos
-clientes normais e nenhum erro, com requisições erradas, clientes lentos e respostas que ninguém lê ao mesmo tempo. O p99
-foi de 0,7 ms. A memória do processo ficou estável em 550 MiB, com `memoryLimit` de 256 MiB: o coletor só recolhe quando a
-memória dobra. Esta prova não olha os cortes entre leituras, que ficam com `differ.ts`.
+On 2026-12-25, with the binary of 0.3.0 (f2d55df), on a virtual machine with 4 cores: 15.8 million responses to the
+normal clients and no error, with wrong requests, slow clients and responses that nobody reads at the same time. The p99
+was 0.7 ms. The memory of the process stayed stable at 550 MiB, with a `memoryLimit` of 256 MiB: the collector only collects when the
+memory doubles. This proof does not look at the cuts between reads, which are left to `differ.ts`.
 
-## A comparação com outros leitores
+## The comparison with other readers
 
-O que importa é onde cada requisição acaba e o que chega ao programa. Uma requisição que os dois aceitam precisa ser a
-mesma. Se só um aceita, `differ.rs` procura o motivo entre as regras das RFCs 9110 e 9112 e da seção 10 de
-[docs/types-3.md](../docs/types-3.md), sem saber a resposta de `std/http`. Sem motivo, é uma falha.
+What matters is where each request ends and what reaches the program. A request that both accept must be the
+same. If only one accepts it, `differ.rs` looks for the reason among the rules of RFCs 9110 and 9112 and of section 10 of
+[docs/types-3.md](../docs/types-3.md), without knowing the answer of `std/http`. Without a reason, it is a failure.
 
-Cada entrada passa duas vezes pela Types: inteira, em `simulate`, e pelo servidor, com as leituras e os envios cortados em
-qualquer ponto por um sorteio, também com o lugar das leituras cheio (`compiler/test/http-cut.ts`). As duas precisam dar o
-mesmo. A primeira versão desta prova só usava `simulate`, e por isso não viu três defeitos do servidor nos cortes entre
-leituras, já corrigidos: com eles, esta falha nos primeiros milhões de entradas.
+Each input goes twice through Types: whole, in `simulate`, and through the server, with the reads and the sends cut at
+any point by a random draw, also with the place of the reads full (`compiler/test/http-cut.ts`). Both must give the
+same. The first version of this proof only used `simulate`, and so it did not see three defects of the server in the cuts between
+reads, already fixed: with them, this one fails in the first millions of inputs.
 
-Em 25/12/2026, com a semente 7: 100 milhões de entradas, 15,7 milhões de requisições aceitas pela Types e nenhuma falha.
-Quase todas as diferenças são recusas da Types por uma dessas regras. Estas são as que vão no outro sentido:
+On 2026-12-25, with seed 7: 100 million inputs, 15.7 million requests accepted by Types and no failure.
+Almost all the differences are refusals by Types under one of those rules. These are the ones that go the other way:
 
-| O que a Types faz e o outro não | Por quê |
+| What Types does and the other does not | Why |
 | --- | --- |
-| Aceita um método que ela não conhece, como `T`. O llhttp recusa (erro 6) | A RFC 9110 deixa a lista aberta, e quem decide é o programa. O Hyper também aceita |
-| Aceita `PRI / HTTP/1.1`. O llhttp recusa (erro 9) | `PRI` só é o começo de HTTP/2 com `*` e `HTTP/2.0`, que recebe 505 |
-| Aceita `http://a%20` como endereço completo. O Hyper recusa | A RFC 3986 permite `%` no nome do servidor. `Host`, se vier, precisa ser igual |
-| Aceita um bloco como `1;`, sem nome de extensão. O llhttp recusa (erro 2) | A gramática pede um nome. A extensão é ignorada, e o fim do bloco não muda. O Hyper também aceita |
-| Aceita um espaço antes do `;` da extensão. O llhttp recusa (erro 12) | A RFC 9112 permite, na seção 7.1.1 |
-| Aceita `Content-Length` e `Transfer-Encoding` depois do último bloco. O llhttp recusa (erros 11 e 15) | Os campos dali são descartados: não chegam ao programa e não decidem tamanho nenhum |
-| Lê outra requisição depois de `Connection: close d`. O llhttp fecha (erro 5) | `close d` não é a opção `close`. O Hyper também continua |
-| Fecha depois de `Connection: ÿx, Close`, e continua depois de `Connection:, x, keep-alive` em HTTP/1.0. O Hyper, não | A opção está na lista. Outra parte dela não é uma opção válida, e o Hyper ignora o campo inteiro |
+| Accepts a method that it does not know, such as `T`. llhttp refuses (error 6) | RFC 9110 leaves the list open, and the program decides. Hyper also accepts |
+| Accepts `PRI / HTTP/1.1`. llhttp refuses (error 9) | `PRI` is only the beginning of HTTP/2 with `*` and `HTTP/2.0`, which gets 505 |
+| Accepts `http://a%20` as a complete address. Hyper refuses | RFC 3986 allows `%` in the name of the server. `Host`, if it comes, must be equal |
+| Accepts a chunk such as `1;`, without the name of an extension. llhttp refuses (error 2) | The grammar asks for a name. The extension is ignored, and the end of the chunk does not change. Hyper also accepts |
+| Accepts a space before the `;` of the extension. llhttp refuses (error 12) | RFC 9112 allows it, in section 7.1.1 |
+| Accepts `Content-Length` and `Transfer-Encoding` after the last chunk. llhttp refuses (errors 11 and 15) | The fields there are discarded: they do not reach the program and do not decide any size |
+| Reads another request after `Connection: close d`. llhttp closes (error 5) | `close d` is not the option `close`. Hyper also goes on |
+| Closes after `Connection: ÿx, Close`, and goes on after `Connection:, x, keep-alive` in HTTP/1.0. Hyper does not | The option is in the list. Another part of it is not a valid option, and Hyper ignores the whole field |

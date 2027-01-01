@@ -112,7 +112,7 @@ function layout(page: Page, version: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-<title>${escape(page.path === "" ? "Types, a language that compiles to native programs" : `${page.title} - Types`)}</title>
+<title>${escape(page.path === "" ? "Types: a language that compiles to native programs" : `Types: ${page.title.replace(/^Types: /, "")}`)}</title>
 <meta name="description" content="${escape(page.about)}">
 <meta property="og:title" content="${escape(page.title)}">
 <meta property="og:description" content="${escape(page.about)}">

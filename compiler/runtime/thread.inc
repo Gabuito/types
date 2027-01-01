@@ -1512,7 +1512,18 @@ thread_main:
 ; lists_close: the blocks that the thread with the state rbx has for alloc become of all
 lists_close:
         push    rsi
-        mov     ecx, 15                 ; what is left of the chunk, in the largest pieces that fit
+        mov     r8, [rbx+TH_CHUNK]      ; what is left of the chunk, for the next thread that needs one
+        mov     rdx, [rbx+TH_CHUNKEND]
+        lea     rax, [r8+2*SMALL_MAX]
+        cmp     rax, rdx
+        ja      .split
+        mov     [r8+8], rdx
+        mov     [rbx+TH_CHUNK], rdx
+        mov     rax, [D(D_CHUNKS)]
+.put:   mov     [r8], rax
+        lock cmpxchg [D(D_CHUNKS)], r8
+        jne     .put
+.split: mov     ecx, 15                 ; or, if it is little, in the largest pieces that fit
 .size:  mov     eax, 1
         shl     rax, cl
         add     rax, [rbx+TH_CHUNK]

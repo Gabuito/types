@@ -369,17 +369,56 @@ alloc:                                  ; rax = how many, rcx = the size of each
 .shared:
         cmp     byte [D(D_THREADED)], 0
         je      .carve
-        lea     rdx, [D(D_COMMON)]      ; all that are there, so nobody else has them
-        xchg    rax, [rdx+rcx*8]
+        lea     r10, [D(D_COMMON)]
+        lea     r10, [r10+rcx*8]
+        xchg    rax, [r10]              ; all that are there, so nobody else has them
         test    rax, rax
-        jnz     .got
+        jz      .carve
+        push    rsi                     ; 16 KB stay, and the others go back: a thread that kept them all would
+        push    rdi                     ; make each of the others ask for new ones
+        mov     rsi, rax
+        mov     edi, 0x4000
+.keep:  sub     edi, r11d
+        jle     .rest
+        mov     rdx, [rsi]
+        test    rdx, rdx
+        jz      .kept
+        mov     rsi, rdx
+        jmp     .keep
+.rest:  mov     rdi, [rsi]
+        test    rdi, rdi
+        jz      .kept
+        mov     qword [rsi], 0
+        mov     rsi, rax
+        call    common_back
+        mov     rax, rsi
+.kept:  pop     rdi
+        pop     rsi
+        jmp     .got
 .carve: mov     rax, [rbx+TH_CHUNK]
         lea     rdx, [rax+r11]
         cmp     rdx, [rbx+TH_CHUNKEND]
         ja      .chunk
         mov     [rbx+TH_CHUNK], rdx
         jmp     .done
-.chunk: push    r8
+.chunk: lea     r10, [D(D_CHUNKS)]      ; what is left of the chunk of a thread that ended
+        xor     eax, eax
+        xchg    rax, [r10]
+        test    rax, rax
+        jz      .fresh
+        mov     rdx, [rax+8]
+        mov     [rbx+TH_CHUNK], rax
+        mov     [rbx+TH_CHUNKEND], rdx
+        push    rdi
+        mov     rdi, [rax]
+        mov     qword [rax], 0
+        mov     qword [rax+8], 0
+        test    rdi, rdi
+        jz      .one
+        call    common_back
+.one:   pop     rdi
+        jmp     .carve
+.fresh: push    r8
         push    r9
         push    r11
         mov     eax, CHUNK
@@ -447,6 +486,26 @@ alloc:                                  ; rax = how many, rcx = the size of each
         xor     eax, eax
 .end:   pop     rcx
         ret
+
+; common_back: puts the list rdi, not 0, back where r10 points to: each block starts with the address of the next.
+; Whoever takes from such a list takes all of it, so no address is there twice. Changes rax, rdx and rdi.
+common_back:
+        xor     eax, eax
+        lock cmpxchg [r10], rdi
+        je      .r
+        xor     eax, eax                ; what was freed meanwhile goes in front
+        xchg    rax, [r10]
+        test    rax, rax
+        jz      common_back
+        mov     rdx, rax
+.last:  cmp     qword [rdx], 0
+        je      .join
+        mov     rdx, [rdx]
+        jmp     .last
+.join:  mov     [rdx], rdi
+        mov     rdi, rax
+        jmp     common_back
+.r:     ret
 
 ; own_pages: like os_pages, for alloc. If there is no room, what the heap of this thread does not use any
 ; more goes back to the system first.

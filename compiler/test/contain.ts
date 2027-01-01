@@ -94,6 +94,13 @@ for (const { file, debug } of build("edges")) for (const [kind, count] of [["sta
   }]);
 }
 
+// What ended scopes leave, in ended.ty: 80 more of them do not make the process grow.
+for (const { file, debug } of build("ended").slice(0, 1)) jobs.push(["ended", async () => {
+  const ended = await start([file], false).ended;
+  const grown = ended.out.trimEnd().split("\n").map(Number);
+  expect("memory of ended scopes", [ended.exit, grown.length, grown.every((bytes) => bytes < 2 * 1024 * 1024)], [0, 2, true], ended.out + ended.err.slice(-500));
+}]);
+
 // ---------------------------------------------------------------- answers
 const over = (port: number) => new Promise<boolean>((done) => {
   const socket = connect(port, "127.0.0.1", () => { socket.destroy(); done(false); }).on("error", () => done(true));

@@ -2813,7 +2813,7 @@ function checkChoose(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
     : isNullable(type) || isNullable(other) ? wanted
     : withoutNull(wanted);
   const both: boolean = union !== 0 && fits(m, type, union) && fits(m, other, union);
-  const result: u64 = both ? union : try commonType(ref m, n, type, other);
+  const result: u64 = both ? union : try commonType(ref m, n, type, other, swapped);
   try convertTo(ref m, ref first, type, result);
   try convertTo(ref m, ref second, other, result);
   return result;
@@ -2827,7 +2827,14 @@ function nullableHere(ref m: Compiler, n: Node, type: u64): u64 throws Rejected 
   return withNull(type);
 }
 
-function commonType(ref m: Compiler, n: Node, a: u64, b: u64): u64 throws Rejected | Limit {
+// swapped: b is the type of what comes first.
+function commonType(
+  ref m: Compiler,
+  n: Node,
+  a: u64,
+  b: u64,
+  swapped: boolean,
+): u64 throws Rejected | Limit {
   const values: boolean =
     !isLinear(a)
     && !isLinear(b)
@@ -2858,7 +2865,7 @@ function commonType(ref m: Compiler, n: Node, a: u64, b: u64): u64 throws Reject
   }
   const at: u64 = n.at;
   if (n.kind === E_CHOOSE) {
-    mendSides(ref m, n, n, n, a, b);
+    mendSides(ref m, n, n, n, swapped ? b : a, swapped ? a : b);
   }
   addText(ref m, "found %1t and %2t, expected the same type on both sides");
   try reject(ref m, 302, at, sidesHint(m, a, b), a, b, 0);

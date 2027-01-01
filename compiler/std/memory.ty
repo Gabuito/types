@@ -1,0 +1,30 @@
+// The memory that a thread manages by itself, for objects, arrays and text. No program needs this to be right: what
+// nothing refers to goes away anyway.
+import { processMemory } from "std/internal/system";
+
+// In bytes and nanoseconds. All but the last two are of the thread that asks.
+export interface MemoryStats {
+  readonly liveBytes: u64; // in what was alive after the last collection
+  readonly usedBytes: u64; // and in what was created since
+  readonly areaBytes: u64; // taken from the system
+  readonly collections: u64;
+  readonly collectionTime: u64; // of all of them
+  readonly longestCollection: u64;
+  readonly ownBytes: u64; // of alloc, in the whole process
+  readonly processBytes: u64; // that the system counts for the process
+}
+
+// Collects now, and gives back to the system what is left over. It is for a known moment, such as after loading a
+// large file.
+export function collectMemory(): void uses memory.collect {
+  #collect();
+}
+
+// How much memory there is, and what collecting it took.
+export function memoryStats(): MemoryStats uses memory.read {
+  const processBytes = processMemory();
+  return {
+    liveBytes: #memory(0), usedBytes: #memory(1), areaBytes: #memory(2), collections: #memory(3), collectionTime: #memory(4),
+    longestCollection: #memory(5), ownBytes: #memory(6), processBytes,
+  };
+}

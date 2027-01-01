@@ -16,7 +16,7 @@ managed:
         ENTRY   round
         ENTRY   f64_min
         ENTRY   f64_max
-        ENTRY   heap_new
+        FIRST_ENTRY heap_new
         ENTRY   close_resource
         ENTRY   text_append
         ENTRY   maybe_equal_f32
@@ -66,6 +66,10 @@ managed:
         ENTRY   array_room
         ENTRY   peek
         ENTRY   poke
+        ENTRY   collect_now
+        ENTRY   gc_loose
+        ENTRY   gc_settle
+        ENTRY   memory_stats
         align   ENTRY_SIZE, db 0xcc
         SIZED   managed, (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
 

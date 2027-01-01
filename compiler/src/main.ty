@@ -104,6 +104,8 @@ import {
   USES_RUN,
   USES_SLEEP,
   USES_SSE42,
+  USES_COLLECT,
+  USES_MEMORY,
   USES_TIME,
   USES_WRITE,
   WORDS,
@@ -990,8 +992,8 @@ function sayErrors(
 
 // In alphabetical order.
 export const EFFECTS: string =
-  "cpu.sse42 fs.read fs.write io.err io.in io.out net.connect net.listen os.args os.env process.run random.read time.read time.sleep ";
-export const EFFECT_COUNT: u64 = 14;
+  "cpu.sse42 fs.read fs.write io.err io.in io.out memory.collect memory.read net.connect net.listen os.args os.env process.run random.read time.read time.sleep ";
+export const EFFECT_COUNT: u64 = 16;
 
 export function effectAt(order: u64): u64 {
   if (order === 0) {
@@ -1013,24 +1015,30 @@ export function effectAt(order: u64): u64 {
     return USES_OUT;
   }
   if (order === 6) {
-    return USES_CONNECT;
+    return USES_COLLECT;
   }
   if (order === 7) {
-    return USES_LISTEN;
+    return USES_MEMORY;
   }
   if (order === 8) {
-    return USES_ARGS;
+    return USES_CONNECT;
   }
   if (order === 9) {
-    return USES_ENV;
+    return USES_LISTEN;
   }
   if (order === 10) {
-    return USES_RUN;
+    return USES_ARGS;
   }
   if (order === 11) {
+    return USES_ENV;
+  }
+  if (order === 12) {
+    return USES_RUN;
+  }
+  if (order === 13) {
     return USES_RANDOM;
   }
-  return order === 12 ? USES_TIME : USES_SLEEP;
+  return order === 14 ? USES_TIME : USES_SLEEP;
 }
 
 function sayEffects(ref m: Compiler, r: ref u8[], effects: u64): void {

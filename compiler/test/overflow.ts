@@ -9,7 +9,7 @@
 // como não coberto, e não como falha: quem os confere é o Windows real.
 // Uso: node compiler/test/overflow.ts [--wine] [--count N] [--seed N]
 import { spawn } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, exe, windows, wine, withoutCalls, workFolder } from "./system.ts";
@@ -119,6 +119,22 @@ if (!windows) {
   if (built.exit !== 0 || signal !== "SIGSEGV" || text !== "a\n") fail(`sinal de fora: ${built.stderr}código ${exit}, ${signal}, ${JSON.stringify(text)}`);
 }
 
-console.log(`${checks} conferências em ${cases.length} programas, ${failures} falhas${wine ? `, ${uncovered} não cobertas no Wine` : ""}`);
+// No Windows, uma biblioteca pode ter threads suas no processo. Um acesso inválido que uma delas trata não é do programa.
+let skipped = "";
+if (windows) {
+  const file = join(folder, "alheia.ty");
+  const helper = process.env.TYPES_TEST_FOREIGN ?? join(folder, "alheia-c.exe");
+  if (wine) run(["x86_64-w64-mingw32-gcc", "-O1", "-Wall", "-Werror", "-o", helper, join(import.meta.dirname, "overflow.c")]);
+  if (!existsSync(helper)) skipped = "; sem TYPES_TEST_FOREIGN: a thread alheia não foi conferida";
+  else {
+    writeFileSync(file, 'export function main(): void uses io.in, io.out { try { print("a"); const line = try readLine() ?? ""; print(line); } catch (e) { switch (e.kind) { case "ReadFailed": break; } } }\n');
+    const built = launch([compiler, "build", file, "-o", join(folder, "alheia.exe")]);
+    const result = launch([helper, join(folder, "alheia.exe")]);
+    checks++;
+    if (built.exit !== 0 || result.exit !== 0) fail(`thread alheia: ${built.stderr}código ${result.exit ?? result.failure}, ${result.stderr}`);
+  }
+}
+
+console.log(`${checks} conferências em ${cases.length} programas, ${failures} falhas${wine ? `, ${uncovered} não cobertas no Wine` : ""}${skipped}`);
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures === 0 ? 0 : 1);

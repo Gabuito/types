@@ -26,7 +26,7 @@ writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
 copyLicense(root, out);
 for (const file of ["package.json", "version.json"]) cpSync(join(root, file), join(out, file));
 // O que os testes do compilador leem do repositório.
-for (const file of ["compiler/src/defs.ty", "compiler/runtime/layout.inc"]) cpSync(join(root, file), join(out, file));
+for (const file of ["compiler/src/defs.ty", "compiler/src/image.ty", "compiler/runtime/layout.inc"]) cpSync(join(root, file), join(out, file));
 cpSync(join(root, "compiler", "lib"), join(out, "compiler", "lib"), { recursive: true });
 cpSync(join(root, "docs"), join(out, "docs"), { recursive: true });
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });

@@ -10,7 +10,7 @@
 ;           d: the calls written in it, or 0;
 ;       d: the end of the code.
 ; With that, the way back from any point of them to who called is exact. In the runtime, or in a
-; function of the system that it called, what counts is D_CALLER. The calls of a function are, in
+; function of the system that it called, what counts is CALLER. The calls of a function are, in
 ; the order of the code, three numbers each: how many bytes further it returns to than the one
 ; before, or than the start of the function, how many lines it is after that one, or after the
 ; function, and its column. The lines are doubled, and odd when before. A zero ends them. The first
@@ -54,10 +54,17 @@ who_called:
         je      .r
 .again: xor     ebx, ebx                ; how many came until now
         xor     ebp, ebp                ; 1 after the first
-        mov     r13, [D(D_CALLER)]
-        mov     rax, [D(D_RETURN)]
+        THREAD  r10
+        mov     r13, [CALLER]
+        mov     rax, [r10+TH_RETURN]
         test    rax, rax
         jnz     .call
+%if WINDOWS
+        cmp     r13, rsp                ; a library in this process could have written there
+        jb      .r
+        cmp     r13, [gs:8]             ; the end of the stack
+        jae     .r
+%endif
 .next:  mov     rax, [r13]              ; r13 = place of a return address
         add     r13, 8
 .call:  mov     r12, rax
@@ -88,7 +95,8 @@ who_called:
         jmp     .next
 .part:  push    r15                     ; the lines from the number eax on
         xor     r15d, r15d
-.each:  mov     rcx, [D(D_FRAMES)]
+.each:  THREAD  r10
+        mov     rcx, [r10+TH_FRAMES]
         mov     ecx, [rcx+4]
         lea     r12, [blob]
         shl     eax, 4
@@ -255,7 +263,8 @@ frame_of:
         jmp     .unit
 .this:  mov     esi, [rdx+U_FRAMES]
 .list:  add     rsi, r8
-        mov     [D(D_FRAMES)], rsi
+        THREAD  r10
+        mov     [r10+TH_FRAMES], rsi
         mov     ecx, [rsi]
         add     rsi, 8
         xor     edi, edi

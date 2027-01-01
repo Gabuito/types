@@ -286,14 +286,16 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
     const same = (x: number, y: number) => first.has(x) && first.get(x) === second.get(y);
     const inCode = (start: number) => [a, b].every((one) => one[start] === 0xba && one[start + 5] === 0xb9)
       && same(a.readUInt32LE(start + 1) * 2 ** 23 + a.readUInt32LE(start + 6), b.readUInt32LE(start + 1) * 2 ** 23 + b.readUInt32LE(start + 6));
-    // Ou em dois `mov dword [lugar], metade`, em 20 bytes.
-    const inStore = (start: number) => [a, b].every((one) => one.readUInt16LE(start) === 0x05c7 && one.readUInt16LE(start + 10) === 0x05c7)
-      && same(a.readUInt32LE(start + 6) + a.readUInt32LE(start + 16) * 2 ** 32, b.readUInt32LE(start + 6) + b.readUInt32LE(start + 16) * 2 ** 32);
+    // Ou em dois `mov dword [estado da thread + lugar], metade`: 12 bytes cada um no Linux, por fs, e 10 no Windows, por rcx.
+    const [store, long] = a.toString("latin1", 0, 2) === "MZ" ? ["c781", 10] : ["64c70425", 12];
+    const half = (one: Buffer, start: number) => one.readUInt32LE(start + long - 4);
+    const inStore = (start: number) => [a, b].every((one) => [start, start + long].every((from) => one.toString("hex", from, from + store.length / 2) === store))
+      && same(half(a, start) + half(a, start + long) * 2 ** 32, half(b, start) + half(b, start + long) * 2 ** 32);
     const inData = (start: number) => same(Number(a.readBigUInt64LE(start)), Number(b.readBigUInt64LE(start)));
-    const backs = Array.from({ length: 20 }, (_, back) => i - back);
+    const backs = Array.from({ length: 24 }, (_, back) => i - back);
     const place = backs.slice(0, 10).find(inCode) ?? backs.find(inStore) ?? backs.slice(0, 8).find(inData);
     if (place === undefined) return fail(name, `binário de ${what}`, `byte ${i}: ${a.subarray(i - 8, i + 8).toString("hex")} ${b.subarray(i - 8, i + 8).toString("hex")}`);
-    done = place + (inCode(place) ? 10 : inStore(place) ? 20 : 8);
+    done = place + (inCode(place) ? 10 : inStore(place) ? 2 * long : 8);
   }
 }
 

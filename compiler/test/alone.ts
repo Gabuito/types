@@ -44,6 +44,8 @@ const calls: Record<string, Call[]> = {
   "json.parseJson": [[`try parseJson<u32>("1")`, ""], [`try parseJson<string>("1")`, ""]],
   "json.parseJsonExact": [[`try parseJsonExact<boolean>("true")`, ""]],
   "json.stringifyJson": [[`try stringifyJson<u32>(1)`, ""]],
+  "memory.collectMemory": [[`collectMemory()`, "memory.collect"]],
+  "memory.memoryStats": [[`memoryStats()`, "memory.read"]],
   "path.joinPath": [[`joinPath("a", "b")`, ""]],
   "path.parentPath": [[`parentPath("a/b")`, ""]],
   "path.fileName": [[`fileName("a/b")`, ""]],

@@ -58,6 +58,7 @@ import {
   LAST_MANAGED,
   L_CALL,
   L_CALL_LONG,
+  L_COLLECT,
   L_ENVIRONMENT,
   L_FAILURE,
   L_FLUSH,
@@ -67,7 +68,9 @@ import {
   L_INPUT_FILL,
   L_INPUT_TAKE,
   L_INSIDE,
+  L_IS_LOOSE,
   L_MISUSE,
+  L_MEMORY,
   L_ON_STOP,
   L_OWNED,
   L_PEEK,
@@ -76,6 +79,7 @@ import {
   L_POKE,
   L_POWER,
   L_REPORT,
+  L_SETTLE,
   L_ROOM,
   L_RUN,
   L_STOPS,
@@ -220,6 +224,7 @@ import {
   hasObject,
   isReceived,
   keepCaught,
+  emitThread,
   moveThrown,
   placeTags,
   receiveCaught,
@@ -243,8 +248,10 @@ import {
   PART_MANAGED,
   PART_MEMORY,
   PART_RUN,
+  PART_STATS,
   PART_STOP,
   PART_SYSTEM,
+  PART_WAIT,
   PE_BASE,
   PE_CONST,
   PLAN_HOST,
@@ -253,7 +260,7 @@ import {
   PLAN_POWERS,
   PLAN_SITES,
   PLAN_TEXT,
-  SITE_AT,
+  SITE_BEFORE,
   TEXT_AT,
   alignUp,
   importPlace,
@@ -725,6 +732,12 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
       size = end;
     }
   }
+  // The speed of a loop can change by a quarter with its place in a line of the cache of the processor. The program
+  // starts at the same place of one, whatever the size of the runtime is.
+  while (size % 64 !== 32) {
+    c[size] = 0xcc;
+    size += 1;
+  }
   m.pos = size;
   if (m.windows === 1) {
     importUsed(ref m, ref c, parts);
@@ -740,8 +753,9 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i
-        : i >= MANAGED_FUNCTIONS - 3 ? L_ROOM + 3 + i - MANAGED_FUNCTIONS
-        : LAST_MANAGED + 4 + i - MANAGED_FUNCTIONS;
+        : i >= MANAGED_FUNCTIONS - 4 ? L_COLLECT + 4 + i - MANAGED_FUNCTIONS
+        : i >= MANAGED_FUNCTIONS - 7 ? L_ROOM + 7 + i - MANAGED_FUNCTIONS
+        : LAST_MANAGED + 8 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }
@@ -787,8 +801,14 @@ export function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_ON_STOP) || isPartUsed(m, L_STOPS)) {
     parts = parts | 1 << PART_STOP;
   }
+  if (isPartUsed(m, L_COLLECT) || isPartUsed(m, L_IS_LOOSE) || isPartUsed(m, L_SETTLE)) {
+    parts = parts | 1 << PART_WAIT;
+  }
+  if (isPartUsed(m, L_MEMORY)) {
+    parts = parts | 1 << PART_STATS;
+  }
   if (isPartUsed(m, L_INPUT_FILL)) {
-    parts = parts | 1 << PART_INPUT;
+    parts = parts | 1 << PART_INPUT | 1 << PART_WAIT;
   }
   for (let i: u64 = 0; i < HOST_FUNCTIONS; i++) {
     if (isPartUsed(m, W_READ_ARGUMENTS + i)) {
@@ -822,6 +842,11 @@ function hostParts(i: u64): u64 {
   return 1 << PART_HOST;
 }
 
+// What tells the time to the collector, if the program asks how long it takes.
+export function clockPlace(m: Compiler): u64 {
+  return hasPart(partsUsed(m), PART_STATS) ? partStart(m, PART_STATS) : 0;
+}
+
 function hasPart(parts: u64, part: u64): boolean {
   return (parts >> part & 1) !== 0;
 }
@@ -845,7 +870,7 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
-    if (m.live === null && hasPart(parts, partOf(m, site & 0xffffff))) { // only types run --watch has some after the first 64
+    if (hasPart(parts, partOf(m, site & 0xffffff))) { // the runtime calls none after the first 64
       imports = imports | 1 << (site >> 24);
     }
   }
@@ -3454,10 +3479,16 @@ export function keepSite(ref m: Compiler, c: ref u8[], f: Func, at: u64): void {
 }
 
 function emitSite(ref m: Compiler, c: ref u8[], at: u64): void {
-  for (let half: u64 = 0; half < 2; half++) {
-    emit2(ref m, ref c, 0xc7, 0x05); // mov dword [D_SITE], a half
-    const site: u64 = m.pos;
-    emit32(ref m, ref c, distance(site + 8 + DATA_SIZE - SITE_AT - half * 4, 0));
+  if (m.windows === 1) {
+    emitThread(ref m, ref c);
+  }
+  for (let half: u64 = 0; half < 2; half++) { // mov dword [the state + there], a half
+    if (m.windows === 1) {
+      emit2(ref m, ref c, 0xc7, 0x81);
+    } else {
+      emit4(ref m, ref c, 0x64, 0xc7, 0x04, 0x25);
+    }
+    emit32(ref m, ref c, distance(SITE_BEFORE - half * 4, 0));
     emit32(ref m, ref c, at >> half * 32 & 0xffffffff);
   }
 }

@@ -68,6 +68,7 @@ start 5-rede net.ts
 start 5-http http.ts
 start 5-presas inside.ts
 start 5-montagens mounts.ts
+start 5-memoria memory.ts
 start 5-testes tests.ts
 start 5-sozinhas alone.ts
 start 5-custos costs.ts
@@ -138,6 +139,7 @@ wait
 start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
+start 8-memoria-wine memory.ts --wine
 start 8-processos-wine process.ts --wine
 start 8-rede-wine net.ts --wine
 start 8-http-wine http.ts --wine --count 3000

@@ -129,7 +129,11 @@ import {
   L_MISUSE,
   L_MULTIPLY_HIGH,
   L_NO_RANDOM,
+  L_COLLECT,
+  L_IS_LOOSE,
+  L_MEMORY,
   L_ON_STOP,
+  L_SETTLE,
   L_PAD_START,
   L_PARSE_F64,
   L_PARSE_I8,
@@ -1898,6 +1902,10 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_ROOM, all, size | size << 8 | word << 16);
   try managedFunction(ref m, L_PEEK, all, word | word << 8);
   try managedFunction(ref m, L_POKE, TY_VOID, word | all << 8 | word << 16);
+  try managedFunction(ref m, L_COLLECT, TY_VOID, 0);
+  try managedFunction(ref m, L_IS_LOOSE, TY_BOOLEAN, 0);
+  try managedFunction(ref m, L_SETTLE, TY_VOID, 0);
+  try managedFunction(ref m, L_MEMORY, word, word);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

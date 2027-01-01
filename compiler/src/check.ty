@@ -1900,6 +1900,9 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
         const isError: boolean = known !== null
           ? known.kind === SY_ERROR
           : name >= W_OVERFLOW && name <= W_OUT_OF_RANGE;
+        if (isError && m.unread.has(text)) {
+          continue;
+        }
         describe(
           ref m,
           505,

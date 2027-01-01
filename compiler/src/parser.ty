@@ -1310,6 +1310,9 @@ function rejectCommas(ref m: Compiler): void throws Rejected {
     token += 2;
   }
   if (token > first && (m.tokens[token].kind === P_LBRACE || m.tokens[token].kind === KW_USES)) {
+    for (let name = first + 1; name < token; name += 2) {
+      m.unread.add(wordAt(m, name));
+    }
     m.repairRemove = m.tokens[token - 1].pos + m.tokens[token - 1].len - m.tokens[first].pos;
     mend(ref m, pieces, 0);
     try rejectToken(

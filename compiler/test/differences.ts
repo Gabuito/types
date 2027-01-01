@@ -62,6 +62,8 @@ export const examples: [name: string, text: string][] = [
   [`nome declarado depois, seção ${MESSAGES}`, "export function main(): void {\n  const x: i32 = later;\n  const later: i32 = 3;\n}\n"],
   [`vírgula em throws, seção ${MESSAGES}`, "class A extends Error {}\nclass B extends Error {}\nfunction f(): void throws A, B { }\nexport function main(): void { }\n"],
   [`vírgula em throws, seção ${MESSAGES}`, "class B extends Error {}\nfunction f(): void throws Aa, B { }\nexport function main(): void { }\n"], // the other errors of the header stay
+  [`vírgula em throws, sem o T0505, seção ${MESSAGES}`, "class A extends Error {}\nclass B extends Error {}\nfunction f(): void throws A, B { }\n"
+    + "export function main(): void { try { try f(); } catch (e) { switch (e.kind) { case \"A\": break; case \"B\": break; } } }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { const p = ptr<u8>(1); }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "function f(): void uses memory.raw { }\nexport function main(): void { }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { raw { } }\n"],
@@ -81,6 +83,16 @@ export function compare(before: string, now: string, text: string): Compared {
       if (other === undefined) return true;
       came = came.filter((two) => two !== other);
       used.push(`${name}, seção ${MESSAGES}`);
+      return false;
+    });
+  }
+  // The names after the comma of a `throws`, which is told once: a `case` of one of them no longer says that nothing throws it.
+  if (used.includes(`vírgula em throws, seção ${MESSAGES}`)) {
+    const unread = [...text.matchAll(/\bthrows\s[\w$|\s]*?[\w$]\s*((?:[,|]\s*[\w$]+\s*)+)(?=\{|uses\b)/g)].flatMap(([, list]) => list!.match(/[\w$]+/g)!);
+    gone = gone.filter((one) => {
+      const name = one.code === "T0505" ? /^catch_unreachable: nothing in this `try` throws `([\w$]+)`$/.exec(one.said)?.[1] : undefined;
+      if (name === undefined || !unread.includes(name)) return true;
+      used.push(`vírgula em throws, sem o T0505, seção ${MESSAGES}`);
       return false;
     });
   }

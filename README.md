@@ -6,11 +6,11 @@ The current version is [0.7.0](docs/versoes/0.7.0.md), for Linux and Windows on 
 
 **If you use an older version, update** and compile your programs again. The security advisories say when each one matters:
 
-- From 0.5.0 to 0.5.2, on every system, a call to a generic function could lend by `ref` the element of an array that grows, and then write to memory of another value; and a function kept as one that takes more arguments lost what it changed through `ref` to a number ([notes of 0.5.3](docs/versoes/0.5.3.md) *(in Portuguese)*).
+- From 0.5.0 to 0.5.2, on every system, a call to a generic function could lend by `ref` the element of an array that grows, and then write to memory of another value; and a function kept as one that takes more arguments lost what it changed through `ref` to a number ([notes of 0.5.3](docs/versoes/0.5.3.md)).
 - From 0.3.0 to 0.4.1, on Linux, `run`, of `std/process`, and `types test` could wait forever after the time limit and leave processes alive ([advisory of 0.5.0](https://github.com/Gabuito/types/security/advisories/GHSA-jmmp-hchv-r8r2), [advisory of 0.4.1](https://github.com/Gabuito/types/security/advisories/GHSA-8jrv-45q7-65jm)).
 - In 0.3.0, on Linux, `fileResponse` could return a file from outside of its folder ([advisory](https://github.com/Gabuito/types/security/advisories/GHSA-7fwg-9j6h-hcqh)).
 
-This repository is moving to English. Links marked *(in Portuguese)* lead to a text that is not translated yet.
+The repository is in English first. Each stage also has a summary in Portuguese, such as [that of Types-4](docs/resumo-types-4.md), and the comments in the code are still in Portuguese.
 
 `age.ty`:
 
@@ -95,12 +95,12 @@ Without a file, `check`, `run`, `build`, `test` and the others use the project o
 | Objects, arrays, `Map`, `Set`, unions, generics and functions as values | `simd` |
 | Data stored by value (`struct`), full copies (`copy`), and `readonly` that protects everything an object reaches | Pointers in the `raw` of a program, and the use of C libraries |
 | Garbage collection, with memory, files and connections of a single owner (`own`) where you want control | Threads, `async`, TLS and packages |
-| Modules, tests, JSON, files, processes, network and HTTP. `openInside` opens a file from a path that came from outside, and never leaves the folder you give | The server with many threads, of the [HTTP milestone](docs/marco-http.md) *(in Portuguese)* |
+| Modules, tests, JSON, files, processes, network and HTTP. `openInside` opens a file from a path that came from outside, and never leaves the folder you give | The server with many threads, of the [HTTP milestone](docs/marco-http.md) |
 | An HTTP/1.1 server with one thread | Kernels and drivers without an operating system, and GPU |
 | Functions replaced in a running program (`types run --watch`) | |
 | Linux and Windows on x64 | |
 
-The known limits are in the notes of [0.7.0](docs/versoes/0.7.0.md#limites-conhecidos), [0.6.0](docs/versoes/0.6.0.md#limites-conhecidos) and [0.5.0](docs/versoes/0.5.0.md#limites-conhecidos) *(in Portuguese)*, and what is open is in the [issues](https://github.com/Gabuito/types/issues).
+The known limits are in the notes of [0.7.0](docs/versoes/0.7.0.md#known-limits), [0.6.0](docs/versoes/0.6.0.md#known-limits) and [0.5.0](docs/versoes/0.5.0.md#known-limits), and what is open is in the [issues](https://github.com/Gabuito/types/issues).
 
 ## Performance
 
@@ -110,7 +110,7 @@ In 24 comparison programs, on Linux, 0.7.0 takes on average 0.36 times the time 
 
 - **0.7.0 was not tested on a real computer with Windows.** It passed the 92 checks in Wine. The [page of the release](https://github.com/Gabuito/types/releases/tag/v0.7.0) *(in Portuguese)* says what ran in a virtual machine with Windows.
 - **In Wine, a swap can deceive `openInside` and `fileResponse`.** If someone replaces a folder with a link and undoes it during the call, they can return a file from outside. In the tests on Linux and in the virtual machine with Windows, this did not happen in a million calls of `openInside`.
-- **Blue screens with no proven cause.** A real computer, with a test version of Windows 11, had three of them while it ran `types run` about 190 times in a row, with 0.2.0 and development versions. [What is known](docs/versoes/0.5.0.md#o-que-ainda-não-se-sabe) *(in Portuguese)*.
+- **Blue screens with no proven cause.** A real computer, with a test version of Windows 11, had three of them while it ran `types run` about 190 times in a row, with 0.2.0 and development versions. [What is known](docs/versoes/0.5.0.md#what-is-not-known-yet).
 
 ## Documentation
 
@@ -118,16 +118,16 @@ In 24 comparison programs, on Linux, 0.7.0 takes on average 0.36 times the time 
 | --- | --- |
 | Learn | [Getting started with Types](docs/getting-started.md) and the [manual](https://github.com/Gabuito/types/blob/v0.7.0/compiler/guide.md) |
 | See a whole project | [An MCP server](examples/mcp-notes/README.md) that lets an agent read the notes of a folder |
-| Move from one version to another | The notes of [0.7.0](docs/versoes/0.7.0.md), [0.6.0](docs/versoes/0.6.0.md), [0.5.3](docs/versoes/0.5.3.md), [0.5.2](docs/versoes/0.5.2.md), [0.5.1](docs/versoes/0.5.1.md), [0.5.0](docs/versoes/0.5.0.md), [0.4.1](docs/versoes/0.4.1.md), [0.4.0](docs/versoes/0.4.0.md), [0.3.1](docs/versoes/0.3.1.md), [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
+| Move from one version to another | The notes of [0.7.0](docs/versoes/0.7.0.md), [0.6.0](docs/versoes/0.6.0.md), [0.5.3](docs/versoes/0.5.3.md), [0.5.2](docs/versoes/0.5.2.md), [0.5.1](docs/versoes/0.5.1.md), [0.5.0](docs/versoes/0.5.0.md), [0.4.1](docs/versoes/0.4.1.md), [0.4.0](docs/versoes/0.4.0.md), [0.3.1](docs/versoes/0.3.1.md), [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) |
 | Check an exact rule | [Types-0](docs/types-0.md), [Types-1](docs/types-1.md), [Types-2](docs/types-2.md) and [Types-3](docs/types-3.md): each one adds to the one before. The four, with the parts of [Types-4](docs/types-4.md) and [Types-5](docs/types-5.md) that they list as being in the compiler, are the language of today |
 | See where the language is going | The [specification](docs/especificacao.md) of the whole language and the [plan](docs/plano.md) in stages |
-| Know how it will be judged | The [test with agents](docs/teste-de-agentes.md) against TypeScript, Rust and C, and the [milestone of the HTTP server](docs/marco-http.md), with the [measurements so far](http/README.md) *(in Portuguese)* |
-| Work on the compiler | [How it is built and tested](compiler/README.md) *(in Portuguese)*, and the [contract](docs/contrato.md) of folders, validation and versions |
+| Know how it will be judged | The [test with agents](docs/teste-de-agentes.md) against TypeScript, Rust and C, and the [milestone of the HTTP server](docs/marco-http.md), with the [measurements so far](http/README.md) |
+| Work on the compiler | [How it is built and tested](compiler/README.md), and the [contract](docs/contrato.md) of folders, validation and versions |
 
-The compiler is written in Types and compiles itself. To build it from the source, with the same bytes, see [how it is built](compiler/README.md#como-é-construído) *(in Portuguese)*.
+The compiler is written in Types and compiles itself. To build it from the source, with the same bytes, see [how it is built](compiler/README.md#how-it-is-built).
 
 ## License and security
 
-[Apache 2.0 with the LLVM exception](LICENSE) (`Apache-2.0 WITH LLVM-exception`). A program made with Types does not have to carry the license of Types. Copyright 2026 The Types Authors. Some parts come from third parties, with their [credits](THIRD-PARTY.md) *(in Portuguese)*.
+[Apache 2.0 with the LLVM exception](LICENSE) (`Apache-2.0 WITH LLVM-exception`). A program made with Types does not have to carry the license of Types. Copyright 2026 The Types Authors. Some parts come from third parties, with their [credits](THIRD-PARTY.md).
 
 To report a security problem in private, see [SECURITY.md](SECURITY.md).

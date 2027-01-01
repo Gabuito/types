@@ -1,108 +1,108 @@
-# Marco: servidor HTTP
+# Milestone: HTTP server
 
-Um servidor HTTP escrito em Types precisa ser muito mais rápido e mais seguro que o Express e que os servidores mais usados em Rust. Este documento define como isso é medido. Ele foi escrito em 24 de dezembro de 2026, antes de existir servidor ou resultado.
+An HTTP server written in Types must be much faster and safer than Express and than the most used servers in Rust. This document defines how that is measured. It was written on December 24, 2026, before there was a server or a result.
 
-O marco é separado do [teste de agentes](teste-de-agentes.md) e só conta como cumprido na versão com **várias threads**, ao fim do [Types-5](plano.md#types-5-concurrency-and-network).
+The milestone is separate from the [test with agents](teste-de-agentes.md) and only counts as met in the version with **several threads**, at the end of [Types-5](plano.md#types-5-concurrency-and-network).
 
-## Concorrentes
+## Competitors
 
-| Servidor | Versões mínimas | Configuração |
+| Server | Minimum versions | Configuration |
 | --- | --- | --- |
-| [Express](https://expressjs.com/en/advanced/best-practice-performance) | Express 5.3.0, Node 26.15.1 | `NODE_ENV=production` e um processo por núcleo, com `cluster`, como o projeto recomenda |
-| [Axum](https://crates.io/crates/axum) | Axum 0.8.9, Hyper 1.13.1, Tokio 1.55.0, Rust 1.100.1 | Perfil `release` com LTO e um só `codegen-unit`, e uma thread do Tokio por núcleo |
-| [Actix Web](https://crates.io/crates/actix-web) | Actix Web 4.24.2, Rust 1.100.1 | O mesmo perfil, e um `worker` por núcleo |
+| [Express](https://expressjs.com/en/advanced/best-practice-performance) | Express 5.3.0, Node 26.15.1 | `NODE_ENV=production` and one process per core, with `cluster`, as the project recommends |
+| [Axum](https://crates.io/crates/axum) | Axum 0.8.9, Hyper 1.13.1, Tokio 1.55.0, Rust 1.100.1 | The `release` profile with LTO and a single `codegen-unit`, and one Tokio thread per core |
+| [Actix Web](https://crates.io/crates/actix-web) | Actix Web 4.24.2, Rust 1.100.1 | The same profile, and one `worker` per core |
 
-São as versões estáveis de 24 de dezembro de 2026. Axum e Actix Web são os dois frameworks Rust com mais downloads recentes entre os consultados no crates.io.
+These are the stable versions of December 24, 2026. Axum and Actix Web are the two Rust frameworks with the most recent downloads among those looked up on crates.io.
 
-- No dia da medição, usa-se a versão estável mais nova de cada um, nunca uma mais antiga que as da tabela.
-- Os servidores em Rust são medidos com o alocador padrão e com o `mimalloc`. Vale o melhor dos dois em cada carga.
-- O código dos concorrentes fica no repositório antes da medição. Qualquer pessoa pode propor uma melhoria, e toda proposta que acelere um concorrente sem mudar o comportamento é aceita até a medição.
-- Não há proxy na frente de nenhum deles. O Express recomenda um, mas isso mediria o proxy.
+- On the day of the measurement, the newest stable version of each one is used, never one older than those in the table.
+- The servers in Rust are measured with the default allocator and with `mimalloc`. The better of the two counts in each load.
+- The code of the competitors is in the repository before the measurement. Anyone can propose an improvement, and every proposal that makes a competitor faster without changing its behavior is accepted until the measurement.
+- There is no proxy in front of any of them. Express recommends one, but that would measure the proxy.
 
-## Regras iguais para todos
+## Rules equal for all
 
-Todos os servidores respondem os mesmos bytes no corpo e enviam `Date`, `Content-Type` e `Content-Length`. Todos usam os mesmos limites, também na medição de velocidade: 16 KiB de cabeçalhos, 1 MiB de corpo, 10 segundos para receber os cabeçalhos e 30 segundos de conexão parada. Se um concorrente não oferece um limite, isso é registrado como falha no teste de segurança correspondente, e ele é medido sem ele.
+All the servers answer the same bytes in the body and send `Date`, `Content-Type` and `Content-Length`. All use the same limits, also in the measurement of speed: 16 KiB of headers, 1 MiB of body, 10 seconds to receive the headers and 30 seconds of idle connection. If a competitor does not offer a limit, that is recorded as a failure in the corresponding safety test, and it is measured without it.
 
-O servidor em Types usa as opções padrão de `types build`, com todas as checagens. O binário medido é o mesmo dos testes de segurança.
+The server in Types uses the default options of `types build`, with all the checks. The binary measured is the same one of the safety tests.
 
-## Desempenho
+## Performance
 
-**Ambiente:** o host da sessão, com 4 núcleos: 2 fixados para o servidor e 2 para o gerador de carga, pela interface `127.0.0.1`. Nada mais roda durante a medição. O relatório traz o modelo da CPU, o kernel e as versões. **Este host não prova escala:** com 2 núcleos para o servidor, o resultado diz pouco sobre muitas threads. Todo relatório repete isso, e nenhum anúncio pode afirmar o contrário sem uma medição em máquina maior.
+**Environment:** the host of the session, with 4 cores: 2 pinned for the server and 2 for the load generator, through the interface `127.0.0.1`. Nothing else runs during the measurement. The report gives the model of the CPU, the kernel and the versions. **This host does not prove scale:** with 2 cores for the server, the result says little about many threads. Every report repeats this, and no announcement can claim the opposite without a measurement on a larger machine.
 
-| Carga | Pedido e resposta |
+| Load | Request and response |
 | --- | --- |
-| Texto | `GET /` com resposta de 13 bytes |
-| JSON | `GET /users/:id`, que lê o parâmetro e devolve um objeto de cerca de 200 bytes |
-| Validação | `POST /orders` com JSON de 1 KiB, que valida todos os campos, soma os itens e devolve o total |
-| Arquivo | `GET /files/a.bin`, com 64 KiB lidos do disco |
-| Conexão nova | A carga de texto, com uma conexão por pedido |
+| Text | `GET /` with a response of 13 bytes |
+| JSON | `GET /users/:id`, which reads the parameter and returns an object of about 200 bytes |
+| Validation | `POST /orders` with 1 KiB of JSON, which validates all the fields, adds up the items and returns the total |
+| File | `GET /files/a.bin`, with 64 KiB read from the disk |
+| New connection | The text load, with one connection per request |
 
-Cada carga é medida com 64 e com 1.024 conexões, o que dá dez combinações.
+Each load is measured with 64 and with 1,024 connections, which gives ten combinations.
 
-| Medida | Como |
+| Measure | How |
 | --- | --- |
-| Vazão | Pedidos por segundo com o `oha` 1.17.0 no máximo, em 10 rodadas de 30 segundos após 10 de aquecimento |
-| Latência p50 e p99 | Com ritmo fixo de 70% da menor vazão entre os dois comparados, e correção para pedidos que atrasam os seguintes |
-| Latência na própria vazão | p50 e p99 de cada servidor com ritmo fixo de 70% da vazão dele. Contra o Express, a medida anterior deixa Types quase parado e esconderia as pausas do coletor. É publicada e não decide |
-| CPU do gerador | Uso de CPU do gerador de carga em cada rodada. Acima de 90% dos seus núcleos, o relatório avisa que o limite medido pode ser o dele |
-| Memória | Maior soma da memória proporcional (PSS) de todos os processos do servidor, com 1.024 conexões |
+| Throughput | Requests per second with `oha` 1.17.0 at full speed, in 10 rounds of 30 seconds after 10 of warm-up |
+| p50 and p99 latency | At a fixed rate of 70% of the lower throughput of the two compared, and with correction for requests that delay the next ones |
+| Latency at its own throughput | p50 and p99 of each server at a fixed rate of 70% of its own throughput. Against Express, the previous measure leaves Types almost idle and would hide the pauses of the collector. It is published and does not decide |
+| CPU of the generator | CPU use of the load generator in each round. Above 90% of its cores, the report warns that the limit measured may be its own |
+| Memory | Largest sum of the proportional memory (PSS) of all the processes of the server, with 1,024 connections |
 
-A ordem dos servidores é sorteada em cada rodada. Uma rodada com qualquer resposta errada ou perdida conta como falha daquele servidor na combinação e é publicada. A comparação é a média geométrica das razões nas dez combinações. O intervalo de 95% sorteia as rodadas com reposição, 100 mil vezes.
+The order of the servers is drawn in each round. A round with any wrong or lost response counts as a failure of that server in the combination and is published. The comparison is the geometric mean of the ratios in the ten combinations. The 95% interval draws the rounds with replacement, 100 thousand times.
 
-Há dois níveis, e os dois são publicados:
+There are two levels, and both are published:
 
-| Nível | Contra o Express | Contra o Rust |
+| Level | Against Express | Against Rust |
 | --- | --- | --- |
-| **Supera** | Vazão pelo menos 5 vezes maior, p99 e memória no máximo metade | Vazão maior que a do Axum e a do Actix Web, com os dois intervalos inteiros acima de 1,00, e p99 e memória não maiores que os de nenhum deles |
-| **Marco cumprido** | O mesmo | O mesmo, e vazão pelo menos **1,5 vez** a do melhor dos dois |
+| **Beats** | Throughput at least 5 times higher, p99 and memory at most half | Throughput higher than that of Axum and that of Actix Web, with both intervals entirely above 1.00, and p99 and memory not higher than those of either of them |
+| **Milestone met** | The same | The same, and throughput at least **1.5 times** that of the better of the two |
 
-O melhor dos dois é o de maior média geométrica de vazão nas dez combinações. Só o dono do projeto pode reduzir o 1,5.
+The better of the two is the one with the higher geometric mean of throughput in the ten combinations. Only the owner of the project can lower the 1.5.
 
-Se o intervalo da vazão contra um servidor Rust contém 1,00, o relatório diz **empate**. Se está abaixo, diz **derrota**. Superar o Rust sem chegar a 1,5 vez é publicado assim, e o marco continua aberto.
+If the interval of the throughput against a Rust server contains 1.00, the report says **tie**. If it is below, it says **loss**. Beating Rust without reaching 1.5 times is published as such, and the milestone stays open.
 
-### Servidor mínimo
+### Minimal server
 
-Antes do [Types-5](plano.md#types-5-concurrency-and-network), mede-se nas dez combinações um servidor que só faz as chamadas ao sistema: aceita, lê até o fim do pedido e envia bytes prontos, sem interpretar nada. Ele é escrito em C, com uma thread por núcleo, e publicado com o código.
+Before [Types-5](plano.md#types-5-concurrency-and-network), a server that only makes the system calls is measured in the ten combinations: it accepts, reads until the end of the request and sends ready bytes, without interpreting anything. It is written in C, with one thread per core, and published with the code.
 
-Em algumas cargas, como “Conexão nova” e “Arquivo”, grande parte do tempo é do sistema operacional, e nenhuma linguagem a reduz. O servidor mínimo mostra o maior ganho possível em cada carga. A medição serve para decidir com números. Ela não muda nenhuma meta: só o dono do projeto pode reduzir o 1,5.
+In some loads, such as “New connection” and “File”, a large part of the time belongs to the operating system, and no language reduces it. The minimal server shows the largest possible gain in each load. The measurement serves to decide with numbers. It does not change any target: only the owner of the project can lower the 1.5.
 
-## Segurança
+## Safety
 
-Todos os servidores passam pelos mesmos testes, e os resultados são publicados lado a lado. Uma falha encontrada em um concorrente é avisada em particular ao projeto dele antes da publicação, com autorização do dono deste projeto.
+All the servers go through the same tests, and the results are published side by side. A flaw found in a competitor is reported in private to its project before the publication, with authorization from the owner of this project.
 
-| Grupo | O que é testado | Correto |
+| Group | What is tested | Correct |
 | --- | --- | --- |
-| Requisições malformadas | Pelo menos 200 casos da RFC 9110 e da RFC 9112: método, alvo, versão, `Host` ausente ou repetido, espaço antes de `:`, linhas dobradas, `CR` ou `LF` soltos, `NUL` | Resposta 4xx e conexão fechada, ou o que a RFC permite. Nunca chega à aplicação |
-| Contrabando de requisições | `Content-Length` com `Transfer-Encoding`, repetidos, com sinal ou grandes demais; variações de `chunked`; tamanhos de bloco inválidos. Direto e atrás do nginx e do HAProxy | O número de requisições vistas pela aplicação é o mesmo que o cliente legítimo enviou |
-| Limites | Alvo, cabeçalhos, corpo e blocos acima do limite, também sem declarar o tamanho | 414, 431 ou 413, com memória estável |
-| Conexões lentas | Mil conexões que enviam 1 byte a cada 5 segundos, mil que não leem a resposta e mil que leem 1 byte por segundo de uma resposta de 1 MiB | Encerradas no prazo, sem falta de memória; clientes normais continuam com p99 abaixo de 100 ms |
-| Memória cheia | Um endereço que pede 300 respostas de 1 MiB por segundo, não as lê e renova as conexões, enquanto outro baixa 10 MiB a 1 MiB por segundo e outros fazem requisições pequenas | O download termina inteiro, os clientes normais continuam com p99 abaixo de 100 ms, e a memória fica dentro do limite |
-| Arquivos | `..`, codificações duplas, `\`, `NUL`, caminhos absolutos e atalhos | Nada fora da pasta é lido |
-| Entradas sorteadas | 100 milhões de requisições geradas por mutação, com o parser de Types comparado ao do Hyper e ao `llhttp` | Zero queda, zero defeito, zero crescimento de memória. Toda diferença é explicada pela RFC |
-| Duração | 24 horas sob carga mista e entradas inválidas | Nenhuma queda, e memória estável depois da primeira hora |
+| Malformed requests | At least 200 cases from RFC 9110 and RFC 9112: method, target, version, `Host` missing or repeated, space before `:`, folded lines, loose `CR` or `LF`, `NUL` | A 4xx response and a closed connection, or what the RFC allows. It never reaches the application |
+| Request smuggling | `Content-Length` with `Transfer-Encoding`, repeated, with a sign or too large; variations of `chunked`; invalid chunk sizes. Directly and behind nginx and HAProxy | The number of requests seen by the application is the same that the legitimate client sent |
+| Limits | Target, headers, body and chunks above the limit, also without declaring the size | 414, 431 or 413, with stable memory |
+| Slow connections | A thousand connections that send 1 byte every 5 seconds, a thousand that do not read the response and a thousand that read 1 byte per second of a response of 1 MiB | Ended within the time limit, without running out of memory; normal clients stay with p99 below 100 ms |
+| Full memory | One address that asks for 300 responses of 1 MiB per second, does not read them and renews the connections, while another downloads 10 MiB at 1 MiB per second and others make small requests | The download finishes whole, the normal clients stay with p99 below 100 ms, and the memory stays within the limit |
+| Files | `..`, double encodings, `\`, `NUL`, absolute paths and links | Nothing outside the folder is read |
+| Random inputs | 100 million requests generated by mutation, with the parser of Types compared to that of Hyper and to `llhttp` | Zero crashes, zero defects, zero growth of memory. Every difference is explained by the RFC |
+| Duration | 24 hours under mixed load and invalid inputs | No crash, and stable memory after the first hour |
 
-As coleções públicas [Http11Probe](https://mda2av.github.io/Http11Probe) e [HTTP Garden](https://github.com/narfindustries/http-garden) servem de ponto de partida para os casos.
+The public collections [Http11Probe](https://mda2av.github.io/Http11Probe) and [HTTP Garden](https://github.com/narfindustries/http-garden) serve as a starting point for the cases.
 
-**Código sem garantia de memória.** O servidor, a aplicação e `std/http` têm **zero** trechos `raw`. Os que existem no runtime, em `std/net` e na biblioteca de threads são listados um a um no relatório, com o motivo, pelo `types audit`. 
+**Code without memory guarantee.** The server, the application and `std/http` have **zero** `raw` parts. Those that exist in the runtime, in `std/net` and in the thread library are listed one by one in the report, with the reason, by `types audit`.
 
-A conta é a mesma para todos: tudo o que roda dentro do processo do servidor, do sistema operacional até a aplicação.
+The count is the same for all: everything that runs inside the process of the server, from the operating system up to the application.
 
-| Servidor | O que entra |
+| Server | What is included |
 | --- | --- |
-| Types | O runtime em Assembly, os trechos `raw` e qualquer biblioteca C carregada |
-| Express | O Node, com o V8, a libuv e as demais bibliotecas em C e C++, e as dependências nativas |
-| Axum e Actix Web | As linhas em blocos e funções `unsafe` da biblioteca padrão, do Tokio, do framework e das dependências, o alocador e a biblioteca C |
+| Types | The runtime in Assembly, the `raw` parts and any C library loaded |
+| Express | Node, with V8, libuv and the other libraries in C and C++, and the native dependencies |
+| Axum and Actix Web | The lines in `unsafe` blocks and functions of the standard library, of Tokio, of the framework and of the dependencies, the allocator and the C library |
 
-Contam-se linhas de código, sem comentários nem linhas vazias, com o mesmo programa para todos, publicado com o resultado. O total é dividido por parte, para que se veja de onde vem. Só o código que entra no binário ou é carregado conta, e na dúvida ele conta para Types e não para o concorrente.
+Lines of code are counted, without comments or empty lines, with the same program for all, published with the result. The total is divided by part, so that one can see where it comes from. Only the code that goes into the binary or is loaded counts, and when in doubt it counts for Types and not for the competitor.
 
-Types supera um concorrente em segurança se passa em **todos** os testes e tem menos linhas sem garantia de memória. Se o concorrente também passa em todos, o relatório diz que os testes empataram e que a diferença está só na garantia de memória.
+Types beats a competitor in safety if it passes **all** the tests and has fewer lines without memory guarantee. If the competitor also passes all of them, the report says that the tests tied and that the difference is only in the memory guarantee.
 
-## Resultado
+## Result
 
-O marco está cumprido se Types atingir o nível “marco cumprido” em desempenho **e** superar os três concorrentes em segurança, com várias threads. O relatório traz cada comparação, inclusive as que Types perder. Os limites acima não são afrouxados depois da primeira medição.
+The milestone is met if Types reaches the “milestone met” level in performance **and** beats the three competitors in safety, with several threads. The report gives each comparison, including those that Types loses. The limits above are not loosened after the first measurement.
 
-### Resultados intermediários
+### Intermediate results
 
-Ao fim do [Types-3](plano.md#types-3-projects-and-tools) há um servidor de uma thread. Ele passa pelos mesmos testes de segurança e é medido contra o Express, com um processo, e contra o servidor mínimo, com uma thread. O resultado é publicado como intermediário e não cumpre o marco. O mesmo vale para qualquer medição antes do fim do Types-5.
+At the end of [Types-3](plano.md#types-3-projects-and-tools) there is a server with one thread. It goes through the same safety tests and is measured against Express, with one process, and against the minimal server, with one thread. The result is published as intermediate and does not meet the milestone. The same goes for any measurement before the end of Types-5.
 
-A medição contra o Axum e o Actix Web fica para a versão estável, por decisão do dono do projeto em 25 de dezembro de 2026, tomada antes de qualquer medição e não por causa de um resultado. As metas contra os dois não mudam, e sem ela o marco não é cumprido.
+The measurement against Axum and Actix Web is left for the stable version, by a decision of the owner of the project on December 25, 2026, made before any measurement and not because of a result. The targets against the two do not change, and without it the milestone is not met.

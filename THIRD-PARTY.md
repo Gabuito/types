@@ -1,29 +1,29 @@
-# Créditos de terceiros
+# Third-party credits
 
-A Types é distribuída sob a [Apache License 2.0 com a exceção do LLVM](LICENSE), `Apache-2.0 WITH LLVM-exception`. A exceção cobre só o código da própria Types. As partes abaixo foram adaptadas de código de outros autores ou vêm dele, e mantêm a licença e o crédito de origem.
+Types is distributed under the [Apache License 2.0 with the LLVM exception](LICENSE), `Apache-2.0 WITH LLVM-exception`. The exception covers only the code of Types itself. The parts below were adapted from code of other authors or come from it, and keep the license and the credit of their origin.
 
-| Onde | O que é | Origem | Licença |
+| Where | What it is | Origin | License |
 | --- | --- | --- | --- |
-| `#textFloat` e `#roundToOdd`, em [numbers.ty](compiler/lib/numbers.ty) | Os dígitos mais curtos de um `f64`, pelo algoritmo Schubfach, de Raffaello Giulietti | [Drachennest](https://github.com/abolz/Drachennest), `src/schubfach_64.cc`. Copyright 2020 Alexander Bolz | Boost Software License 1.0 |
-| `vectors`, em [hash.c](compiler/test/hash.c) | Os 64 resultados que conferem a função de hash. Só nos testes | [SipHash](https://github.com/veorq/SipHash), `vectors.h`, de Jean-Philippe Aumasson e Daniel J. Bernstein | CC0 1.0, uma das três que o projeto oferece |
-| [json-suite.json](compiler/test/json-suite.json) | Os 318 textos que conferem o leitor de JSON. Só nos testes | [JSONTestSuite](https://github.com/nst/JSONTestSuite), `test_parsing`. Copyright 2016 Nicolas Seriot | MIT |
+| `#textFloat` and `#roundToOdd`, in [numbers.ty](compiler/lib/numbers.ty) | The shortest digits of an `f64`, by the Schubfach algorithm, by Raffaello Giulietti | [Drachennest](https://github.com/abolz/Drachennest), `src/schubfach_64.cc`. Copyright 2020 Alexander Bolz | Boost Software License 1.0 |
+| `vectors`, in [hash.c](compiler/test/hash.c) | The 64 results that check the hash function. Only in the tests | [SipHash](https://github.com/veorq/SipHash), `vectors.h`, by Jean-Philippe Aumasson and Daniel J. Bernstein | CC0 1.0, one of the three that the project offers |
+| [json-suite.json](compiler/test/json-suite.json) | The 318 texts that check the JSON reader. Only in the tests | [JSONTestSuite](https://github.com/nst/JSONTestSuite), `test_parsing`. Copyright 2016 Nicolas Seriot | MIT |
 
-A primeira foi reescrita em Types, com mudanças. A função de hash em [hash.inc](compiler/runtime/hash.inc) segue o algoritmo publicado, em Assembly próprio. A leitura de um `f64`, `#nearest`, segue o algoritmo de Daniel Lemire, ["Number parsing at a gigabyte per second"](https://arxiv.org/abs/2101.11408), em código próprio, escrito a partir de uma descrição em palavras, sem consultar outra implementação.
+The first was rewritten in Types, with changes. The hash function in [hash.inc](compiler/runtime/hash.inc) follows the published algorithm, in Assembly of our own. The reading of an `f64`, `#nearest`, follows the algorithm of Daniel Lemire, ["Number parsing at a gigabyte per second"](https://arxiv.org/abs/2101.11408), in code of our own, written from a description in words, without consulting another implementation.
 
-Até a 0.2.x, a leitura de um `f64` era adaptada do [Wuffs](https://github.com/google/wuffs), Copyright 2020 The Wuffs Authors, sob a Apache License 2.0. Um programa compilado por essas versões segue o `THIRD-PARTY.md` delas.
+Until 0.2.x, the reading of an `f64` was adapted from [Wuffs](https://github.com/google/wuffs), Copyright 2020 The Wuffs Authors, under the Apache License 2.0. A program compiled by those versions follows their `THIRD-PARTY.md`.
 
-## Nos programas que você compila
+## In the programs that you compile
 
-**Nenhum programa compilado exige um aviso.** Ele leva só as partes que usa:
+**No compiled program requires a notice.** It carries only the parts that it uses:
 
-- **Se o programa escreve `f64`,** ele contém a parte do Drachennest. A licença Boost dispensa o aviso em executáveis.
-- **O runtime e a biblioteca da Types,** que vão em todo programa, não exigem nada: a exceção dispensa a cópia da licença e os avisos quando essas partes entram em um executável por meio da compilação.
+- **If the program writes `f64`,** it contains the part from Drachennest. The Boost license waives the notice in executables.
+- **The runtime and the library of Types,** which go in every program, require nothing: the exception waives the copy of the license and the notices when those parts go into an executable through compilation.
 
-Repassar o próprio `types` é outra coisa: ele contém a parte do Drachennest também em forma de texto, e vai sempre com os arquivos `LICENSE` e `THIRD-PARTY.md`.
+Passing on `types` itself is another matter: it contains the part from Drachennest also in the form of text, and always goes with the files `LICENSE` and `THIRD-PARTY.md`.
 
-## Ferramentas
+## Tools
 
-As ferramentas de desenvolvimento, `typescript` e `@types/node`, são baixadas pelo `npm` e não fazem parte do repositório nem dos binários.
+The development tools, `typescript` and `@types/node`, are downloaded by `npm` and are not part of the repository or of the binaries.
 
 ## Boost Software License 1.0
 
@@ -53,7 +53,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## MIT, da JSONTestSuite
+## MIT, of JSONTestSuite
 
 ```
 MIT License

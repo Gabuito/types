@@ -460,6 +460,9 @@ launch:
         mov     rcx, r13                ; the task that runs it was cancelled: the program ends with its job
         SYSTEM  CloseHandle
         mov     rcx, [r14+RP_PROC]
+        mov     edx, 1
+        SYSTEM  Terminate               ; if the system did not create the job
+        mov     rcx, [r14+RP_PROC]
         mov     edx, -1
         SYSTEM  WaitObject
         mov     rcx, [r14+RP_PROC]

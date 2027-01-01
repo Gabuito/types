@@ -16,8 +16,8 @@ export const PAGE: u64 = 0x1000;
 export const CONST_SIZE: u64 = 0x1000;
 export const DATA_SIZE: u64 = 0x20000;
 export const TEXT_AT: u64 = 0x21000; // of the text, from the constants of the runtime
-export const UNIT_AT: u64 = 0x9d0; // D_UNIT and D_ACTIVE: see runtime/live.inc
-export const ACTIVE_AT: u64 = 0x9d8;
+export const UNIT_AT: u64 = 0xbd0; // D_UNIT and D_ACTIVE: see runtime/live.inc
+export const ACTIVE_AT: u64 = 0xbd8;
 // In the state of a thread, before the address that Linux has in fs and that RT_THREAD gives on Windows.
 export const SITE_BEFORE: u64 = 32; // TH_SITE: where the program last called a function of std
 export const THROWN_BEFORE: u64 = 24; // TH_THROWN: the fields of the error on its way to a catch

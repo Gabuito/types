@@ -81,7 +81,7 @@ field D_AHEAD,     0xb70, OBJ_DATA + 1 ; the array of D_INBUF when one byte is e
 field D_EAGER,     0xbb0, 8            ; 1 = each line that the program writes goes out at once
 field D_BELL,      0xbb8, 8            ; Linux: what #onStop rings
 field D_STOPS,     0xbc0, 8            ; how many times someone asked the program to end, after #onStop
-field D_UNIT,      0xbd0, 8            ; types run --watch: the table of the functions, or 0: see live.inc
+field D_UNIT,      0xbd0, 8            ; types run --watch: the table of the functions, or 0: see live.inc. Src/image.ty repeats these two places
 field D_ACTIVE,    0xbd8, 8            ; and how many calls of each one did not return, 4 bytes each
 field D_THREADED,  0xbe0, 8            ; 1 = the program opened a thread, at some time: see thread.inc
 field D_ENDING,    0xbe8, 8            ; the state of the thread that is ending the process, or 0

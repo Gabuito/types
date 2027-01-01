@@ -1,0 +1,39 @@
+{
+  "commit": "d1e099ee4ec5cc74adb654e1f03d15d177d15209",
+  "tree": "7843daa92b0861f51cb9f2513787dbd18f383eaa",
+  "date": "2027-01-01T16:21:01.656Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "44 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 13754521: 0-format-13754521: FALHOU memory.ty: linha longa\nlinha 197:   uses io.in, io.out, io.err, process.run, thread.start, time.sleep, net.listen, memory.read, memory.collect {\n2488 textos, 0 que passam de um limite do compilador, 161 com erro de sintaxe, 424 binários em três formas, 25670 conferências, 1 falhas\n0-modules-13754521: 151 casos, 6000 programas estragados, 0 falhas\n0-mutate-13754521: 4500 entradas, 0 falhas, 215 correções aplicadas, sugestões deixadas de fora: {\"T0201\":39,\"T0311\":6,\"T0102\":10,\"T0302\":2}, respostas diferentes da semente dispensadas: {\"T0102\":173,\"palavra reservada\":0}, 65 com função usada como valor trocada, 0 operadores de textos, 482 nomes de funções predefinidas, 0 mudadas sem declarar, 1 rótulos, 0 chamadas genéricas, 0 `for` sem mudança e 0 `print` de f64 trocados, 31 programas executados, 0 sem fim: {\"0\":58,\"3\":1,\"T0307\":116,\"T0102\":2737,\"T0414\":2,\"T0201\":644,\"T0305\":32,\"T0302\":269,\"T0101\":173,\"T0701\":20,\"T0311\":70,\"T0202\":52,\"T0320\":3,\"T0301\":15,\"T0310\":38"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

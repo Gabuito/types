@@ -61,6 +61,7 @@ export const examples: [name: string, text: string][] = [
   [`catch sem switch, seção ${MESSAGES}`, "export function main(): void { try { } catch (e) { return; } }\n"],
   [`nome declarado depois, seção ${MESSAGES}`, "export function main(): void {\n  const x: i32 = later;\n  const later: i32 = 3;\n}\n"],
   [`vírgula em throws, seção ${MESSAGES}`, "class A extends Error {}\nclass B extends Error {}\nfunction f(): void throws A, B { }\nexport function main(): void { }\n"],
+  [`vírgula em throws, seção ${MESSAGES}`, "class B extends Error {}\nfunction f(): void throws Aa, B { }\nexport function main(): void { }\n"], // the other errors of the header stay
   [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { const p = ptr<u8>(1); }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "function f(): void uses memory.raw { }\nexport function main(): void { }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { raw { } }\n"],

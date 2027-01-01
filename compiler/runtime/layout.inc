@@ -83,6 +83,7 @@ field D_COUNT,     0xab0, 8            ; calls to alloc
 field D_FAILAT,    0xab8, 8            ; allocation that must fail (0 = none)
 field D_HELD,      0xac0, 8            ; bytes that alloc and the heaps of all the threads have from the system
 field D_MOST,      0xac8, 8            ; and how many they can have, or 0 if nobody looked: see claim
+field D_REPAIRER,  0xad0, 8            ; the state of the thread that runs a `repair`, or 0: see claim
 field D_TLS,       0xad8, 8            ; Windows: place of TlsAlloc where each thread keeps the address
                                        ; of its state. Linux: 1 = fs belongs to the C library
 field D_ENV,       0xb70, 8            ; Linux: environment

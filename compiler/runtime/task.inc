@@ -43,7 +43,8 @@
         ENTRY   own_note
         ENTRY   own_forget
         ENTRY   end_here
-        INNER_ENTRY let_go              ; entry 34
+        ENTRY   reserve
+        INNER_ENTRY let_go              ; entry 35
         INNER_ENTRY own_add
         INNER_ENTRY own_forget
         INNER_ENTRY publish
@@ -193,7 +194,10 @@ try_run:
 .write: cmp     [D(D_WRITER)], r10
         jne     .free
         mov     [D(D_WRITER)], rax
-.free:  mov     rbx, [rsp+MK_HEAP]
+.free:  cmp     [D(D_REPAIRER)], r10
+        jne     .heap
+        mov     [D(D_REPAIRER)], rax
+.heap:  mov     rbx, [rsp+MK_HEAP]
         call    set_heap
 .own:   THREAD  r10
         mov     rdx, [r10+TH_OWNED]
@@ -699,6 +703,23 @@ is_writer:
         cmp     [D(D_WRITER)], r10
         sete    al
         ret
+
+; #reserve(on): void. From 1 to 0, this thread can use the RESERVE bytes that claim keeps, and nobody else can come here.
+; At the end, what it does not use of them goes back.
+reserve:
+        lea     r8, [D(D_REPAIRER)]
+        test    rax, rax
+        jnz     hold
+        mov     rax, [D(D_HELD)]
+        cmp     rax, [D(D_MOST)]
+        jbe     .let
+        push    rbx
+        HEAP    rbx, .far, .got
+        call    gc_give.all
+        pop     rbx
+.let:   mov     qword [D(D_REPAIRER)], 0
+        ret
+        HEAP_FAR rbx, .far, .got
 
 ; #letOutput(): void
 let_output:

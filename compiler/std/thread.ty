@@ -306,6 +306,9 @@ export function #newMutexOwned<T>(value: T, size: u64): Mutex<T> {
 export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => R throws E uses F, repairs: boolean): R throws E uses F {
   #waits();
   const place = mutex.#place;
+  if (repairs) {
+    #reserve(1); // one at a time, and before the line of the lock
+  }
   #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
   lock(place);
   put(#here() + HOLDS, place); // from here on, recover lets it go if there is a defect
@@ -356,6 +359,9 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     put(place + M_BROKEN, 0);
   }
   letGo(place);
+  if (repairs) {
+    #reserve(0);
+  }
   if (failed !== 0) {
     const again: () => R throws E uses F = #thrower(failed);
     #throwFields(back); // nothing comes between this and the error, because a collection would not see it

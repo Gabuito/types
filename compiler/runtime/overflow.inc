@@ -18,7 +18,7 @@ on_exception:
         mov     r9, [rcx+8]
         cmp     byte [D(D_THREADED)], 0
         je      .alone
-        SHARED  42                      ; fault_there
+        SHARED  43                      ; fault_there
         test    eax, eax
         jz      .end
         add     rsp, 32                 ; only the task ends: go on, in end_here
@@ -114,7 +114,7 @@ on_fault:
         mov     rcx, [r9+152]
         cmp     byte [D(D_THREADED)], 0
         je      overflowed
-        SHARED  42                      ; fault_there
+        SHARED  43                      ; fault_there
 .r:     ret
 .sent:  mov     eax, 39                 ; getpid
         syscall

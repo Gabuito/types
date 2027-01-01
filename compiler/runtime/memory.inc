@@ -89,6 +89,7 @@ os_unpages:
         ret
 
 %define LOOK_FROM   0x400000            ; what a program can have before anybody looks for a limit
+%define RESERVE     0x400000            ; below the limit, only for `repair`
 %define NO_LIMIT    0x3fffffffffffffff
 %define LEAST_LIMIT LOOK_FROM
 %if WINDOWS
@@ -116,7 +117,15 @@ claim:
         call    find_limit
         cmp     [D(D_MOST)], rcx
         jae     .r
-        lock sub [D(D_HELD)], rax
+        push    r10
+        THREAD  r10
+        cmp     [D(D_REPAIRER)], r10
+        pop     r10
+        jne     .no
+        sub     rcx, RESERVE
+        cmp     [D(D_MOST)], rcx
+        jae     .r
+.no:    lock sub [D(D_HELD)], rax
         stc
 .r:     pop     rcx
         ret
@@ -125,7 +134,7 @@ claim:
         ret
 
 ; find_limit: D_MOST = the limit of the container, minus some room for what is not counted here: stacks, the
-; program and what the system keeps for it. Changes no register. It is called again when that is not
+; program and what the system keeps for it, and minus RESERVE. Changes no register. It is called again when that is not
 ; enough, because the limit can change.
 find_limit:
         push    rbp
@@ -248,7 +257,7 @@ find_limit:
         mov     rax, rbx
         shr     rax, 4
         sub     rbx, rax
-        sub     rbx, 0x200000
+        sub     rbx, 0x200000 + RESERVE
         mov     eax, LEAST_LIMIT
         cmp     rbx, rax
         cmovl   rbx, rax
@@ -431,7 +440,7 @@ alloc:                                  ; rax = how many, rcx = the size of each
         test    rax, rax
         jz      .end
         mov     r8, [rsp]
-        SHARED  35
+        SHARED  36
         jnc     .end
         mov     rcx, [rsp]
         call    free.now
@@ -481,7 +490,7 @@ free:
         cmp     qword [r10+TH_MARK], 0
         je      .now
         push    rcx
-        SHARED  36
+        SHARED  37
         pop     rcx
 .now:   mov     r8, rax
         mov     rax, [r8+OBJ_LEN]

@@ -37,7 +37,7 @@ graph_copy:
         SHARED  4                       ; cross_here: some of it can be of others, who may be reading it
         ret
         HEAP_FAR rcx, .near, .kept
-.own:   IN_TASK 43                      ; stack_room
+.own:   IN_TASK 44                      ; stack_room
         push    rbx
         push    rbp
         push    rsi

@@ -97,7 +97,7 @@ part_base:
         pop     rax
 %%no:
 %endmacro
-%define STOP_HERE    IN_TASK 38         ; stop_here: if it was cancelled, it ends
+%define STOP_HERE    IN_TASK 39         ; stop_here: if it was cancelled, it ends
 
 ; The state of this thread, to a register: any on Linux, and r10 on Windows, where it changes only that one.
 ; A single field on Linux can also be reached as [fs:TH_...].
@@ -314,7 +314,7 @@ run:
         lea     rbx, [D(D_THREAD)]      ; the heap of the first thread
         cmp     qword [rbx+HP_SHARES], 0
         je      .alone
-        SHARED  34                      ; let_go, for what is `own` in a Mutex or a Channel
+        SHARED  35                      ; let_go, for what is `own` in a Mutex or a Channel
 .alone: mov     ebx, r12d
 .count: lea     rsi, [s_live]
         call    err_z
@@ -338,7 +338,7 @@ quit:   ; ebx = exit code. Rsp is a multiple of 16 in who calls it
         cmp     byte [D(D_THREADED)], 0
         je      .now
         sub     rsp, 8
-        SHARED  41                      ; stay, which does not return if only a task ends
+        SHARED  42                      ; stay, which does not return if only a task ends
         add     rsp, 8
 .now:
 %if WINDOWS

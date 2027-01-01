@@ -565,7 +565,7 @@ gc_relief:
         jz      .r
         cmp     qword [rcx+16], 2       ; 0 and 1 set it
         jne     .no
-        SHARED  44                      ; relieve
+        SHARED  45                      ; relieve
         ret
 .no:    clc
 .r:     ret
@@ -900,7 +900,7 @@ gc_careful:
 gc_collect:
         cmp     qword [rbx+HP_COPYING], 0
         jne     .copying
-        IN_TASK 43                      ; stack_room
+        IN_TASK 44                      ; stack_room
         push    rbx
         push    rbp
         push    rsi

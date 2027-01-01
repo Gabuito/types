@@ -136,6 +136,7 @@ import {
   L_KEEP,
   L_PUBLISH,
   L_RELEASE,
+  L_RESERVE,
   L_WAITS,
   L_KEYS,
   L_KEY_BITS,
@@ -1990,6 +1991,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_HOLD, all, all | word << 8);
   try managedFunction(ref m, L_RELEASE, all, all);
   try managedFunction(ref m, L_END, TY_VOID, 0);
+  try managedFunction(ref m, L_RESERVE, TY_VOID, word);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

@@ -1,13 +1,13 @@
 # Reprovado: 89637ba
 
-Validado no host da sessão em 2027-01-01T17:19:47.247Z (UTC).
+Validado no host da sessão em 2027-01-01T18:07:46.115Z (UTC).
 
 | Etapa | Situação | Detalhe |
 | --- | --- | --- |
 | Tipos das ferramentas | ✅ passou | 2 s |
-| Testes das ferramentas | ✅ passou | 49 s |
+| Testes das ferramentas | ✅ passou | 43 s |
 | Compilador reproduzível | ✅ passou | duas construções idênticas |
-| Testes próprios do compilador | ❌ falhou | semente 9003899: 4-quem-chamou-estragado: FALHOU /tmp/types-called-DlmFMc/failed-7.ty: saída 101 --- esperado defect D0001 index_out_of_bounds at case7.ty:19:33   index 9, length 3   called by main at case7.ty:16:17 --- veio defect D0001 index_out_of_bounds at case7.ty:19:33   index 9, length 3  FALHOU /tmp/types-called-DlmFMc/failed-14.ty: saída 101 |
+| Testes próprios do compilador | ❌ falhou | semente 9003899: 4-quem-chamou-estragado: FALHOU /tmp/types-called-IEYzY6/failed-7.ty: saída 101 --- esperado defect D0001 index_out_of_bounds at case7.ty:19:33   index 9, length 3   called by main at case7.ty:16:17 --- veio defect D0001 index_out_of_bounds at case7.ty:19:33   index 9, length 3  FALHOU /tmp/types-called-IEYzY6/failed-14.ty: saída 101 |
 | Comparação no Linux | ⬜ não rodou | não rodou, porque uma etapa anterior falhou |
 | Comparação no Windows (Wine) | ⬜ não rodou | não rodou, porque uma etapa anterior falhou |
 

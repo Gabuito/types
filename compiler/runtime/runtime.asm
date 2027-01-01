@@ -335,6 +335,12 @@ run:
         ud2
 
 quit:   ; ebx = exit code. Rsp is a multiple of 16 in who calls it
+        cmp     byte [D(D_THREADED)], 0
+        je      .now
+        sub     rsp, 8
+        SHARED  41                      ; stay, which does not return if only a task ends
+        add     rsp, 8
+.now:
 %if WINDOWS
         sub     rsp, 40
         mov     ecx, ebx

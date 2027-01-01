@@ -16,6 +16,10 @@ const SET_MODE: u64 = 74; // ioctlsocket
 const OPEN_THREAD: u64 = 90;
 const STOP_READING: u64 = 91; // CancelSynchronousIo
 
+const PROTECT: u64 = 92; // VirtualProtect
+
+const GUARD: u64 = 72; // after #here: after a stack overflow, the last address of the stack, or 0
+const KEPT: u64 = 0x11000; // for who tells it, and a page more: see STACK_LEFT in runtime/layout.inc
 const BELL: u64 = 16; // after #here: its number and 1 more
 const CONTEXT: u64 = 24;
 const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
@@ -106,11 +110,10 @@ export function wasStopped(bell: u64): boolean uses memory.raw {
 }
 
 export function ring(here: u64): void uses memory.raw {
-  const one = zeros(8);
-  // That thread does not end while this runs.
+  // That thread does not end while this runs. Any byte rings it: this asks for no memory.
   raw {
     const bell: u64 = ptr<u64>(here + BELL).read();
-    #call(#imported(SEND), bell - 1, addressOf(one), 1, 0, 0, 0);
+    #call(#imported(SEND), bell - 1, here + BELL, 1, 0, 0, 0);
   }
 }
 
@@ -136,4 +139,16 @@ export function interrupt(here: u64): boolean uses memory.raw {
     }
   }
   return true;
+}
+
+// After a stack overflow, the system no longer has the page that says when the stack ends. This puts it there again.
+export function guardStack(): void uses memory.raw {
+  const last = field(GUARD);
+  if (last !== 0) {
+    // Nothing is there now, and the system writes the old mode in a field that nobody uses meanwhile.
+    raw {
+      #call(#imported(PROTECT), last + 0x1000, KEPT, 0x104, #here() + GUARD, 0, 0); // PAGE_READWRITE and PAGE_GUARD
+      ptr<u64>(#here() + GUARD).write(0);
+    }
+  }
 }

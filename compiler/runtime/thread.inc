@@ -101,6 +101,9 @@
         INNER_ENTRY stop_here
         INNER_ENTRY input_begin
         INNER_ENTRY input_end
+        INNER_ENTRY stay
+        INNER_ENTRY fault_there
+        INNER_ENTRY stack_room
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -243,7 +246,7 @@ set_grow:
         and     rax, -4096
         call    os_pages
         test    rax, rax
-        jz      exhausted
+        jz      set_lost
         mov     rbx, rax
         mov     rsi, [r12+SET_ENTRIES]
         mov     rdi, rbx
@@ -292,6 +295,13 @@ set_pages_end:                          ; rax = the pages, or 0, rdx = capacity
         and     rdx, -4096
         jmp     os_unpages
 .r:     ret
+
+; set_lost: there is no memory to go on, and the task may be all that ends
+set_lost:
+        mov     rbp, [CALLER]           ; as ENDING does
+        and     rsp, -16
+        call    set_end
+        jmp     exhausted
 
 ; ---------------------------------------------------------------- copies from one area to another
 
@@ -354,7 +364,7 @@ size_of:
 %assign CR_SIZE      ((CR_SET + SET_SIZE + 15) / 16 * 16 + 8)
 cross_here:
         xor     edx, edx
-cross:
+cross:  call    stack_room
         push    rbp
         push    rbx
         push    rsi
@@ -448,7 +458,7 @@ cross:
 .sized: mov     rax, rbp
         call    block_take
         test    rax, rax
-        jz      exhausted
+        jz      set_lost
         mov     [rsp+CR_PACK], rax
         mov     qword [rax+PK_COUNT], 1
         mov     [rax+PK_SIZE], rbp
@@ -637,11 +647,16 @@ cross:
 cross_stopped:
         add     rsp, 8
         mov     qword [rbx+HP_COPYING], 0
-        cmp     qword [rsp+CR_AGAIN], 0
-        jne     exhausted
-        mov     qword [rsp+CR_AGAIN], 1
-        mov     qword [rbx+HP_STRESS], 0
         lea     r12, [rsp+CR_SET]
+        cmp     qword [rsp+CR_AGAIN], 0
+        je      .again
+        mov     rax, [rsp+CR_STRESS]
+        mov     [rbx+HP_STRESS], rax
+        mov     rax, [rsp+CR_TRIGGER]
+        mov     [rbx+HP_TRIGGER], rax
+        jmp     set_lost
+.again: mov     qword [rsp+CR_AGAIN], 1
+        mov     qword [rbx+HP_STRESS], 0
         call    gc_give.all
         mov     rax, [rsp+CR_STRESS]    ; .heap keeps it again
         mov     [rbx+HP_STRESS], rax
@@ -933,7 +948,9 @@ share_ranges:
         and     rax, -4096
         call    os_pages
         test    rax, rax
-        jz      exhausted
+        jnz     .room
+        mov     [rbx+HP_RANGED], rax
+        jmp     set_lost
 .room:  mov     [rbx+HP_RANGES], rax
         mov     rdi, rax
         mov     rsi, [r12+SET_ENTRIES]
@@ -1061,6 +1078,7 @@ share_mark:
         mov     rsi, rsp
         call    err_z
         mov     ebx, EXIT_DEFECT
+        mov     byte [D(D_THREADED)], 0 ; nothing contains this
         and     rsp, -16
         call    quit
 .end:   ret
@@ -1136,7 +1154,12 @@ area_enter:
         or      edx, OTHER_BITS
         call    heap_open
         test    rax, rax
-        jz      exhausted
+        jnz     .opened
+        mov     rax, rbx
+        mov     edx, (HP_SIZE + 4095) & -4096
+        call    os_unpages
+        jmp     exhausted
+.opened:
         mov     qword [rbx+HP_FOREIGN], 1
         mov     rax, [rsi+HP_STRESS]
         mov     [rbx+HP_STRESS], rax
@@ -1777,9 +1800,111 @@ end_here:
 
 ; stop_here: does that if the task or body that runs here, or one around it, was cancelled
 stop_here:
+        call    stack_room
         THREAD  r10
         call    is_stopped
         jnz     end_here
+        ret
+
+; is_contained: no zero flag if a defect in this thread ends only the task, and the opposite if it ends the process.
+; Returns r10 = the state of this thread. Changes rcx.
+is_contained:
+        THREAD  r10
+        mov     rcx, [r10+TH_CONTEXT]
+        test    rcx, rcx
+        jz      .r
+        cmp     qword [rcx+16], 0
+        je      .r
+        cmp     qword [r10+TH_MARK], 0
+.r:     ret
+
+; stay: the process is about to end with the code ebx. If that is because of a defect, or of lack of memory, and what runs
+; here contains it, only that ends, as #end() does
+stay:
+        cmp     ebx, EXIT_DEFECT
+        je      .can
+        cmp     ebx, EXIT_EXHAUSTED
+        jne     .r
+.can:   call    is_contained
+        jz      .r
+        xor     eax, eax
+        mov     [r10+TH_DETAIL], rax
+        mov     [r10+TH_RETURN], rax
+        mov     qword [r10+TH_FAILED], 1
+        cmp     [r10+TH_RECOVER], rax
+        je      end_here
+        mov     rsp, [r10+TH_RECOVER]   ; the system has to know that the signal or the exception was handled
+.r:     ret
+
+; fault_there: the stack of a thread of the program ended. R9 = its registers, as the system gives them. Returns eax = 0 if
+; the process has to end with what the system does, or changes them for the thread to go on in end_here.
+%if WINDOWS
+  %define CX_IP 0xf8
+  %define CX_SP 0x98
+  %define CX_CX 0x80
+  %define CX_FLAGS 0x44
+%else
+  %define CX_IP 168
+  %define CX_SP 160
+  %define CX_CX 152
+  %define CX_FLAGS 176
+%endif
+fault_there:
+        push    r9
+%if WINDOWS == 0
+        call    watch_stack.handler     ; it can happen in another thread before this one ends the process
+        mov     r9, [rsp]
+%endif
+        mov     rax, [r9+CX_IP]
+        mov     rdx, [r9+CX_SP]
+        mov     rcx, [r9+CX_CX]
+        call    .tell
+        pop     r9
+        THREAD  r10
+        xor     eax, eax
+        mov     [r10+TH_RECOVER], rax
+        cmp     [r10+TH_FAILED], rax
+        je      .lost
+        lea     rax, [end_here]
+        mov     [r9+CX_IP], rax
+        mov     rax, [r10+TH_MARK]
+        mov     [r9+CX_SP], rax
+        and     dword [r9+CX_FLAGS], ~0x400 ; as cld does
+%if WINDOWS
+        mov     rax, [gs:0x1478]
+        mov     [r10+TH_GUARD], rax
+%endif
+        mov     eax, 1
+        ret
+.tell:  THREAD  r10
+        mov     [r10+TH_RECOVER], rsp   ; stay comes back with it
+        jmp     overflowed
+.lost:
+%if WINDOWS == 0
+        sub     rsp, 40                 ; the handler is there again: take it away, for the signal to end the process
+        mov     [rsp], rax              ; SIG_DFL
+        mov     [rsp+8], rax
+        mov     [rsp+16], rax
+        mov     [rsp+24], rax
+        mov     edi, 11
+        mov     rsi, rsp
+        xor     edx, edx
+        mov     r10d, 8
+        mov     eax, 13                 ; rt_sigaction
+        syscall
+        add     rsp, 40
+        xor     eax, eax
+%endif
+        ret
+
+; stack_room: if the stack is about to end, it ends here, and not in the middle of what changes an area, or of what has one
+; of the locks of std. Only what runs in a task calls it: out of it, a defect ends the process, and nobody sees the rest.
+stack_room:
+%rep 6
+        sub     rsp, 4096
+        test    [rsp], eax
+%endrep
+        add     rsp, 24576
         ret
 
 ; is_stopped: eax = 1 and no zero flag if so, and the opposite if not. r10 = the state of this thread. Changes rcx.
@@ -1800,6 +1925,7 @@ is_stopped:
 %define AT_INPUT     2                  ; or, on Windows, CancelSynchronousIo. Another number is the address of an event
 %define TH_BELL      (TH_HERE + 16)
 publish:
+        call    stack_room
         THREAD  r10
         xchg    [r10+TH_AT], r8
         jmp     is_stopped
@@ -1885,8 +2011,15 @@ own_note:
         cmp     qword [r10+TH_MARK], 0
         je      .r
         call    own_add
-        jc      exhausted
+        jc      .no
 .r:     ret
+.no:    mov     rcx, r8                 ; nobody else knows of it
+        test    rcx, rcx
+        jz      .close
+        call    free.now
+        jmp     exhausted
+.close: call    close_resource
+        jmp     exhausted
 
 ; own_add: rax = what #end has to free, r8 = bytes of an element, or 0 for a resource. Preserves rax. The carry is set if
 ; there is no memory for that.
@@ -2025,6 +2158,8 @@ hold:
         jne     .try
         call    is_stopped
         jz      .try
+        pop     rdi
+        pop     rsi
         jmp     end_here
 .got:   pop     rdi
         pop     rsi
@@ -2095,7 +2230,11 @@ end_alone:
         push    r9
         push    r10
         push    r11
-        THREAD  r10
+        call    is_contained
+        jz      .whole
+        call    hold_output             ; only the task ends, and try_run.ended lets it go
+        jmp     .r
+.whole:
         xor     eax, eax
         lock cmpxchg [D(D_ENDING)], r10
         je      .first

@@ -73,12 +73,10 @@ export function wasStopped(bell: u64): boolean uses memory.raw {
 
 // The same, of another thread, whose fields are at this address: it waits in that way, and stops waiting.
 export function ring(here: u64): void uses memory.raw {
-  const one = zeros(8);
-  one[0] = 1;
-  // That thread does not end while this runs.
+  // That thread does not end while this runs. Any number but 0 rings it, as that of the field: this asks for no memory.
   raw {
     const bell: u64 = ptr<u64>(here + BELL).read();
-    #call(CALL_WRITE, bell - 1, addressOf(one), 8, 0, 0, 0);
+    #call(CALL_WRITE, bell - 1, here + BELL, 8, 0, 0, 0);
   }
 }
 
@@ -98,3 +96,6 @@ export function closeBell(): void uses memory.raw {
 export function interrupt(_here: u64): boolean {
   return false;
 }
+
+// Only Windows has a guard page to put again in its place after a stack overflow.
+export function guardStack(): void {}

@@ -2,7 +2,7 @@
 // runtime/thread.inc. What goes from one to another is copied to a pack, which is outside of all of them, or is in one
 // already. The compiler checks what a function that runs in another thread uses: see src/thread.ty.
 import { IDLE, NOTHING } from "std/internal/bytes";
-import { closeBell, interrupt, isInside, ring } from "std/internal/stop";
+import { closeBell, guardStack, interrupt, isInside, ring } from "std/internal/stop";
 import { steady } from "std/internal/system";
 import { coreLimit, coresAround, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile, wake } from "std/internal/thread";
 
@@ -27,9 +27,12 @@ export class ChannelClosed extends Error {}
 const ENDED: u64 = 0xffffffff;
 
 // What a thread is running can be cancelled: a task, or the body of a scope. It ends at its next #waits(), or at the one
-// that it is in, which who cancels wakes. Each of them has two words: if it was cancelled, and the one around it, in the
-// same thread, or 0. The thread has the address of the last one, and says where it waits: see std/internal/stop.ty.
+// that it is in, which who cancels wakes. Each of them has three words: if it was cancelled, the one around it, in the
+// same thread, or 0, and if a defect in it ends only the task: that of a scope with containDefects, or around it. The
+// thread has the address of the last one, and says where it waits: see std/internal/stop.ty.
 const CONTEXT: u64 = 24; // after #here
+const FAILED: u64 = 48; // 1 = it was a defect that ended what ran here,
+const HOLDS: u64 = 56; // maybe while it had this Mutex, or 0
 const AT: u64 = 8;
 const AT_BELL: u64 = 1;
 const AT_INPUT: u64 = 2;
@@ -44,6 +47,29 @@ function enterContext(context: u64): void {
   const here = #here();
   put(context + 8, word(here + CONTEXT));
   put(here + CONTEXT, context);
+}
+
+// True if a defect in what runs here ends only that.
+function isContained(): boolean {
+  const context = word(#here() + CONTEXT);
+  return context !== 0 && word(context + 16) !== 0;
+}
+
+// What #tryRun called ended, in ENDED: true if that was because of a defect. Then nobody can use the Mutex that it had
+// until a repair, and the thread can go on. Nothing here asks for memory.
+function recover(): boolean {
+  const here = #here();
+  const wasDefect = word(here + FAILED) !== 0;
+  if (wasDefect) {
+    put(here + FAILED, 0);
+    guardStack();
+    const place = word(here + HOLDS);
+    if (place !== 0) {
+      put(place + M_BROKEN, 1);
+      letGo(place);
+    }
+  }
+  return wasDefect;
 }
 
 function leaveContext(context: u64): void {
@@ -322,9 +348,9 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
   const place = mutex.#place;
   #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
   lock(place);
+  put(#here() + HOLDS, place); // from here on, recover lets it go if there is a defect
   if (!repairs && word(place + M_BROKEN) !== 0) {
-    unlock(place);
-    #drop(place - PACK_VALUE);
+    letGo(place);
     #misuse(12);
   }
   const area = word(place + M_AREA);
@@ -335,7 +361,7 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     const outer = #change(area);
     const inside: (value: u64) => R throws E uses F = #cross(f); // what it uses from outside is copied
     const run: () => #Held<R> throws E uses F = () => ({ value: try inside(value) });
-    failed = #tryRun(run);
+    failed = runHolding(run);
     const made: u64 = failed === 0 ? #result() : #fields();
     #change(outer);
     back = #cross(made); // nobody else touches the area yet
@@ -347,14 +373,14 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     }
   } else if (value !== 0) {
     const run: () => #Held<R> throws E uses F = () => ({ value: try f(value) });
-    failed = #tryRun(run);
+    failed = runHolding(run);
     back = failed === 0 ? #result() : #given(#fields());
   } else {
     const pack = word(place + M_PACK);
     const cell: #Result = #unseal(pack);
     const before = word(#place(cell));
     const run: () => #Held<R> throws E uses F = () => ({ value: try f(#place(cell)) });
-    failed = #tryRun(run);
+    failed = runHolding(run);
     back = failed === 0 ? #result() : #given(#fields());
     if (word(#place(cell)) !== before) {
       put(place + M_PACK, #seal(cell));
@@ -362,10 +388,14 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     }
   }
   if (repairs && failed === 0) {
+    if (area !== 0) { // after a defect, nothing was collected
+      const outer = #change(area);
+      #collect();
+      #change(outer);
+    }
     put(place + M_BROKEN, 0);
   }
-  unlock(place);
-  #drop(place - PACK_VALUE);
+  letGo(place);
   if (failed !== 0) {
     const again: () => R throws E uses F = #thrower(failed);
     #throwFields(back); // nothing comes between this and the error, because a collection would not see it
@@ -373,6 +403,22 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
   }
   const held: #Held<R> = #given(back);
   return held.value;
+}
+
+// As #tryRun. A defect also ends who has the lock, and the first that can undo something lets the lock go: see recover.
+function runHolding<R extends Nullable, E extends Error, F extends Effect>(run: () => #Held<R> throws E uses F): u64 uses F {
+  const failed = #tryRun(run);
+  if (failed === ENDED) {
+    #end();
+  }
+  return failed;
+}
+
+// This thread lets go the Mutex that it has.
+function letGo(place: u64): void {
+  put(#here() + HOLDS, 0);
+  unlock(place);
+  #drop(place - PACK_VALUE);
 }
 
 export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean): void throws E uses F {
@@ -680,9 +726,11 @@ const G_PRIORITY: u64 = 120; // 0 = that of who opened it, 1 = low, 2 = high
 const G_ERROR: u64 = 128; // the number of the first error, or 0,
 const G_FIELDS: u64 = 136; // and a pack with its fields, or 0
 const G_CLOSED: u64 = 144; // 1 = there will be no other task
-const G_CONTEXT: u64 = 152; // two words: the body is cancelled, and what is around it
-const G_OWNER: u64 = 168; // #here of who opened it
-const GROUP: u64 = 176;
+const G_CONTEXT: u64 = 152; // three words, of the body
+const G_OWNER: u64 = 176; // #here of who opened it
+const G_CONTAINS: u64 = 184; // 1 = a defect ends only the task,
+const G_BROKEN: u64 = 192; // and 1 = one ends the scope, and what is around it, up to what contains it
+const GROUP: u64 = 200;
 
 const T_GROUP: u64 = 0;
 const T_WORK: u64 = 8; // a pack with the function
@@ -691,14 +739,14 @@ const T_RESULT: u64 = 24; // a pack with what it returned
 const T_QUEUE: u64 = 32; // the next one that waits
 const T_NEXT: u64 = 40; // the next one of all
 const T_DROP: u64 = 48; // a pack with the function that frees the result that nobody took, or 0
-const T_CONTEXT: u64 = 56; // two words: it is cancelled, and 0
-const T_HERE: u64 = 72; // #here of the thread that runs it, or 0
-const T_ASKED: u64 = 80; // 1 = the program cancelled it, so nobody can join it
-const TASK: u64 = 88;
+const T_CONTEXT: u64 = 56; // three words, the second one 0
+const T_HERE: u64 = 80; // #here of the thread that runs it, or 0
+const T_ASKED: u64 = 88; // 1 = the program cancelled it, so nobody can join it
+const TASK: u64 = 96;
 
 const RUNNING: u64 = 1; // before that, 0
 const FINISHED: u64 = 2;
-const LOST: u64 = 3; // it threw, was cancelled or never started
+const LOST: u64 = 3; // it threw, was cancelled, had a defect or never started
 const GIVEN: u64 = 4; // it ended, and the result, which has an owner, was given
 
 const W_GROUP: u64 = 40; // before it is what #open uses
@@ -831,10 +879,38 @@ function prepare(group: u64): void {
 }
 
 function runTask(task: u64): void {
-  const work = word(task + T_WORK);
-  const run: (task: u64) => void = #unseal(work);
-  #drop(work);
+  if (#tryRun(openWork) === ENDED) { // no memory for what it uses
+    #drop(word(task + T_WORK));
+    endStopped(task);
+    return;
+  }
+  const run: (task: u64) => void = #result();
+  #drop(word(task + T_WORK));
   run(task);
+}
+
+// Of the task that starts in this thread.
+function openWork(): (task: u64) => void {
+  return #unseal(word(word(#here() + CONTEXT) - T_CONTEXT + T_WORK));
+}
+
+// The task was cancelled, or had a defect.
+function endStopped(task: u64): void {
+  const group = word(task + T_GROUP);
+  if (recover() && word(group + G_CONTAINS) === 0) { // the scope ends too: what contains it is around it
+    lock(group);
+    put(group + G_BROKEN, 1);
+    stopAll(group);
+    unlock(group);
+  }
+  endTask(task, LOST);
+}
+
+// Who has the lock of the scope cancels its body and its tasks.
+function stopAll(group: u64): void {
+  #swap(group + G_CONTEXT, u64(1));
+  awaken(word(group + G_OWNER));
+  stopTasks(group);
 }
 
 // The error with this number is the one that the scope throws, if it is the first, and then all of its tasks and its body
@@ -845,9 +921,7 @@ function fail(group: u64, error: u64, fields: u64): boolean {
   if (isFirst) {
     put(group + G_ERROR, error);
     put(group + G_FIELDS, fields);
-    #swap(group + G_CONTEXT, u64(1));
-    awaken(word(group + G_OWNER));
-    stopTasks(group);
+    stopAll(group);
   }
   unlock(group);
   if (!isFirst && fields !== 0) {
@@ -866,6 +940,7 @@ export interface ScopeOptions {
   readonly stackSize?: usize; // bytes of each thread: 1 MiB
   readonly cores?: readonly u32[]; // where they run: the cores of the process
   readonly priority?: Priority; // "normal", that of who opens the scope
+  readonly containDefects?: boolean; // a defect in a task ends only the task, and not the process: false
 }
 
 // The tasks of a scope. Tasks<E> is the type of a parameter that receives them and can spawn a task that throws E. What
@@ -920,6 +995,8 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     const held: #Held<u32[]> = { value: [...cores] };
     put(group + G_CORES, #seal(held));
   }
+  put(group + G_CONTAINS, options.containDefects === true ? 1 : 0);
+  put(group + G_CONTEXT + 16, isContained() ? 1 : 0);
   put(group + G_PRIORITY, options.priority === "low" ? 1 : options.priority === "high" ? 2 : 0);
   const tasks: Tasks = { #group: group };
   const run: () => #Held<R> throws E uses F = () => ({ value: try body(ref tasks) });
@@ -930,13 +1007,15 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
   const mine = #fields();
   leaveContext(group + G_CONTEXT);
   const isFirst = failed !== 0 && failed !== ENDED && fail(group, failed, 0);
+  let wasDefect = failed === ENDED && recover();
   if (failed === ENDED) {
     lock(group);
     stopTasks(group);
     unlock(group);
   }
   finish(group);
-  const isStopped = #publish(0); // what is around
+  wasDefect = wasDefect || word(group + G_BROKEN) !== 0;
+  const isStopped = #publish(0) || wasDefect; // what is around
   const error = word(group + G_ERROR);
   const pack = word(group + G_FIELDS);
   #give(group, GROUP);
@@ -946,6 +1025,9 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
   if (isStopped || (failed === ENDED && error === 0)) {
     if (pack !== 0) {
       #drop(pack);
+    }
+    if (wasDefect) {
+      put(#here() + FAILED, 1);
     }
     #end();
   }
@@ -1062,7 +1144,7 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
       put(task + T_RESULT, #seal(held));
       endTask(task, FINISHED);
     } else if (failed === ENDED) {
-      endTask(task, LOST);
+      endStopped(task);
     } else {
       const fields = #fields();
       fail(word(task + T_GROUP), failed, fields === 0 ? 0 : #seal(fields));
@@ -1111,11 +1193,13 @@ function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
   put(task + T_GROUP, group);
   put(task + T_WORK, work);
   put(task + T_DROP, drop);
+  const worker = #take(WORKER); // before the lock: there can be no memory
+  let hasWorker: boolean = false;
   lock(group);
   const threads = word(group + G_THREADS);
   const limit = word(group + G_LIMIT);
   if (word(group + G_WAITING) >= word(group + G_IDLE) && (limit === 0 || threads < limit)) {
-    const worker = #take(WORKER);
+    hasWorker = true;
     put(worker + W_GROUP, group);
     const serve: (record: u64) => void = serveTasks;
     if (!#open(serve, word(group + G_STACK), worker)) {
@@ -1140,12 +1224,16 @@ function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
   put(group + G_LAST, task);
   put(group + G_WAITING, word(group + G_WAITING) + 1);
   put(task + T_CONTEXT, word(group + G_CONTEXT)); // the body was already cancelled, and did not see it yet
+  put(task + T_CONTEXT + 16, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
   put(task + T_NEXT, word(group + G_TASKS));
   put(group + G_TASKS, task);
   if (word(group + G_IDLE) !== 0) {
     tell(group, G_QUEUED);
   }
   unlock(group);
+  if (!hasWorker) {
+    #give(worker, WORKER);
+  }
   return task;
 }
 

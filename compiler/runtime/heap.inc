@@ -873,6 +873,7 @@ gc_careful:
 gc_collect:
         cmp     qword [rbx+HP_COPYING], 0
         jne     .copying
+        IN_TASK 43                      ; stack_room
         push    rbx
         push    rbp
         push    rsi

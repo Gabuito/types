@@ -1,11 +1,10 @@
 import {
-  canJoin,
   checkBorders,
   checkContents,
   checkTaken,
   checkThreadCall,
-  endsBody,
   giveAway,
+  holdsResource,
   insideOf,
   isOfScope,
   isOfThread,
@@ -126,7 +125,6 @@ import {
   L_CALL,
   L_CALL_LONG,
   L_COPY,
-  L_ENDED,
   L_FROM_BITS,
   L_GIVEN,
   L_HASH,
@@ -657,9 +655,6 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
       }
     }
   }
-  if (m.threadModule !== 0) {
-    m.hidden = 1 << globalSymbol(m, m.modules[m.threadModule].names.get(L_ENDED)!)!.error;
-  }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     try numberPassing(ref m, f);
     checkSignature(ref m, ref f);
@@ -872,11 +867,6 @@ export function raiseEffects(ref m: Compiler): boolean {
         changed = true;
       }
       const errors: u64 = errorsOf(m, call);
-      const hidden: u64 = f.throwsMask | errors & m.hidden; // no `catch` nor `throws` stops it
-      if (hidden !== f.throwsMask) {
-        f.throwsMask = hidden;
-        changed = true;
-      }
       const raised: u64 = f.throwsMask | errors;
       const thrown: u64 = f.passes | passes & PASSES_ERRORS;
       if (call.caught === 0 && !f.hasThrows && (raised !== f.throwsMask || thrown !== f.passes)) {
@@ -892,12 +882,6 @@ export function raiseEffects(ref m: Compiler): boolean {
 // The errors that a call can throw. Those that a generic function only passes on are of the
 // functions given to the parameters that cite the same type parameter.
 export function errorsOf(m: Compiler, call: Call): u64 {
-  const errors: u64 = allErrorsOf(m, call);
-  const ends: boolean = (errors & m.hidden) !== 0 && endsBody(m, call.func!.name);
-  return ends && !call.reaches ? errors & ~m.hidden : errors; // it can be the one around that has to end
-}
-
-function allErrorsOf(m: Compiler, call: Call): u64 {
   const source = sourceOf(m, call)!;
   const mine: u64 = source.throwsMask;
   if ((mine & PASSED) === 0 || !call.maps) {
@@ -1031,9 +1015,6 @@ function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
     const told = parameter.tells;
     if (told !== null) {
       checkSignature(ref m, ref told);
-    }
-    if (f.kind === FUNCTION_TYPE && m.hidden !== 0 && canJoin(m, parameter.type)) { // it can wait for a task
-      errors = errors | m.hidden;
     }
     if (!parameter.marked && threadType(m, parameter.type) === W_TASKS && !isOfThread(m, f.name)) {
       const type: u64 = parameter.type;
@@ -3791,6 +3772,9 @@ function checkInside(ref m: Compiler, ref call: Node): u64 throws Rejected | Lim
     return call.extra;
   }
   if (call.value === L_OWNED) {
+    if (m.threadModule !== 0) {
+      call.first = try holdsResource(ref m, argument);
+    }
     return TY_OWN | resourceNamed(m, typeRecord(m, type).name);
   }
   for (let name: u64 = 1; name < u64(m.names.length); name++) {

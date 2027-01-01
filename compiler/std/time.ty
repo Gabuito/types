@@ -1,5 +1,6 @@
 // The clock and dates. A moment is how many milliseconds passed since 1970, in UTC.
 import { pause, steady, today } from "std/internal/system";
+import { isInside, restHere } from "std/internal/waits";
 
 const DAY: i64 = 86_400_000;
 const DAYS_BEFORE: i64 = 719_468; // from March 1st of the year 0 to 1970
@@ -18,7 +19,12 @@ export function elapsed(): u64 uses time.read {
 // Waits for so many milliseconds, or a little more.
 export function sleep(ms: u32): void uses time.sleep {
   #waits();
-  pause(ms);
+  if (isInside()) {
+    restHere(steady() + u64(ms) * 1_000_000);
+    #waits();
+  } else {
+    pause(ms);
+  }
 }
 
 // The moment as in 2026-12-24T09:30:00.000Z. A year that does not have four digits has a sign and

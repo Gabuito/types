@@ -56,12 +56,15 @@ import {
   LIMITED_KEY,
   LIMITED_NUMERIC,
   L_BEGIN,
+  L_CANCEL_TASK,
+  L_CANCEL_TASKS,
   L_CHECK_BOTH,
   L_CHECK_CORES,
   L_CHECK_NONE,
   L_CHECK_PRIORITY,
   L_CLOSE_CHANNEL,
   L_GIVEN,
+  L_HOLD,
   L_IS_BROKEN,
   L_JOIN_NOTHING,
   L_JOIN_TAKEN,
@@ -81,6 +84,7 @@ import {
   L_OWNED,
   L_READ_ATOMIC,
   L_READ_SHARED,
+  L_RELEASE,
   L_RECEIVE,
   L_RECEIVE_WITHIN,
   L_SCOPE_NOTHING,
@@ -118,6 +122,7 @@ import {
   TY_USIZE,
   TY_VOID,
   W_ATOMIC,
+  W_CANCEL,
   W_CHANNEL,
   W_CLOSE,
   W_CORES,
@@ -258,11 +263,6 @@ export function isOfScope(m: Compiler, type: u64): boolean {
   }
   const word: u64 = threadType(m, inner);
   return word === W_TASK || word === W_TASKS;
-}
-
-// A Task, or an array of them: a function that gets it can wait for it, and end there.
-export function canJoin(m: Compiler, type: u64): boolean {
-  return isOfScope(m, type) && threadType(m, type) !== W_TASKS;
 }
 
 // Another name for a Tasks, in a const or in an expression. A task that throws is of the scope of its name.
@@ -546,7 +546,6 @@ export function checkBorder(
         0,
       );
     }
-    f.reaches = f.reaches || isOfScope(m, type);
     return;
   }
   if (isOfScope(m, type)) {
@@ -830,21 +829,6 @@ export function threadCall(m: Compiler, name: u64): u64 {
     : 0;
 }
 
-// A call of this gives its caller an error of the scope, and not the one that ended the body.
-export function endsBody(m: Compiler, name: u64): boolean {
-  const word: u64 = isOfThread(m, name) ? plain(m, name) : 0;
-  return word === W_SCOPE || word === L_SCOPE_NOTHING;
-}
-
-// The number of the error with this bit.
-export function numberOf(bit: u64): u64 {
-  let error: u64 = 0;
-  while ((bit >> error & 1) === 0) {
-    error++;
-  }
-  return error;
-}
-
 // Name is what the messages say.
 function call(
   ref m: Compiler,
@@ -1034,7 +1018,6 @@ export function checkThreadCall(
   if (result === TY_VOID) {
     body.next = last;
     const type: u64 = try call(ref m, ref n, L_SCOPE_NOTHING, ref given, written, name, wanted);
-    noteReaching(ref m, n, value);
     return type;
   }
   const owned: u64 = ownedBy(value);
@@ -1048,7 +1031,6 @@ export function checkThreadCall(
     name,
     owned === 0 ? wanted : 0,
   );
-  noteReaching(ref m, n, value);
   if (owned === 0) {
     return found;
   }
@@ -1312,15 +1294,6 @@ function hiddenType(ref m: Compiler, f: Func): u64 throws Limit {
   return try typeOfValue(ref m, ref joined);
 }
 
-// The body of the scope called in n waits for a task of another one. If that task threw, both bodies end.
-function noteReaching(ref m: Compiler, n: Node, value: Node): void {
-  const inner = value.kind === E_KNOWN ? value.first! : value;
-  if (inner.kind === E_LAMBDA) {
-    const entry = callOf(n)!;
-    entry.reaches = calleeOf(inner)!.reaches;
-  }
-}
-
 // What a function given to a scope or a task returns. It is checked now, because the function of std/thread that is
 // called depends on it.
 function resultOf(ref m: Compiler, ref value: Node): u64 throws Rejected | Limit {
@@ -1349,23 +1322,51 @@ export function insideOf(m: Compiler, type: u64): u64 {
   return TY_U64;
 }
 
-// n becomes #owned(n), of this type.
+// n becomes #owned(#hold(n, size)), of this type.
 function giveOwner(ref m: Compiler, ref n: Node, type: u64): void throws Limit {
   const inside = blankNode();
   become(ref m, ref inside, ref n);
+  const held = try holding(ref m, inside, isResource(type) ? 0 : sizeOf(m, heldBy(type)));
   const call = try made(ref m, inside, E_CALL, type);
   call.value = L_OWNED;
   call.extra = type;
-  call.first = try link(ref m, inside, inside, null);
+  call.first = try link(ref m, inside, held, null);
   become(ref m, ref n, ref call);
 }
 
-// #given(n)
+// #hold(n, size): #end frees it from here on. Size is that of an element, or 0 for a resource.
+function holding(ref m: Compiler, n: Node, size: u64): Node throws Limit {
+  const bytes = try made(ref m, n, E_INT, TY_U64);
+  bytes.value = size;
+  const last = try link(ref m, n, bytes, null);
+  return try asked(ref m, n, L_HOLD, try link(ref m, n, n, last));
+}
+
+// The argument of #owned(argument), a resource of the library.
+export function holdsResource(ref m: Compiler, argument: Node): Node throws Limit {
+  const held = try holding(ref m, argument, 0);
+  return try link(ref m, argument, held, null);
+}
+
+// A call of a function of the runtime, which gives what it receives: n.
+function asked(ref m: Compiler, n: Node, name: u64, list: Node): Node throws Limit {
+  const f = globalSymbol(m, name)!.func!;
+  const call = try made(ref m, n, E_CALL, n.type);
+  call.value = name;
+  call.first = list;
+  call.target = f;
+  call.flag = 1;
+  call.detail = try noteNamed(ref m, call, f, name);
+  m.managed = true;
+  return call;
+}
+
+// #release(#given(n)): what #end frees does not have it any more.
 export function givenBy(ref m: Compiler, n: Node): Node throws Limit {
   const call = try made(ref m, n, E_CALL, insideOf(m, n.type));
   call.value = L_GIVEN;
   call.first = try link(ref m, n, n, null);
-  return call;
+  return try asked(ref m, call, L_RELEASE, try link(ref m, n, call, null));
 }
 
 export function giveAway(ref m: Compiler, ref n: Node): void throws Limit {
@@ -1604,10 +1605,10 @@ function refuseShared(ref m: Compiler, ref value: Node): void throws Rejected | 
 export function threadMethods(type: u64): u64[] {
   return type === W_ATOMIC ? [W_READ, W_WRITE, W_UPDATE]
     : type === W_SHARED ? [W_READ, W_SPLIT]
-    : type === W_TASK ? [W_JOIN]
+    : type === W_TASK ? [W_JOIN, W_CANCEL]
     : type === W_MUTEX ? [W_LOCK, W_IS_BROKEN, W_REPAIR]
     : type === W_CHANNEL ? [W_SEND, W_RECEIVE, W_CLOSE]
-    : [W_SPAWN, W_STATS];
+    : [W_SPAWN, W_STATS, W_CANCEL];
 }
 
 export function checkThreadMethod(
@@ -1689,7 +1690,10 @@ export function checkThreadMethod(
   if (name === W_STATS) {
     return try call(ref m, ref n, L_STATS, ref all, null, name, wanted);
   }
-  if (name === W_JOIN) {
+  if (name === W_CANCEL && kind === W_TASKS) {
+    return try call(ref m, ref n, L_CANCEL_TASKS, ref all, null, name, wanted);
+  }
+  if (name === W_JOIN || name === W_CANCEL) {
     const isNothing: boolean = argument === TY_VOID;
     const owned: u64 = !isNothing && isLinear(argument) ? argument : 0;
     let inside = same;
@@ -1698,6 +1702,9 @@ export function checkThreadMethod(
       inside = { is: "types", next: null, type: other, at: n.at };
       object.type = try taskOf(ref m, object.type, other, n.at);
       object.first!.type = object.type;
+    }
+    if (name === W_CANCEL) {
+      return try call(ref m, ref n, L_CANCEL_TASK, ref all, inside, name, wanted);
     }
     let word: u64 = owned !== 0 ? L_JOIN_TAKEN : isNothing ? L_JOIN_NOTHING : L_JOIN_TASK;
     if (count !== 0) {
@@ -1885,7 +1892,7 @@ export function checkBorders(ref m: Compiler): void {
 
 function checkThrown(ref m: Compiler, entry: Border): void throws Rejected {
   const f = entry.func;
-  const errors: u64 = f.throwsMask & ~m.hidden;
+  const errors: u64 = f.throwsMask;
   if (f.failed || f.unsure) {
     return;
   }

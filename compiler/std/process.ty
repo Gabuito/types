@@ -57,6 +57,7 @@ export function run(program: string, args: readonly string[], options: RunOption
     }
   }
   finish(ref running);
+  #waits(); // it can be that it was cancelled meanwhile
   if (failed(running.result)) {
     throw new ProcessFailed({ program, reason: REASONS[kindOf(running.result)], systemCode: systemCodeOf(running.result) });
   }

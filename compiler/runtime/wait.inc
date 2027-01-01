@@ -55,6 +55,28 @@ gc_settle:
         ret
         HEAP_FAR rbx, .far, .got
 
+; #here(): u64, the address of what others use to stop the wait of this thread: see std/internal/stop.ty
+wait_here:
+        THREAD  r10
+        lea     rax, [r10+TH_HERE]
+        ret
+
+; #publish(at): boolean. Says what this thread is about to wait for, or 0 for nothing any more, and only then looks: true
+; if the task or body that it runs, or one around it, was cancelled. Who cancels does the opposite, so one of the two sees.
+wait_publish:
+        mov     r8, rax
+        THREAD  r10
+        xor     eax, eax
+        cmp     [r10+TH_CONTEXT], rax
+        je      wait_check.r
+        SHARED  37                      ; publish
+        ret
+
+; #waits(): void. If that is so, what the last #tryRun called ends here.
+wait_check:
+        STOP_HERE
+.r:     ret
+
 ; heap_new: makes the state of a thread that has none, with a heap. Rax = end of its stack. Returns the
 ; address of the state, or 0.
 heap_new:

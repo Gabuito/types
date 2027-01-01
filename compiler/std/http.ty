@@ -12,6 +12,7 @@ import {
 } from "std/internal/net";
 import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
+import { runThen } from "std/internal/waits";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
 import { extensionOf } from "std/path";
@@ -810,28 +811,39 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
       wanted[0] = true;
     },
   };
-  let goes: boolean = true;
-  while (goes) {
-    for (const client of nextOnes(ref hall)) {
-      let count: u32 = 0;
-      while (step(ref hall, ref client)) {
-        const request = takeRequest(ref client.talk);
-        const before = steady();
-        const response = answer(request, server);
-        hall.lost += steady() - before;
-        hall.stops = hall.stops || wanted[0];
-        reply(ref hall, ref client, response);
-        count++;
-        if (count === MOST_IN_A_ROW) {
-          enqueue(ref hall, ref client);
-          break;
+  const all: () => void throws NetFailed uses io.err, net.listen, F = () => {
+    let goes: boolean = true;
+    while (goes) {
+      const ones = nextOnes(ref hall);
+      #waits(); // it can be that what serves was cancelled meanwhile
+      for (const client of ones) {
+        let count: u32 = 0;
+        while (step(ref hall, ref client)) {
+          const request = takeRequest(ref client.talk);
+          const before = steady();
+          const response = answer(request, server);
+          hall.lost += steady() - before;
+          hall.stops = hall.stops || wanted[0];
+          reply(ref hall, ref client, response);
+          count++;
+          if (count === MOST_IN_A_ROW) {
+            enqueue(ref hall, ref client);
+            break;
+          }
         }
       }
+      goes = try welcome(ref hall);
     }
-    goes = try welcome(ref hall);
-  }
-  closePoller(ref hall.poller);
-  inside.handle = hall.door; // it is closed
+  };
+  try runThen(all, () => {
+    for (const client of hall.clients) { // some are left if it throws or is cancelled: they are not values with an owner
+      if (client !== null && client.stage !== "closed") {
+        closeSocket(client.socket);
+      }
+    }
+    closePoller(ref hall.poller);
+    inside.handle = hall.door; // it is closed
+  });
 }
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {

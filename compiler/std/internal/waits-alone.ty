@@ -1,0 +1,31 @@
+// For a program without std/thread, which has no tasks: see waits-task.ty.
+export const STOPPED: u64 = 0xffffffffffffffef;
+export const NO_BELL: u64 = 0xffffffffffffffff;
+
+export function isInside(): boolean {
+  return false;
+}
+
+export function isOver(): boolean {
+  return false;
+}
+
+export function listenHere(): u64 {
+  return NO_BELL;
+}
+
+export function wasStopped(_bell: u64): boolean {
+  return false;
+}
+
+export function restHere(_end: u64): void {}
+
+export function runThen<E extends Error, F extends Effect>(run: () => void throws E uses F, end: () => void): void throws E uses F {
+  try {
+    try run();
+  } catch (e) {
+    end();
+    throw e;
+  }
+  end();
+}

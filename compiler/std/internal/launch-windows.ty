@@ -5,6 +5,7 @@ import {
   placeOf, put32, put64, roomOf, Running, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, failure, failureFor, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
+import { isOver, STOPPED } from "std/internal/waits";
 
 // Places in the list of runtime/layout.inc.
 const WRITE_FILE: u64 = 2;
@@ -191,7 +192,8 @@ function send(ref pipes: u8[], input: string, sent: usize, ref some: boolean[]):
 }
 
 // Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
-// none. True if it ended, or if there is no more to do with it: then finish must come.
+// none. True if it ended, or if there is no more to do with it: then finish must come. It is so when the task that runs it
+// is cancelled.
 export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   if (r.result !== 0) {
     return true;
@@ -209,6 +211,10 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   // The system writes the exit code to an array that is alive, with room for it.
   raw {
     while (true) {
+      if (isOver()) {
+        r.result = STOPPED;
+        return true;
+      }
       // What the program wrote before it ended is already in the pipes when this says that it ended.
       const hasEnded: boolean = (#call(#imported(WAIT), process, pause, 0, 0, 0, 0) & 0xffffffff) === 0;
       r.sent = send(ref r.pipes, r.order.input, r.sent, ref some);

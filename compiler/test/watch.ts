@@ -127,7 +127,8 @@ class Session {
 const running = new Set<Session>();
 process.on("exit", () => {
   for (const one of running) one.child.kill("SIGKILL");
-  rmSync(folder, { recursive: true, force: true });
+  // No Windows, a pasta de um processo que acaba de ser encerrado ainda pode estar em uso.
+  rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 // ---------------------------------------------------------------- casos

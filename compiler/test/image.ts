@@ -1,9 +1,9 @@
-// Lê um executável PE ou ELF de 64 bits, só o que os testes do formato precisam. Um campo fora do
-// arquivo é um erro de quem o escreveu: a leitura falha.
+// Reads a 64-bit PE or ELF executable, only what the format tests need. A field outside the
+// file is an error of whoever wrote it: the read fails.
 export type Section = { name: string; address: number; size: number; offset: number; stored: number; access: string; flags: number };
 
-// A soma que o cabeçalho de um PE traz: a das palavras de 16 bits, com o que passa somado de novo,
-// mais o tamanho. O lugar dela conta como zero.
+// The checksum that the header of a PE carries: that of the 16-bit words, with the carry added again,
+// plus the size. Its own place counts as zero.
 export function checksum(bytes: Buffer): number {
   const place = bytes.readUInt32LE(0x3c) + 24 + 64;
   let sum = 0;
@@ -17,7 +17,7 @@ export function checksum(bytes: Buffer): number {
 
 export class Pe {
   readonly sections: Section[] = [];
-  readonly header: number; // da assinatura
+  readonly header: number; // from the signature
   readonly bytes: Buffer;
   constructor(bytes: Buffer) {
     this.bytes = bytes;
@@ -51,7 +51,7 @@ export class Pe {
     const start = this.at(address);
     return this.bytes.toString("latin1", start, this.bytes.indexOf(0, start));
   }
-  // As funções da tabela COFF, com o lugar delas no código. Cada uma tem mais uma entrada, com o tamanho.
+  // The functions of the COFF table, with their place in the code. Each one has one more entry, with the size.
   symbols(): Symbol[] {
     const table = this.bytes.readUInt32LE(this.header + 12);
     const count = this.bytes.readUInt32LE(this.header + 16);
@@ -62,13 +62,13 @@ export class Pe {
       return { name: textAt(this.bytes, names + this.bytes.readUInt32LE(at + 4)), address: this.bytes.readUInt32LE(at + 8), size: this.bytes.readUInt32LE(at + 22) };
     });
   }
-  // De cada endereço que o sistema preenche, a biblioteca e a função.
+  // For each address that the system fills in, the library and the function.
   imports(): Map<number, string> {
     const found = new Map<number, string>();
     const [start, size] = this.directory(1);
     for (let entry = start; ; entry += 20) {
       const addresses = this.bytes.readUInt32LE(this.at(entry + 16));
-      // Sem espaço para a segunda lista, o sistema lê os nomes da primeira.
+      // Without room for the second list, the system reads the names from the first.
       const names = this.bytes.readUInt32LE(this.at(entry)) || addresses;
       if (names === 0) {
         if (entry + 20 !== start + size) throw new Error("o diretório de importações não termina onde diz");
@@ -110,7 +110,7 @@ export function elfSections(bytes: Buffer): { name: string; kind: number; addres
   });
 }
 
-// As funções, com o lugar delas no código.
+// The functions, with their place in the code.
 export function elfSymbols(bytes: Buffer): Symbol[] {
   const sections = elfSections(bytes);
   const table = sections.find((one) => one.kind === 2)!;
@@ -123,7 +123,7 @@ export function elfSymbols(bytes: Buffer): Symbol[] {
   });
 }
 
-// .pdata: cada pedaço de código e onde está o que diz da pilha.
+// .pdata: each piece of code and where what it says about the stack is.
 export function frameEntries(pe: Pe): { start: number; end: number; info: number }[] {
   const [start, size] = pe.directory(3);
   return Array.from({ length: size / 12 }, (_, i) => {

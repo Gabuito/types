@@ -1,6 +1,6 @@
-// Monta uma pasta com tudo o que um computador real precisa para testar este commit:
-// só Node 20.11 ou mais novo, sem clang, NASM, npm nem suporte do Node a TypeScript.
-// node tools/kit.ts PASTA; lá, node tools/compare.js --rounds 30
+// Builds a directory with everything that a real computer needs to test this commit:
+// only Node 20.11 or newer, without clang, NASM, npm or Node support for TypeScript.
+// node tools/kit.ts DIR; there, node tools/compare.js --rounds 30
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
@@ -25,20 +25,20 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
 copyLicense(root, out);
 for (const file of ["package.json", "version.json"]) cpSync(join(root, file), join(out, file));
-// O que os testes do compilador leem do repositório.
+// What the compiler's tests read from the repository.
 for (const file of ["compiler/src/defs.ty", "compiler/src/image.ty", "compiler/runtime/layout.inc"]) cpSync(join(root, file), join(out, file));
 cpSync(join(root, "compiler", "lib"), join(out, "compiler", "lib"), { recursive: true });
 cpSync(join(root, "docs"), join(out, "docs"), { recursive: true });
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
-rmSync(join(out, "tests", "tokens"), { recursive: true }); // só se contam os tokens deles, e nenhum teste os lê
+rmSync(join(out, "tests", "tokens"), { recursive: true }); // only their tokens are counted, and no test reads them
 cpSync(join(root, "examples"), join(out, "examples"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
-// Estes precisam de clang e põem o runtime em memória executável, o que um computador real não deve rodar.
+// These need clang and put the runtime in executable memory, which a real computer should not run.
 for (const file of ["heap.c", "heap.ts", "hash.c", "hash.ts"]) rmSync(join(out, "compiler", "test", file));
 cpSync(join(root, "tools", "compare.ts"), join(out, "tools", "compare.ts"));
 cpSync(join(root, "tools", "lib"), join(out, "tools", "lib"), { recursive: true });
 
-// Vira JavaScript só trocando tipos por espaços; as linhas e o código são os mesmos.
+// Becomes JavaScript just by replacing types with spaces; the lines and the code are the same.
 for (const entry of readdirSync(out, { recursive: true, withFileTypes: true })) {
   if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
   const file = join(entry.parentPath, entry.name);
@@ -47,7 +47,7 @@ for (const entry of readdirSync(out, { recursive: true, withFileTypes: true })) 
   rmSync(file);
 }
 
-// O projeto do compilador, que os testes dele também compilam.
+// The project of the compiler, which its tests also compile.
 const project = join("build", "stages", "compiler");
 cpSync(join(root, project), join(out, project), { recursive: true });
 for (const [target, compiler] of [
@@ -60,16 +60,16 @@ for (const [target, compiler] of [
   mkdirSync(folder, { recursive: true });
   for (const program of names(join(root, "tests", "programs"))) {
     for (const level of levels) {
-      // Sem bibliotecas externas, para não depender da versão da libc de lá.
+      // Without external libraries, so as not to depend on the libc version there.
       const file = join(folder, referenceFile(program, level, target));
       const { exit, stderr } = compileReference(programSource(join(root, "tests"), program), level, target, file, ["-static"]);
       if (exit !== 0) throw new Error(stderr);
     }
   }
 }
-// Fora do repositório, como em um computador que só recebeu o kit: um arquivo que falte aparece aqui.
+// Outside the repository, as on a computer that only received the kit: a missing file shows up here.
 const base = mkdtempSync(join(tmpdir(), "types-kit-"));
-chmodSync(base, 0o755); // modules.ts compila como outro usuário, que precisa chegar aqui
+chmodSync(base, 0o755); // modules.ts compiles as another user, who has to be able to get here
 try {
   const copy = join(base, "kit");
   cpSync(out, copy, { recursive: true });

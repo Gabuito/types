@@ -1,6 +1,6 @@
 #include "../../support/ref.h"
 
-// O C não checa estes defeitos; a referência os checa à mão.
+// C does not check these defects; the reference checks them by hand.
 static void require(int condition) {
   if (!condition) exit(101);
 }

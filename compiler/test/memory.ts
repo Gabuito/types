@@ -1,8 +1,8 @@
-// Confere std/memory e a memória que volta ao sistema: os números, uma coleta pedida, cada espera longa depois de um
-// pico, um servidor sem pedidos e o limite do contêiner. No Linux, o limite é o de grupos de mentira, montados com
-// `unshare` em um espaço próprio, e o de um grupo de verdade, onde se pode criar um; no Windows, o de um job, que o
-// Wine aceita e não guarda.
-// Uso: node compiler/test/memory.ts [--wine] [--work PASTA]
+// Checks std/memory and the memory that goes back to the system: the numbers, a requested collection, each long wait after a
+// peak, a server without requests and the container limit. On Linux, the limit is that of fake groups, set up with
+// `unshare` in a space of their own, and that of a real group, where one can be created; on Windows, that of a job, which
+// Wine accepts and does not keep.
+// Usage: node compiler/test/memory.ts [--wine] [--work DIR]
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ const built = run([compiler, "build", join(folder, "memory.ty"), "-o", program, 
 if (built.exit !== 0) throw new Error(built.stderr);
 
 interface Ended { code: number | string | null; out: string; errors: string }
-// Começa o programa. feed recebe quem o começou e o que ele já escreveu, a cada pedaço.
+// Starts the program. feed receives whoever started it and what it has already written, at each piece.
 function start(command: string[], feed?: (child: ReturnType<typeof spawn>, soFar: string) => void): Promise<Ended> {
   const whole = wine === null ? command : [...wine.prefix, wine.loader, ...command];
   return new Promise((done) => {
@@ -44,19 +44,19 @@ function start(command: string[], feed?: (child: ReturnType<typeof spawn>, soFar
 }
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const processOf = (text: string, name: string) => Number(new RegExp(`^${name} .*process=(\\d+)$`, "m").exec(text)?.[1] ?? NaN);
-// O pico passou de 300 MiB e o fim ficou abaixo de 32 MiB.
+// The peak went past 300 MiB and the end stayed below 32 MiB.
 function lowered(name: string, ended: Ended) {
   const [peak, end] = [processOf(ended.out, "peak"), processOf(ended.out, "end")];
   expect(name, [ended.code, peak >= 300 * MIB, end < 32 * MIB], [0, true, true], `${ended.out}${ended.errors}`);
 }
 
-// ---------------------------------------------------------------- cada caso
+// ---------------------------------------------------------------- each case
 const jobs: (() => Promise<void>)[] = [];
 jobs.push(async () => {
   const ended = await start([program, "stats"]);
   expect("os números", [ended.code, ended.out, ended.errors], [0, "true\n".repeat(6), ""]);
 });
-// "seen": uma coleta viu o pico ainda vivo. "no": foi embora sem ser visto.
+// "seen": a collection saw the peak still alive. "no": it went away without being seen.
 for (const seen of ["seen", "no"]) {
   jobs.push(async () => lowered(`collectMemory, ${seen}`, await start([program, "collect", seen])));
   jobs.push(async () => lowered(`sleep, ${seen}`, await start([program, "idle", "sleep", program, seen])));
@@ -69,7 +69,7 @@ for (const seen of ["seen", "no"]) {
       waited = pause(2000).then(() => fetch(`http://127.0.0.1:${port[1]}/`)).then(() => {}, () => {});
     }));
   });
-  // No Windows, esperar pela entrada não coleta.
+  // On Windows, waiting for the input does not collect.
   if (!windows) jobs.push(async () => {
     let step = 0;
     lowered(`readLine, ${seen}`, await start([program, "idle", "line", program, seen], (child, soFar) => {
@@ -84,7 +84,7 @@ for (const seen of ["seen", "no"]) {
       if (port === null || asked !== null) return;
       const ask = async (path: string) => Number(await (await fetch(`http://127.0.0.1:${port[1]}${path}`, { headers: { connection: "close" } })).text());
       asked = (async () => {
-        for (let i = 0; i < 2; i++) { // o segundo pico usa o que voltou ao sistema
+        for (let i = 0; i < 2; i++) { // the second peak uses what went back to the system
           const during = await ask(seen === "seen" ? "/seen" : "/peak");
           await pause(2000);
           sizes.push(during, await ask("/now"));
@@ -95,8 +95,8 @@ for (const seen of ["seen", "no"]) {
   });
 }
 
-// Depois de devolver, um servidor não coleta de novo se nada recebeu, nem em quase toda espera se tem muito vivo e pouca
-// carga: seis esperas de mais de um segundo, com um pedido pequeno, ou um que cria 1 MiB, entre elas.
+// After giving back, a server does not collect again if it received nothing, nor at almost every wait if it has much alive
+// and little load: six waits of more than a second, with a small request, or one that creates 1 MiB, between them.
 for (const [first, path] of [["/peak", "/count"], ["/cache", "/count"], ["/cache", "/little"]] as const) {
   jobs.push(async () => {
     let asked: Promise<void> | null = null;
@@ -120,9 +120,9 @@ for (const [first, path] of [["/peak", "/count"], ["/cache", "/count"], ["/cache
   });
 }
 
-// ---------------------------------------------------------------- o limite
-// O que cada um faz com 200 MiB: juntar termina com 105 perto dele, criar sem guardar segue, alloc é recusado, e uma
-// cópia grande usa o que está livre em pedaços menores.
+// ---------------------------------------------------------------- the limit
+// What each one does with 200 MiB: accumulating ends with 105 close to it, creating without keeping goes on, alloc is
+// refused, and a large copy uses what is free in smaller pieces.
 async function limited(name: string, limit: number, command: (...args: string[]) => string[]) {
   const [hoard, churn, manual, holes] = await Promise.all(["hoard", "churn", "manual", "holes"].map((one) => start(command(program, one))));
   const near = (value: number) => value > limit * 0.75 && value < limit;
@@ -136,7 +136,7 @@ async function limited(name: string, limit: number, command: (...args: string[])
 }
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 let fakes = 0;
-// Um /sys/fs/cgroup com estes arquivos, e um /proc/self/cgroup com este texto.
+// A /sys/fs/cgroup with these files, and a /proc/self/cgroup with this text.
 function faked(name: string, own: string, files: Record<string, string>, limit: number) {
   const place = join(folder, `grupos-${fakes++}`);
   for (const [path, text] of Object.entries(files)) {
@@ -158,19 +158,19 @@ if (!windows) {
     jobs.push(faked("primeira versão", "5:cpu:/x\n4:memory:/a\n1:name=systemd:/\n", { "memory/a/memory.limit_in_bytes": `${limit}\n`, "memory/memory.limit_in_bytes": "9223372036854771712\n" }, limit));
   }
   if (can) {
-    // Mais que os 4095 bytes lidos, e o corte cai antes do primeiro `:` de uma linha, ou dentro de `memory`.
+    // More than the 4095 bytes read, and the cut falls before the first `:` of a line, or inside `memory`.
     const line = "4:memory:/a\n";
     for (const [name, cut] of [["no número", "123456789:cpu:/x\n"], ["no nome", "7:memory:/x\n"]] as const) {
       const long = `${line}9:pids:/${"p".repeat(4095 - line.length - 9 - 4)}\n`;
       jobs.push(faked(`arquivo cortado ${name}`, long + cut.repeat(300), { "memory/a/memory.limit_in_bytes": `${limit}\n` }, limit));
     }
   }
-  // Um grupo de verdade: o sistema encerra quem passa do limite.
+  // A real group: the system ends whoever goes past the limit.
   const real = `/sys/fs/cgroup/memory/types-memory-${process.pid}`;
   let made = false;
   try { mkdirSync(real); writeFileSync(join(real, "memory.limit_in_bytes"), `${limit}`); made = true; } catch { notes.push("sem um grupo de verdade para criar"); }
   if (made) jobs.push(async () => {
-    // Um por vez, porque os três dividiriam o mesmo limite.
+    // One at a time, because the three would share the same limit.
     for (const one of ["hoard", "churn", "manual"]) {
       const ended = await start(["sh", "-c", `echo $$ > ${real}/cgroup.procs && exec ${quoted(program)} ${one}`]);
       expect(`grupo de verdade: ${one}`, ended.code, one === "hoard" ? 105 : 0, ended.out.slice(-60) + ended.errors);

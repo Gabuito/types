@@ -1,11 +1,11 @@
-// Sorteia programas em que erros e efeitos passam de uma função para outra: funções que devolvem
-// funções, que as recebem, e que as guardam em interfaces, vetores e Map, com throws e uses genéricos.
-// Este arquivo sabe, em cada ponto, quais erros e efeitos são possíveis, e escreve o programa com
-// exatamente esses. Ele precisa ser aceito e dar a mesma saída que a versão em JavaScript. Depois um
-// erro ou efeito é retirado de um dos lugares que o declaram, e o programa precisa ser recusado. Também
-// é recusado quando um valor já criado, como o que uma função genérica devolveu, recebe depois uma função
-// que faz mais do que o tipo dele diz.
-// Uso: node compiler/test/fuzz-passing.ts [--seed N] [--count N] [--wine] [--keep PASTA] [--work PASTA] [--compiler ARQUIVO]
+// Draws programs in which errors and effects pass from one function to another: functions that return
+// functions, that receive them, and that store them in interfaces, arrays and Map, with generic throws and uses.
+// This file knows, at each point, which errors and effects are possible, and writes the program with
+// exactly those. It has to be accepted and give the same output as the JavaScript version. Then an
+// error or effect is removed from one of the places that declare it, and the program has to be refused. It is
+// also refused when an already created value, such as what a generic function returned, later receives a
+// function that does more than its type says.
+// Usage: node compiler/test/fuzz-passing.ts [--seed N] [--count N] [--wine] [--keep DIR] [--work DIR] [--compiler FILE]
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -19,18 +19,18 @@ const { values: options } = parseArgs({
     wine: { type: "boolean", default: false },
     keep: { type: "string" },
     work: { type: "string" },
-    compiler: { type: "string" }, // para conferir que o sorteio acha os defeitos de outra versão
+    compiler: { type: "string" }, // to check that the random programs find the defects of another version
   },
 });
 const compiler = options.compiler ? resolve(options.compiler) : current;
 
-// Os erros e efeitos são nomes: os do programa, ou parâmetros de tipo da função em volta.
+// The errors and effects are names: those of the program, or type parameters of the enclosing function.
 type Shape =
   | { k: "item" }
-  | { k: "type"; name: string } // um parâmetro de tipo
+  | { k: "type"; name: string } // a type parameter
   | { k: "func"; params: Shape[]; errors: string[]; effects: string[]; of: Shape }
   | { k: "box" | "cell" | "maker" | "list" | "map"; of: Shape }
-  | { k: "held"; name: string; of: Shape }; // uma interface sem parâmetros, só para este tipo
+  | { k: "held"; name: string; of: Shape }; // an interface without parameters, only for this type
 type Func = Shape & { k: "func" };
 interface Value {
   name: string;
@@ -44,7 +44,7 @@ interface Generic {
   effects: string[];
   result: Shape;
 }
-// O corpo que está sendo escrito.
+// The body being written.
 interface Body {
   values: Value[];
   ty: string[];
@@ -64,8 +64,8 @@ const sameSet = (a: string[], b: string[]) => union(a).join() === union(b).join(
 class Generator {
   state: number;
   names = 0;
-  sites = 0; // lugares de onde um erro ou efeito pode ser retirado
-  wrongs = 0; // instruções que entregam uma função a um lugar que não a aceita
+  sites = 0; // places from which an error or effect can be removed
+  wrongs = 0; // statements that hand a function to a place that does not accept it
   generics: Generic[] = [];
   top: string[] = [];
   topJs: string[] = [];
@@ -89,16 +89,16 @@ class Generator {
     return `${prefix}${this.names++}`;
   }
 
-  // -------- tipos
+  // -------- types
 
-  // Uma lista de throws, uses ou case, em que cada nome leva o número dele se puder ser retirado.
+  // A list of throws, uses or case, where each name carries its number if it can be removed.
   atoms(word: string, list: string[], site: boolean): string {
     return `\u0001${word}|${list.map((x) => (site ? `${x}#${this.sites++}` : x)).join(",")}\u0002`;
   }
   does(errors: string[], effects: string[], site: boolean): string {
     return this.atoms("throws", errors, site) + this.atoms("uses", effects, site);
   }
-  // O que uma função declara. Sem nada escrito seria deduzido, então o último nome é trocado por outro.
+  // What a function declares. With nothing written it would be inferred, so the last name is replaced by another.
   declares(errors: string[], effects: string[]): string {
     return this.atoms("throws-or-Spare", errors, true) + this.atoms("uses-or-fs.write", effects, true);
   }
@@ -123,7 +123,7 @@ class Generator {
   }
   key = (shape: Shape): string => JSON.stringify(shape);
 
-  // Um tipo de parâmetro que aceita este valor, com parâmetros de tipo no lugar de partes dele.
+  // A parameter type that accepts this value, with type parameters in place of parts of it.
   pattern(shape: Shape, types: Generic["types"]): Shape {
     if (shape.k === "item" || shape.k === "held") return shape;
     if (shape.k === "type" || this.chance(12)) return { k: "type", name: this.typeName("", types) };
@@ -146,8 +146,8 @@ class Generator {
     return name;
   }
 
-  // O que cada parâmetro de tipo é nesta chamada, ou null se a chamada não for válida.
-  // A função de fora de um argumento pode fazer menos que o declarado; as de dentro dele, não.
+  // What each type parameter is in this call, or null if the call is not valid.
+  // The outermost function of an argument can do less than declared; those inside it cannot.
   bind(generic: Generic, args: Shape[]): Bound | null {
     const bound: Bound = new Map();
     const inside: [string, string[]][] = [];
@@ -192,9 +192,9 @@ class Generator {
     return { k: "func", params: shape.params.map((p) => this.substitute(p, bound)), errors: this.put(shape.errors, bound), effects: this.put(shape.effects, bound), of };
   }
 
-  // -------- instruções: cada uma cria um valor a partir dos que já existem
+  // -------- statements: each one creates a value from those that already exist
 
-  // written: a expressão só serve com o tipo escrito.
+  // written: the expression only works with the type written.
   keep(body: Body, shape: Shape, ty: string, js: string, written = false) {
     const name = this.name("v");
     const type = written || this.chance(35) ? `: ${this.text(shape, true)}` : "";
@@ -204,7 +204,7 @@ class Generator {
   }
   some<K extends Shape["k"]>(body: Body, ...kinds: K[]): (Value & { shape: Shape & { k: K } }) | null {
     const found = body.values.filter((v) => (kinds as string[]).includes(v.shape.k));
-    // os últimos, para as cadeias ficarem longas
+    // the last ones, so that the chains get long
     return found.length ? (found[Math.max(this.below(found.length), this.below(found.length))] as Value & { shape: Shape & { k: K } }) : null;
   }
   size(shape: Shape): number {
@@ -213,7 +213,7 @@ class Generator {
   called(errors: string[], ty: string) {
     return errors.length ? `try ${ty}` : ty;
   }
-  // Os argumentos para chamar a função, ou null se nenhum valor servir.
+  // The arguments to call the function, or null if no value works.
   args(body: Body, f: Func): Value[] | null {
     const args: Value[] = [];
     for (const param of f.params) {
@@ -224,7 +224,7 @@ class Generator {
     return args;
   }
 
-  // Este lugar aceita a função. Sem lists, pode aceitar uma que faz mais, nela ou dentro dela.
+  // This place accepts the function. Without lists, it can accept one that does more, in it or inside it.
   takes(wanted: Shape, found: Shape, lists = true): boolean {
     if (lists) return this.bind({ name: "", types: [], params: [wanted], errors: [], effects: [], result: ITEM }, [found]) !== null;
     const bare = (shape: Shape): Shape => {
@@ -233,9 +233,9 @@ class Generator {
     };
     return this.key(bare(wanted)) === this.key(bare(found));
   }
-  // Depois de criado, um valor recebe outra função: guardada nele ou como argumento dele.
+  // After being created, a value receives another function: stored in it or as its argument.
   give(body: Body) {
-    if (this.chance(15)) { // só valores do mesmo tipo podem ser comparados
+    if (this.chance(15)) { // only values of the same type can be compared
       const a = this.some(body, "box", "cell", "maker", "list", "map");
       const others = body.values.filter((v) => a && v !== a && v.shape.k === a.shape.k && this.takes(a.shape, v.shape, false));
       if (!a || !others.length) return;
@@ -247,7 +247,7 @@ class Generator {
     const holder = this.some(body, "cell", "list", "map", "func");
     if (!holder) return;
     const { shape } = holder;
-    if (shape.k === "func") { // só o errado: o certo já é uma chamada comum
+    if (shape.k === "func") { // only the wrong one: the right one is already a common call
       const i = shape.params.length ? this.below(shape.params.length) : -1;
       const found = body.values.filter((v) => i >= 0 && !this.takes(shape.params[i]!, v.shape) && this.takes(shape.params[i]!, v.shape, false));
       const args = this.args(body, shape);
@@ -269,7 +269,7 @@ class Generator {
   }
 
   step(body: Body) {
-    if (body.depth === 0 && this.chance(20)) this.give(body); // em uma genérica, os valores podem vir de um parâmetro sem ref
+    if (body.depth === 0 && this.chance(20)) this.give(body); // in a generic one, the values can come from a parameter without ref
     const v = this.pick(body.values);
     if (this.size(v.shape) > 9) return;
     const how = this.below(100);
@@ -289,7 +289,7 @@ class Generator {
       if (!f || !args) return;
       const call = `${f.name}(${args.map((a) => a.name).join(", ")})`;
       this.keep(body, { ...f.shape, params: [] }, `() => ${this.called(f.shape.errors, call)}`, `() => ${call}`);
-    } else if (how < 39) { // uma função que recebe outra
+    } else if (how < 39) { // a function that receives another
       const f = this.some(body, "func");
       if (!f || f.shape.params.length) return;
       this.keep(body, { ...f.shape, params: [f.shape] }, `(g: ${this.text(f.shape)}) => ${this.called(f.shape.errors, "g()")}`, "(g) => g()");
@@ -312,7 +312,7 @@ class Generator {
       if (!holder) return;
       const [ty, js] = { box: [".f"], cell: [".f"], held: [".f"], maker: [".make()"], list: ["[0]"], map: ['.get("a")!', '.get("a")'] }[holder.shape.k] as [string, string?];
       this.keep(body, holder.shape.of, holder.name + ty, holder.name + (js ?? ty));
-    } else if (how < 74) { // um tipo que permite mais do que a função faz
+    } else if (how < 74) { // a type that allows more than the function does
       const f = this.some(body, "func");
       if (!f) return;
       const [errors, effects] = [union(f.shape.errors, [this.pick(ERRORS)]), union(f.shape.effects, [this.pick(EFFECTS)])];
@@ -327,7 +327,7 @@ class Generator {
       body.effects.add("io.out");
       body.ty.push(`  print(${item.name}.name);`);
       body.js.push(`  print(${item.name}.name);`);
-    } else if (how < 81) { // o tipo do resultado só se deduz do literal
+    } else if (how < 81) { // the type of the result can only be inferred from the literal
       const f = this.some(body, "func");
       if (!f || f.shape.params.length) return;
       const [made, shape] = this.pick<[string, Shape]>([["[x]", { k: "list", of: f.shape }], ["x", f.shape], ["() => x", { k: "func", params: [], errors: [], effects: [], of: f.shape }]]);
@@ -336,7 +336,7 @@ class Generator {
     } else this.generic(body);
   }
 
-  // Chama uma função genérica: uma das que já existem ou uma nova, feita para estes valores.
+  // Calls a generic function: one of those that already exist or a new one, made for these values.
   generic(body: Body) {
     let generic: Generic;
     let args: Value[];
@@ -362,7 +362,7 @@ class Generator {
     const errors = this.put(generic.errors, bound);
     errors.forEach((x) => body.errors.add(x));
     this.put(generic.effects, bound).forEach((x) => body.effects.add(x));
-    // um argumento também pode ser um literal, que faz o mesmo que a função
+    // an argument can also be a literal, which does the same as the function
     const sides = args.map((a, i): [string, string] => {
       const p = generic.params[i]!;
       if (a.shape.k !== "func" || p.k !== "func" || a.shape.params.length || !this.chance(30)) return [a.name, a.name];
@@ -414,7 +414,7 @@ class Generator {
   }
 }
 
-// O programa sem o erro ou efeito de número dropped e com a instrução errada de número wrong. -1: nenhum.
+// The program without the error or effect of number dropped and with the wrong statement of number wrong. -1: none.
 function render(text: string, dropped: number, wrong = -1): string {
   text = text.replace(/\u0003(\d+)\|([^\u0004]*)\u0004\n?/g, (_, n: string, line: string) => (Number(n) === wrong ? `${line}\n` : ""));
   for (let before = ""; before !== text; ) {
@@ -439,7 +439,7 @@ const count = Number(options.count);
 const refused: { [code: string]: number } = {};
 let given = 0;
 let failures = 0;
-let ran = 0; // na quinta falha, o teste para
+let ran = 0; // at the fifth failure, the test stops
 for (let seed = first; seed < first + count && failures < 5; seed++, ran++) {
   const generator = new Generator(seed);
   const [marked, js] = generator.program();

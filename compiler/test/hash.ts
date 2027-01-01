@@ -1,5 +1,5 @@
-// Compila e roda hash.c, que confere a função de hash com os vetores publicados.
-// Uso: node compiler/test/hash.ts [--wine]
+// Compiles and runs hash.c, which checks the hash function with the published vectors.
+// Usage: node compiler/test/hash.ts [--wine]
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

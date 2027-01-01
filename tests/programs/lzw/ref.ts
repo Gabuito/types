@@ -69,7 +69,7 @@ function expandText(text: string, bytes: readonly string[]): string {
   return expand(codes, bytes) ?? Buffer.from("código fora de lugar").toString("latin1");
 }
 
-// Um caractere por byte da entrada e da saída.
+// One character per byte of the input and of the output.
 const print = (text: string) => process.stdout.write(Buffer.from(text + "\n", "latin1"));
 const bytes = Array.from({ length: 256 }, (_, byte) => String.fromCharCode(byte));
 const input = readFileSync(0, "latin1");

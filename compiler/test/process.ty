@@ -1,9 +1,9 @@
-// O programa de process.ts, que executa outros e é um dos executados. O primeiro argumento diz o que fazer.
+// The program of process.ts, which runs others and is one of those run. The first argument says what to do.
 import { createFile, closeFile, FileFailed } from "std/fs";
 import { ProcessFailed, run, RunOptions } from "std/process";
 import { elapsed, sleep } from "std/time";
 
-// run::programa::entrada::pasta::tempo::limite::argumentos...
+// run::program::input::directory::time::limit::arguments...
 function start(a: string[]): void uses io.out, process.run {
   const size = parse<usize>(a[2]);
   const options: RunOptions = {
@@ -41,13 +41,13 @@ export function main(): void uses io.in, io.out, io.err, os.args, fs.write, time
     case "run":
       start(a);
       break;
-    case "timed": { // quanto run demorou, em milissegundos
+    case "timed": { // how long run took, in milliseconds
       const before = elapsed();
       start(a);
       print((elapsed() - before) / 1_000_000);
       break;
     }
-    case "many": // muitos, um depois do outro
+    case "many": // many, one after the other
       for (let i: u32 = 0; i < (parse<u32>(a[1]) ?? 0); i++) {
         start(a.slice(2));
       }
@@ -66,13 +66,13 @@ export function main(): void uses io.in, io.out, io.err, os.args, fs.write, time
         }
       }
       break;
-    case "deaf": // não lê o que recebe
+    case "deaf": // does not read what it receives
       write("surdo");
       break;
     case "defect":
       write(`${a[9]}`);
       break;
-    case "both": { // muito nas duas saídas, aos poucos
+    case "both": { // a lot on both outputs, little by little
       const text = "x".repeat(1000);
       for (let i: u32 = 0; i < (parse<u32>(a[1]) ?? 0); i++) {
         write(text);

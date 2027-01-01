@@ -1,4 +1,4 @@
-//! Compila o llhttp, que vendor.sh baixa do repositório do Node, para differ.rs.
+//! Compiles llhttp, which vendor.sh downloads from the Node repository, for differ.rs.
 fn main() {
     println!("cargo:rerun-if-changed=vendor");
     println!("cargo:rerun-if-changed=src/llhttp.c");

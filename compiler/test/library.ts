@@ -1,8 +1,8 @@
-// O compilador só lê as declarações de compiler/lib que o programa pode usar, e decide isso antes
-// de conhecer os tipos. Aqui cada função que o compilador chama por conta própria é usada sozinha,
-// em um programa que não pede mais nada: se a leitura esquecer dela, ou de algo de que ela precisa,
-// a compilação quebra. Uma função nova de lib/ sem caso aqui é uma falha.
-// Uso: node compiler/test/library.ts [--wine]
+// The compiler only reads the declarations of compiler/lib that the program can use, and decides this before
+// knowing the types. Here each function that the compiler calls on its own is used alone,
+// in a program that asks for nothing else: if the reading forgets it, or something that it needs,
+// the compilation breaks. A new function of lib/ without a case here is a failure.
+// Usage: node compiler/test/library.ts [--wine]
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -77,7 +77,7 @@ const cases: Case[] = [
   ["#args", `if (args().length === 0) { write("sim"); }`, "sim"],
   ...["I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Usize"].map((type): Case => [`#parse${type}`, parsed(type.toLowerCase(), "7"), "sim"]),
   ["#parseF64", parsed("f64", "1.5"), "sim"],
-  // O número é pequeno demais para a conta curta: precisa das contas com muitos algarismos.
+  // The number is too small for the short computation: it needs the arithmetic with many digits.
   ["#parseF64", parsed("f64", `0.${"0".repeat(300)}${"123456789".repeat(9)}`), "sim"],
   ["#parseSingle", parsed("f32", "1.5"), "sim"],
   ...["exp", "log", "sin", "cos"].flatMap((name): Case[] => [
@@ -105,8 +105,8 @@ export function main(): void uses io.in, io.out, os.args, fs.read, fs.write {
   if (got.exit !== 0 || got.stdout !== output) fail(`${name}: ${body}\n${got.failure ?? got.exit} ${got.stdout}${got.stderr}`);
 });
 
-// As que o compilador chama têm um número em defs.ty (L_...), que é o lugar do nome em WORDS; as outras só servem às
-// da biblioteca. std/json também tem partes chamadas #signed e #unsigned.
+// Those that the compiler calls have a number in defs.ty (L_...), which is the place of the name in WORDS; the others only
+// serve those of the library. std/json also has parts called #signed and #unsigned.
 const defs = readFileSync(join(root, "compiler/src/defs.ty"), "utf8");
 const numbered = defs.match(/^export const WORDS: string =\s+"(.*)";/m)![1]!.split(" ");
 const known = new Set([...defs.matchAll(/^(?:export )?const L_\w+: u64 = (\d+);/gm)].map((found) => numbered[Number(found[1]) - 1]!));
@@ -116,8 +116,8 @@ const tested = new Set(cases.map(([name]) => name));
 for (const name of declared) if (known.has(name) && !tested.has(name)) fail(`${name} não tem um caso`);
 for (const name of tested) if (!known.has(name) || !declared.includes(name)) fail(`${name} não é uma função de lib/ que o compilador chama`);
 
-// O que o programa declara não muda o que a biblioteca faz, mesmo com um nome que ela usa. O que
-// não puder ser declarado é recusado ali mesmo, na primeira linha.
+// What the program declares does not change what the library does, even with a name that it uses. What
+// cannot be declared is refused right there, on the first line.
 const words = new Set(readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, file), "utf8").replace(/\/\/.*/g, "").matchAll(/(?<![#\w])[A-Za-z_]\w*/g)].map((found) => found[0])));
 const everything = `export function main(): void uses io.out {
   const a: string[] = ["b", "a"]; a.sort(); a.sort((q1, q2) => compare(q1, q2)); const s7 = new Set(a); const m7 = new Map<string, f64>(); m7.set("a", 1.5);
@@ -135,7 +135,7 @@ const outcome = (declaration: string) => {
 };
 const normal = outcome("");
 if (normal !== "0 a 1.5 1.5\nXXBY\nXXBY\naa\n1.25 -3 z 2\n1 1 4\n") fail(`o programa sem outra declaração: ${normal}`);
-// No Wine, uma amostra: o compilador é o mesmo, e cada execução demora bem mais.
+// On Wine, a sample: the compiler is the same, and each run takes much longer.
 for (const word of wine ? ["Math", "list"] : words) {
   for (const declaration of [`function ${word}(a9: u32): u32 { return a9; }`, `const ${word}: u32 = 1;`, `interface ${word} { a9: u32; }`, `type ${word} = u32;`, `class ${word} extends Error { a9: u32; }`]) {
     const got = outcome(declaration);

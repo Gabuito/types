@@ -94,10 +94,10 @@ test("uma piora lenta, de pouco em pouco, é acusada contra a última versão la
   assert.deepEqual(found.regressions.filter((item) => item.release).map((item) => [item.metric, item.release]), [["instruções", "0.10.0"], [time, "0.10.0"]]);
   assert.match(regressionTable(found), /versão 0\.10\.0/);
 
-  // Em outro processador, só o que não depende dele é comparado.
+  // On another processor, only what does not depend on it is compared.
   const elsewhere = [at("v10", "b", entry(20)), ...slow];
   assert.deepEqual(findRegressions(elsewhere, releases).regressions.filter((item) => item.release).map((item) => item.metric), ["instruções"]);
-  // A própria versão se compara com a anterior.
+  // The version itself is compared with the previous one.
   const next = findRegressions([at("v9", "a", entry(50)), at("v10", "a", entry(100))], releases);
   assert.deepEqual(next.regressions.map((item) => item.release), [undefined, "0.9.0"]);
 });

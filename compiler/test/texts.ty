@@ -1,4 +1,4 @@
-// As funções de Types-1 que falam com o sistema. O primeiro argumento escolhe a parte.
+// The Types-1 functions that talk to the system. The first argument chooses the part.
 import { readText, writeText } from "std/fs";
 
 function counted(text: string | null): string {
@@ -31,7 +31,7 @@ export function main(): 0 | 2 | 3 | 5 uses io.in, io.out, os.args, fs.read, fs.w
         print(counted(try readAll()));
         print(counted(try readAll()));
         break;
-      case "misto": { // as três leituras continuam uma de onde a outra parou
+      case "misto": { // the three reads each go on from where the other stopped
         print(counted(try readLine()));
         const some: own u8[] = try alloc<u8>(3);
         print(try readInputPart(ref some));

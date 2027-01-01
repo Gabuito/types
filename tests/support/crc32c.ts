@@ -1,4 +1,4 @@
-// Corpo comum das referências de CRC32C.
+// Common body of the CRC32C references.
 type Step = (crc: number, byte: number) => number;
 
 function checksum(data: Uint8Array, step: Step): number {

@@ -40,7 +40,7 @@ function takeFirst(heap: Event[]): Event | undefined {
 
 const nextRandom = (state: number): number => (Math.imul(state, 1664525) + 1013904223) >>> 0;
 
-// sum * 31 + value, com 64 bits, em duas metades: BigInt a cada evento mediria só o BigInt.
+// sum * 31 + value, with 64 bits, in two halves: a BigInt at each event would measure only the BigInt.
 let high = 0;
 let low = 0;
 function mix(event: Event): void {

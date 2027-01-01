@@ -1,8 +1,8 @@
-// O servidor mínimo de docs/marco-http.md: só as chamadas ao sistema. Aceita, lê até o fim do pedido
-// e envia bytes prontos, sem interpretar nada. Mostra o maior ganho possível em cada carga.
-// Uso: minimal PORTA ARQUIVO_COM_A_RESPOSTA [THREADS] [fecha]
-// A resposta é o cabeçalho e o corpo, já prontos. Com "arquivo:CAMINHO" no lugar do corpo, o que o
-// arquivo tem é lido do disco a cada pedido, como fazem os outros.
+// The minimal server of docs/marco-http.md: only the system calls. It accepts, reads to the end of the request
+// and sends ready bytes, without interpreting anything. It shows the largest possible gain in each load.
+// Usage: minimal PORT FILE_WITH_THE_RESPONSE [THREADS] [fecha]
+// The response is the header and the body, both ready. With "arquivo:PATH" in place of the body, what the
+// file has is read from the disk at each request, as the others do.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -22,11 +22,11 @@ enum { MOST = 1 << 20, READ = 1 << 16 };
 
 struct client {
     int fd;
-    size_t got;     // bytes do pedido atual que já chegaram
-    size_t need;    // tamanho do pedido inteiro, ou 0 enquanto o cabeçalho não termina
-    size_t sent;    // bytes da resposta que já foram
-    size_t length;  // tamanho da resposta em envio, ou 0
-    char *answer;   // só quando a resposta não coube de uma vez
+    size_t got;     // bytes of the current request that have already arrived
+    size_t need;    // size of the whole request, or 0 while the header has not ended
+    size_t sent;    // bytes of the response that have already gone
+    size_t length;  // size of the response being sent, or 0
+    char *answer;   // only when the response did not fit at once
     char head[2048];
 };
 
@@ -54,7 +54,7 @@ static void drop(struct client *c) {
     free(c);
 }
 
-// 1 se tudo foi, 0 se falta, -1 se a conexão acabou.
+// 1 if everything went, 0 if some is missing, -1 if the connection ended.
 static int push(struct client *c, const char *answer) {
     while (c->sent < c->length) {
         ssize_t n = send(c->fd, answer + c->sent, c->length - c->sent, MSG_NOSIGNAL);
@@ -90,7 +90,7 @@ static size_t body_of(const char *text) {
     return at ? strtoul(at + 17, NULL, 10) : 0;
 }
 
-// 0 se a conexão acabou.
+// 0 if the connection ended.
 static int feed(struct client *c, char *bytes, char *scratch) {
     for (;;) {
         ssize_t n = recv(c->fd, bytes, READ, 0);
@@ -112,7 +112,7 @@ static int feed(struct client *c, char *bytes, char *scratch) {
             c->got = c->need = 0;
             int went = reply(c, scratch);
             if (went < 0 || (went > 0 && closes)) return 0;
-            if (went == 0) return i == n; // o gerador não envia outro pedido antes da resposta
+            if (went == 0) return i == n; // the load generator does not send another request before the response
         }
         if (n < READ) return 1;
     }

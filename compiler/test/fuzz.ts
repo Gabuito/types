@@ -1,7 +1,7 @@
-// Teste diferencial: gera programas Types-0 válidos ao acaso, calcula o resultado aqui e
-// exige do compilador a mesma saída, o mesmo código, o mesmo defeito na mesma posição e
-// as mesmas contagens de memória.
-// Uso: node compiler/test/fuzz.ts [--seed N] [--count N] [--wine] [--keep PASTA] [--work PASTA]
+// Differential test: generates valid Types-0 programs at random, computes the result here and
+// demands from the compiler the same output, the same exit code, the same defect at the same position and
+// the same memory counts.
+// Usage: node compiler/test/fuzz.ts [--seed N] [--count N] [--wine] [--keep DIR] [--work DIR]
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -18,7 +18,7 @@ const { values: options } = parseArgs({
   },
 });
 
-// ------------------------------------------------------------------ tipos
+// ------------------------------------------------------------------ types
 
 type Int = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize";
 type Scalar = Int | "f64" | "boolean";
@@ -35,7 +35,7 @@ const fits = (type: Int, value: bigint) => value >= low(type) && value <= high(t
 const wrap = (type: Int, value: bigint) =>
   signed(type) ? BigInt.asIntN(bits(type), value) : BigInt.asUintN(bits(type), value);
 
-// ------------------------------------------------------------------ programa
+// ------------------------------------------------------------------ program
 
 interface Vector {
   type: Scalar;
@@ -46,9 +46,9 @@ type Mode = "own" | "ref" | "ro";
 interface Variable {
   name: string;
   type: Scalar;
-  mode: Mode | null; // null para um escalar
+  mode: Mode | null; // null for a scalar
   writable: boolean;
-  region: number; // laços e blocos try em volta da declaração
+  region: number; // loops and try blocks around the declaration
 }
 
 type Expr = { type: Scalar; at?: number } & (
@@ -62,7 +62,7 @@ type Expr = { type: Scalar; at?: number } & (
   | { k: "wrap"; a: Expr }
   | { k: "index"; v: Variable; a: Expr }
   | { k: "length"; v: Variable }
-  | { k: "text"; text: string; a: Expr } // caractere de uma string
+  | { k: "text"; text: string; a: Expr } // character of a string
   | { k: "call"; f: Func; args: Arg[] }
 );
 type Arg = Expr | Variable | { text: string } | Create;
@@ -93,14 +93,14 @@ interface Func {
   declare: boolean;
 }
 
-// ------------------------------------------------------------------ geração
+// ------------------------------------------------------------------ generation
 
 class Generator {
   state: number;
   functions: Func[] = [];
   names = 0;
   scope: Variable[] = [];
-  used = new Set<Variable>(); // own já consumidos
+  used = new Set<Variable>(); // own ones already consumed
   banned = new Map<Variable, "all" | "write" | "consume">();
   throws = new Set<string>();
   region = 0;
@@ -128,7 +128,7 @@ class Generator {
     return `${prefix}${this.names++}`;
   }
 
-  // -------- expressões
+  // -------- expressions
 
   readable(v: Variable) {
     return !this.used.has(v) && this.banned.get(v) !== "all";
@@ -173,7 +173,7 @@ class Generator {
     return typed ? node : { k: "convert", type, a: node };
   }
 
-  // "typed": o contexto dá tipo aos literais.
+  // "typed": the context gives the literals their type.
   expr(type: Scalar, depth: number, typed: boolean): Expr {
     if (depth <= 0 || this.chance(15)) return this.leaf(type, typed);
     const roll = this.below(100);
@@ -220,7 +220,7 @@ class Generator {
     if (roll < 56) return { k: "unary", type, op: "~", a: this.expr(type, depth - 1, typed) };
     if (roll < 59 && signed(type)) return { k: "unary", type, op: "-", a: this.expr(type, depth - 1, typed) };
     if (roll < 72) {
-      // deslocamentos e divisões quase sempre válidos
+      // shifts and divisions that are almost always valid
       const op = this.pick(["<<", ">>", "/", "%"]);
       const shift = op === "<<" || op === ">>";
       const small = this.chance(98) ? BigInt(this.below(shift ? bits(type) : 9) + (shift ? 0 : 1)) : BigInt(this.below(70));
@@ -261,7 +261,7 @@ class Generator {
     const b: Expr = { k: "literal", type, value: length, text: String(length) };
     return { k: "binary", type, op: "%", a: this.expr(type, depth, false), b };
   }
-  // O vetor é usado depois do índice, que por isso não pode consumi-lo.
+  // The array is used after the index, which therefore cannot consume it.
   indexOf(v: Variable): Expr {
     const before = this.banned.get(v);
     if (!before) this.banned.set(v, "consume");
@@ -281,7 +281,7 @@ class Generator {
     return text;
   }
 
-  // Escolhe os vetores antes, para que os outros argumentos respeitem os empréstimos.
+  // Chooses the arrays first, so that the other arguments respect the borrows.
   call(f: Func, depth: number): { f: Func; args: Arg[] } | null {
     if (depth <= 0) return null;
     const args: Arg[] = [];
@@ -336,9 +336,9 @@ class Generator {
     return { k: "alloc", type, size: { k: "binary", type: size, op: "%", a: this.expr(size, 1, false), b: { k: "literal", type: size, value: 9n, text: "9" } } };
   }
 
-  // -------- instruções
+  // -------- statements
 
-  // Devolve se o caminho continua depois da lista.
+  // Returns whether the path goes on after the list.
   block(size: number, depth: number, out: Statement[]): boolean {
     const start = this.scope.length;
     let alive = true;
@@ -370,7 +370,7 @@ class Generator {
       out.push({ k: "return", value: mine.length ? this.pick(mine) : this.create(result.type) });
     }
   }
-  // Libera, no fim de cada caminho, o que só outros consumiram.
+  // Frees, at the end of each path, what only the others consumed.
   join(ends: (Set<Variable> | null)[]): Variable[][] {
     const all = new Set<Variable>();
     for (const end of ends) for (const v of end ?? []) all.add(v);
@@ -397,7 +397,7 @@ class Generator {
       const targets = this.visible((v) => v.writable && (v.mode === null || !this.banned.has(v)));
       if (!targets.length) return true;
       const v = this.pick(targets);
-      this.banned.set(v, "consume"); // o vetor ainda é usado depois do valor
+      this.banned.set(v, "consume"); // the array is still used after the value
       const index = v.mode === null ? null : this.indexOf(v);
       let op = "=";
       if (v.type !== "boolean" && this.chance(50)) {
@@ -496,7 +496,7 @@ class Generator {
       const inside: Statement[] = [];
       const start = this.scope.length;
       const loops = this.loops;
-      this.loops = 0; // dentro do switch, "break" sai dele
+      this.loops = 0; // inside the switch, "break" leaves it
       const live = this.chance(60) ? this.block(3, depth - 1, inside) : true;
       this.loops = loops;
       let exit: Statement = { k: "jump", word: "break" };
@@ -528,7 +528,7 @@ class Generator {
       const mode = this.chance(30) ? this.pick(["own", "ref", "ro"] as Mode[]) : null;
       params.push(this.declare("p", this.pick(scalars), mode, mode !== "ro" && this.chance(80) || mode === "own" || mode === "ref"));
     }
-    // Um parâmetro escalar também pode ser alterado.
+    // A scalar parameter can also be changed.
     for (const p of params) if (p.mode === null) p.writable = true;
     const f: Func = {
       name: this.name("go"),
@@ -563,7 +563,7 @@ class Generator {
     this.current = main;
     this.scope = this.constants.map((c) => c.v);
     this.used = new Set();
-    // Cada chamada fica no seu try, para que um erro não esconda as seguintes.
+    // Each call sits in its own try, so that one error does not hide the following ones.
     for (let n = 3 + this.below(6); n > 0; n--) {
       const start = this.scope.length;
       this.throws = new Set();
@@ -591,7 +591,7 @@ class Generator {
   }
 }
 
-// ------------------------------------------------------------------ texto
+// ------------------------------------------------------------------ text
 
 const levels: Record<string, number> = {
   "?": 1, "||": 2, "&&": 3, "|": 4, "^": 5, "&": 6, "===": 7, "!==": 7, "<": 8, "<=": 8, ">": 8, ">=": 8,
@@ -605,7 +605,7 @@ class Printer {
   constructor(dry: boolean) {
     this.dry = dry;
   }
-  // Posição em bytes: fora de strings só há ASCII, e cada string ocupa uma linha curta.
+  // Position in bytes: outside strings there is only ASCII, and each string takes one short line.
   put(text: string) {
     this.text += text;
   }
@@ -648,7 +648,7 @@ class Printer {
     });
     this.put(")");
   }
-  // Antes de outro argumento, a < b, c > (d) seria a chamada a<b, c>(d), que a linguagem recusa.
+  // Before another argument, a < b, c > (d) would be the call a<b, c>(d), which the language refuses.
   seemsGeneric(e: Expr): boolean {
     if (e.k === "choose") return this.seemsGeneric(e.c);
     if (e.k !== "binary" && e.k !== "logic") return false;
@@ -687,7 +687,7 @@ class Printer {
       case "unary":
         e.at = this.text.length;
         this.put(e.op);
-        // "-" junto de um literal faria parte dele
+        // "-" next to a literal would be part of it
         if (e.op === "-" && (e.a.k === "literal" || e.a.k === "unary")) {
           this.put("(");
           this.expr(e.a);
@@ -711,7 +711,7 @@ class Printer {
       case "length":
         return this.put(`${e.v.name}.length`);
       case "call":
-        // "try" pega só a chamada; os parênteses deixam o texto claro
+        // "try" covers only the call; the parentheses make the text clear
         this.callee(e.f);
         return this.args(e.f, e.args);
     }
@@ -841,7 +841,7 @@ class Printer {
       this.put(";\n");
     }
   }
-  // Linha e coluna, em bytes, de uma posição do texto.
+  // Line and column, in bytes, of a position in the text.
   place(at: number) {
     const before = this.text.slice(0, at);
     const start = before.lastIndexOf("\n") + 1;
@@ -849,7 +849,7 @@ class Printer {
   }
 }
 
-// ------------------------------------------------------------------ interpretação
+// ------------------------------------------------------------------ interpretation
 
 class Defect {
   code: string;
@@ -934,8 +934,8 @@ class Machine {
     return Number(index);
   }
 
-  // Com free, a largura do wrap a que o resultado chega só por + - * & | ^ ~, pelo - unário e pelo lado esquerdo de
-  // <<: em um tipo ao menos dessa largura, + - e * não são conferidos nem têm limite.
+  // With free, the width of the wrap that the result reaches only through + - * & | ^ ~, unary - and the left side of
+  // <<: in a type at least that wide, + - and * are not checked and have no limit.
   eval(e: Expr, env: Env, free = 0): Value {
     this.step();
     switch (e.k) {
@@ -1159,7 +1159,7 @@ class Machine {
 }
 type Env = Map<Variable, Value | Vector> & { constants?: Map<Variable, Value | Vector> };
 
-// ------------------------------------------------------------------ comparação
+// ------------------------------------------------------------------ comparison
 
 const folder = options.keep ? resolve(options.keep) : workFolder("fuzz");
 mkdirSync(folder, { recursive: true });
@@ -1172,7 +1172,7 @@ const launch = (command: string[], fail: number) => {
 const first = Number(options.seed);
 const count = Number(options.count);
 let failures = 0;
-let ran = 0; // sem os longos demais, e o teste para na quinta falha
+let ran = 0; // without the ones that are too long, and the test stops at the fifth failure
 const seen: Record<string, number> = {};
 for (let seed = first; seed < first + count && failures < 5; seed++) {
   const generator = new Generator(seed);

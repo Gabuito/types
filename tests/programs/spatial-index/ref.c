@@ -4,7 +4,7 @@ typedef struct {
   double x, y;
 } point;
 
-// O item é um ponteiro para qualquer coisa, e a árvore fica em um vetor: cada ramo é o meio do seu trecho.
+// The item is a pointer to anything, and the tree sits in an array: each branch is the middle of its range.
 typedef struct {
   const void *item;
   point place;
@@ -33,7 +33,7 @@ static int by_y(const void *a, const void *b) {
 
 static void split(branch *all, size_t size, int x) {
   if (size < 2) return;
-  for (size_t i = 0; i < size; i++) all[i].order = (uint32_t)i; // mantém a ordem dos iguais
+  for (size_t i = 0; i < size; i++) all[i].order = (uint32_t)i; // keeps the order of equal ones
   qsort(all, size, sizeof *all, x ? by_x : by_y);
   size_t middle = size / 2;
   split(all, middle, !x);

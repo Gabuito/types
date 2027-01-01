@@ -1,8 +1,8 @@
-// As conferências feitas uma vez só, antes do laço, não podem mudar o que o programa mostra: o defeito tem de ser o
-// mesmo, na mesma volta. Sorteia funções com laços que contam, com índices e contas perto dos limites, e roda cada
-// programa com muitos argumentos, com e sem o otimizador. Exige a mesma saída, o mesmo defeito e a mesma lista de quem
-// chamou.
-// Uso: node compiler/test/loops.ts [--seed N] [--count N] [--compiler ARQUIVO] [--work PASTA]
+// The checks made only once, before the loop, may not change what the program shows: the defect has to be the
+// same, in the same round. Draws functions with loops that count, with indices and arithmetic close to the limits, and runs
+// each program with many arguments, with and without the optimizer. Demands the same output, the same defect and the same
+// list of callers.
+// Usage: node compiler/test/loops.ts [--seed N] [--count N] [--compiler FILE] [--work DIR]
 import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -19,7 +19,7 @@ const { values: options } = parseArgs({
 });
 const compiler = resolve(options.compiler);
 const folder = workFolder("loops");
-const RUNS = 40; // de cada programa
+const RUNS = 40; // of each program
 
 let state = 0;
 function below(n: number): number { // mulberry32
@@ -36,11 +36,11 @@ type Type = (typeof types)[number];
 const bitsOf = (type: Type) => (type === "usize" ? 64 : Number(type.slice(1)));
 const most = (type: Type) => (1n << BigInt(type[0] === "i" ? bitsOf(type) - 1 : bitsOf(type))) - 1n;
 
-let type: Type = "usize"; // dos contadores do programa
+let type: Type = "usize"; // of the counters of the program
 let names: string[] = [];
 let made = 0;
 
-// Uma conta com os contadores e os argumentos, que pode passar dos limites do tipo.
+// Arithmetic with the counters and the arguments, which can go past the limits of the type.
 function sum(depth = 2): string {
   if (depth === 0 || chance(35)) return chance(80) ? pick(names) : String(below(4));
   const operator = pick(["+", "+", "+", "-", "-", "*", "*", "/", "%"]);
@@ -68,7 +68,7 @@ function step(depth: number, inLoop: boolean): string {
   if (which < 79) return `print(total);`;
   if (which < 81) return `total = wrap<u32>(total + touch(ref a, ${index()}));`;
   if (which < 83) return `box.list${chance(50) ? ".push(total)" : ` = copy box.list`};`;
-  // O último grupo só termina o `switch`.
+  // The last group only ends the `switch`.
   if (which < 84) return `turn(ref total, way(${pick(["total", "turns", "u32(a.length)"])}));`;
   if (which < 87) return `switch (way(total)) {\ncase "one": ${block(0, inLoop, 1)} break;\ncase "two": ${block(0, inLoop, 1)} ${inLoop ? pick(["break;", "continue;"]) : "break;"}\ncase "three": ${block(0, inLoop, 2)}\n}`;
   if (which < 89) return `for (const one of ${pick(["a", "box.list"])}) { total = wrap<u32>(total * 3 + one); if (total % 5 === 1) { total += ${pick(["1", "2"])}; } }`;
@@ -89,8 +89,8 @@ function loop(depth: number): string {
   const by = chance(75) ? `${name}++` : `${name} += ${1 + below(4)}`;
   const which = below(10);
   const before = names.length;
-  names.push(name, name, name); // aparece mais do que os outros
-  // sem isto, um contador perto do limite daria voltas demais
+  names.push(name, name, name); // appears more than the others
+  // without this, a counter close to the limit would make too many rounds
   const limit = `turns++; if (turns > 3000) { print("voltas demais"); return total; }`;
   const body = block(depth, true).slice(2, -2);
   names = names.slice(0, before);
@@ -170,7 +170,7 @@ function given(): string[] {
 }
 
 const finals: Record<string, number> = {};
-const did: Record<string, number> = {}; // em quantos programas o otimizador fez cada coisa
+const did: Record<string, number> = {}; // in how many programs the optimizer did each thing
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
@@ -180,7 +180,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   writeFileSync(source, text);
   const outputs = [join(folder, `plain${exe}`), join(folder, `optimized${exe}`)];
   const builds = outputs.map((output, at) => spawnSync(compiler, ["build", at === 0 ? "--internal-plain" : "--internal-did", source, "-o", output], { encoding: "utf8" }));
-  if (builds[0]!.status !== 0 && builds[0]!.stderr === builds[1]!.stderr) { // uma conta só de números, que passa do limite
+  if (builds[0]!.status !== 0 && builds[0]!.stderr === builds[1]!.stderr) { // arithmetic of numbers only, which goes past the limit
     refused++;
     if (refused === 1) writeFileSync(join(folder, "refused.txt"), builds[0]!.stderr + text);
     continue;
@@ -203,8 +203,8 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
       return { status, signal, stdout: stdout.slice(0, 20_000), stderr };
     });
     let [first, second] = both(3000);
-    if ((first!.signal === "SIGTERM") !== (second!.signal === "SIGTERM")) [first, second] = both(30_000); // só um não terminou
-    if (first!.signal === "SIGTERM" && second!.signal === "SIGTERM") { // voltas demais para esperar
+    if ((first!.signal === "SIGTERM") !== (second!.signal === "SIGTERM")) [first, second] = both(30_000); // only one did not finish
+    if (first!.signal === "SIGTERM" && second!.signal === "SIGTERM") { // too many rounds to wait for
       finals["sem fim"] = (finals["sem fim"] ?? 0) + 1;
       break;
     }

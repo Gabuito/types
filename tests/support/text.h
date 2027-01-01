@@ -1,4 +1,4 @@
-// Texto e memória para as versões de referência em C.
+// Text and memory for the C reference versions.
 #pragma once
 #include <string.h>
 
@@ -16,13 +16,13 @@ static inline void *grow(void *memory, size_t size) {
   return memory;
 }
 
-// Copia um texto e devolve onde ele termina.
+// Copies a string and returns where it ends.
 static inline char *put(char *to, const char *text) {
   while (*text) *to++ = *text++;
   return to;
 }
 
-// A entrada inteira, com um zero no fim.
+// The whole input, with a zero at the end.
 static inline char *read_all(void) {
   size_t size = 0, room = 65536;
   char *text = take(room);

@@ -2,8 +2,8 @@
 
 #include "../../support/text.h"
 
-// A instrução do processador, para não depender da biblioteca de matemática em nenhum nível de
-// otimização.
+// The processor instruction, so as not to depend on the math library at any optimization
+// level.
 static double squareRoot(double x) {
   __m128d value = _mm_set_sd(x);
   return _mm_cvtsd_f64(_mm_sqrt_sd(value, value));
@@ -76,7 +76,7 @@ int main(void) {
   printf("%.9f\n", energy(bodies));
   for (int i = 0; i < 2000000; i++) advance(bodies, 0.01);
   printf("%.9f\n", energy(bodies));
-  for (int digits = 1; digits <= 17; digits++) { // o menor texto que dá o mesmo valor
+  for (int digits = 1; digits <= 17; digits++) { // the shortest text that gives the same value
     char text[40];
     sprintf(text, "%.*g", digits, bodies[1].x);
     if (strtod(text, NULL) == bodies[1].x) {

@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
 
 export interface Outcome {
-  // null quando o processo foi morto por um sinal ou não chegou a iniciar.
+  // null when the process was killed by a signal or did not get to start.
   exit: number | null;
   stdout: string;
   stderr: string;
   ms: number;
-  // Preenchido quando o processo não terminou sozinho.
+  // Filled in when the process did not end by itself.
   failure?: string;
 }
 
@@ -36,14 +36,14 @@ export function run(command: string[], stdin = "", options: Options = {}): Outco
     stderr: child.stderr ?? "",
     ms,
   };
-  // EPIPE: o programa terminou sem ler toda a entrada, o que é permitido.
+  // EPIPE: the program ended without reading all the input, which is allowed.
   const code = (child.error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ETIMEDOUT") outcome.failure = `passou de ${timeoutMs / 1000} s`;
   else if (child.error && code !== "EPIPE") outcome.failure = `não iniciou: ${child.error.message}`;
   else if (child.signal) outcome.failure = `morto por ${child.signal}`;
-  // No Windows, uma falha grave aparece como código NTSTATUS, a partir de 0xC0000000.
+  // On Windows, a serious failure appears as an NTSTATUS code, from 0xC0000000 on.
   else if ((child.status ?? 0) >= 0xc0000000) outcome.failure = `falha 0x${child.status!.toString(16)}`;
-  // No Wine, uma falha grave vira um código comum, que poderia parecer o esperado.
+  // On Wine, a serious failure becomes a common exit code, which could look like the expected one.
   else if (/^wine: /m.test(outcome.stderr)) outcome.failure = outcome.stderr.match(/^wine: .*/m)![0];
   return outcome;
 }

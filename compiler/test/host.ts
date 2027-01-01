@@ -1,7 +1,7 @@
-// Confere argumentos, arquivos, falhas de saída, saída de erro e execução de outro programa com
-// host.ty, e as funções de Types-1 que fazem o mesmo com textos, com texts.ty.
-// Uso: node compiler/test/host.ts [--wine] [--work PASTA] [--partial]
-// Uma verificação que o sistema não permite fazer conta como falha, a não ser com --partial.
+// Checks arguments, files, output failures, error output and running another program with
+// host.ty, and the Types-1 functions that do the same with strings, with texts.ty.
+// Usage: node compiler/test/host.ts [--wine] [--work DIR] [--partial]
+// A check that the system does not allow counts as a failure, except with --partial.
 import { spawn } from "node:child_process";
 import { closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,7 +49,7 @@ for (const args of [["a"], ["a", ""], ["a", "", "b"], ["a", "com espaço", "\tab
 expect("saídas", host(["e"]), [104, "um\ntrês\n", "dois\n\0quatro"]);
 expect("byte zero no caminho", host(["z"]), [0, "leitura\ngravação\n", ""]);
 
-// Todos os bytes, em um tamanho que passa de uma leitura do sistema.
+// All the bytes, in a size that goes past one system read.
 const data = Buffer.from(Array.from({ length: 300_001 }, (_, i) => (i * 7 + (i >> 8)) & 255));
 writeFileSync(at("dados é"), data);
 writeFileSync(at("vazio"), "");
@@ -67,7 +67,7 @@ expect("gravar em pasta", host(["w", folder]), [3, "", ""]);
 expect("gravar em pasta ausente", host(["w", join(folder, "nada", "x")]), [3, "", ""]);
 expect("gravar texto", host(["w", at("texto")]), [0, "", ""]);
 expect("texto gravado", readFileSync(at("texto"), "utf8"), "novo");
-// Um disco do Windows montado no WSL pode mostrar todo arquivo como executável.
+// A Windows disk mounted in WSL can show every file as executable.
 writeFileSync(at("sonda"), "", { mode: 0o644 });
 const allExecutable = !windows && (statSync(at("sonda")).mode & 0o111) !== 0;
 const noPermission = "neste disco, um arquivo comum criado pelo Node já nasce executável";
@@ -83,7 +83,7 @@ if (!windows) {
   }
 }
 
-// O programa executado herda entrada, saídas e ambiente, e o código dele é o do processo.
+// The program that is run inherits input, outputs and environment, and its exit code is that of the process.
 const child = build("filho", `type Part = "fi" | "lho"; // writeError também recebe uma união de textos
 export function main(): 0 | 7 | 9 uses io.in, io.out, io.err, os.args {
   try {
@@ -105,7 +105,7 @@ if (windows) {
   let temporary = at("temporários");
   mkdirSync(temporary);
   let inside: Record<string, string> = { TMP: temporary, TEMP: temporary };
-  if (wine) { // o Wine ignora TMP do Linux: a pasta é a do registro dele
+  if (wine) { // Wine ignores TMP from Linux: the directory is that of its registry
     const shown = run([...wine.prefix, wine.loader, "cmd", "/c", "echo %TMP%"]).stdout.trim();
     const home = wine.prefix.find((item) => item.startsWith("WINEPREFIX="))!.slice("WINEPREFIX=".length);
     temporary = join(home, "drive_c", ...shown.split("\\").slice(1));
@@ -116,7 +116,7 @@ if (windows) {
   expect("defeito com pasta temporária própria", host(["r", broken], "", inside)[0], 101);
   expect("arquivos temporários apagados", leftovers(), []);
 
-  // O programa vai para um arquivo, que o sistema carrega como qualquer outro: a pasta muda.
+  // The program goes to a file, which the system loads like any other: the directory changes.
   const viaFile = (name: string) => {
     const before = statSync(temporary).mtimeMs;
     const result = host(["r", name], "oi!\n", inside);
@@ -124,7 +124,7 @@ if (windows) {
   };
   const answer = [7, `${size}\nantes 4\noi!\n`, "filho"];
   expect("programa pelo arquivo", viaFile(child), [true, answer]);
-  // Uma imagem que o sistema não aceita: uma função que não existe, e um tamanho impossível.
+  // An image that the system does not accept: a function that does not exist, and an impossible size.
   for (const [name, edit] of [
     ["outra função", (changed) => { changed.write("ReadFilE", changed.indexOf("\0ReadFile\0") + 1, "latin1"); }],
     ["tamanho do código", (changed) => { changed.writeUInt32LE(0x7ffffe00, 0x188 + 2 * 40 + 8); }],
@@ -148,7 +148,7 @@ export function main(): 0 | 7 uses io.out {
   expect("nada fica na pasta temporária", leftovers(), []);
 }
 
-// ---------------------------------------------------------------- saída que não pode ser gravada
+// ---------------------------------------------------------------- output that cannot be written
 
 const writer = build("saída", `import { FileFailed, readFile } from "std/fs"; export function main(): 0 | 5 | 9 uses os.args, io.in, io.out, io.err, process.run, fs.read {
   try {
@@ -173,7 +173,7 @@ const writer = build("saída", `import { FileFailed, readFile } from "std/fs"; e
   } catch (e) { switch (e.kind) { case "OutOfMemory": case "FileFailed": case "RunFailed": return 9; } }
   return 0;
 }`);
-// Roda com a saída já aberta em output. Com "pipe", quem lê fecha antes de o programa escrever.
+// Runs with the output already open in output. With "pipe", the reader closes before the program writes.
 function send(args: string[], output: number | "pipe", input = "x"): Promise<unknown[]> {
   const [file, ...rest] = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, writer, ...args] : [writer, ...args];
   return new Promise((done) => {
@@ -213,7 +213,7 @@ if (process.platform !== "win32") {
   expect("saída fechada antes de começar", closed("p"), [106, lost]);
 }
 if (process.platform !== "win32") {
-  // Um pipe que não espera: quando enche, a gravação é parcial ou recusada.
+  // A pipe that does not wait: when it fills up, the write is partial or refused.
   const fifo = at("fifo");
   const made = run(["env", "LC_ALL=C", "mkfifo", fifo]);
   const refused = /Operation not (supported|permitted)/.exec(made.stderr)?.[0];
@@ -224,7 +224,7 @@ async function fillPipe(fifo: string) {
   const reading = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
   const writing = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, writer] : [writer];
-  // O Node tira O_NONBLOCK de 0, 1 e 2 do processo que inicia, por isso o sh.
+  // Node removes O_NONBLOCK from 0, 1 and 2 of the process that it starts, hence the sh.
   const started = spawn("sh", ["-c", '"$@" m >&3 3>&-', "sh", ...command], { stdio: ["pipe", "ignore", "pipe", writing] });
   closeSync(writing);
   started.stdin!.end("x");
@@ -247,14 +247,14 @@ async function fillPipe(fifo: string) {
   expect("pipe que não espera, texto", Buffer.concat(chunks).toString() === `1\n${Array.from({ length: 200_000 }, (_, i) => `${i}\n`).join("")}`, true);
 }
 if (!windows) {
-  // O programa executado recebe SIGPIPE como quem o executou recebeu.
+  // The program that is run receives SIGPIPE as the one that ran it did.
   const signals = "while read name value; do [ $name = SigIgn: ] && echo $value; done </proc/$$/status\n";
   const shell = realpathSync("/bin/sh");
   const inherited = (host(["r", shell], signals)[1] as string).split("\n")[1]!.replace("antes ", "");
   expect("SIGPIPE do programa executado", `${inherited}\n`, run([shell], signals).stdout);
 }
 
-// Textos: cada verificação roda também com uma coleta em cada alocação.
+// Strings: each check also runs with a collection at each allocation.
 const texts = build("texts", readFileSync(join(import.meta.dirname, "texts.ty"), "utf8"), "--debug-alloc");
 function text(name: string, args: string[], stdin: string, exit: number, stdout: string) {
   for (const stress of stdin.length + stdout.length < 10_000 ? ["0", "1"] : ["0"]) {

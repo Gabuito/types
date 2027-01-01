@@ -1,7 +1,7 @@
-// Um milhão de chaves que colidem em uma tabela sem segredo precisa levar até 2 vezes o tempo de um
-// milhão de chaves sorteadas do mesmo tamanho. As que colidem são feitas de "Aa" e "BB", que têm
-// o mesmo valor em toda função que soma cada byte ao total multiplicado por 31.
-// Uso: node compiler/test/collisions.ts [--wine]
+// A million keys that collide in a table without a secret have to take at most 2 times as long as a
+// million random keys of the same length. The colliding ones are made of "Aa" and "BB", which have
+// the same value in every function that adds each byte to the total multiplied by 31.
+// Usage: node compiler/test/collisions.ts [--wine]
 import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ for (let round = 0; round < 5 && !failed; round++) {
 }
 rmSync(folder, { recursive: true });
 if (!failed) {
-  // Fazer as chaves, sem guardá-las, custa o mesmo nos dois casos e não conta.
+  // Making the keys, without storing them, costs the same in both cases and does not count.
   const [random, colliding] = [best.random! - best.none!, best.colliding! - best.none!];
   failed = colliding > 2 * random;
   console.log(`${failed ? "FALHOU: " : ""}inserir 2^20 chaves sorteadas: ${random.toFixed(0)} ms; feitas para colidir: ${colliding.toFixed(0)} ms; ${(colliding / random).toFixed(2)} vez`);

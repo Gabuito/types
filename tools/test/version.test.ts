@@ -48,12 +48,12 @@ test("uma correção só quebra compatibilidade por segurança", () => {
   assert.throws(() => check("0.2.1", ["0.2.0"], { compatibleSince: "0.2.0", security }), /security é só/);
   assert.throws(() => check("0.2.2", ["0.2.0", "0.2.1"], { compatibleSince: "0.2.0", security }), /security é só/);
   assert.throws(() => check("0.3.0", ["0.2.0"], { breaking: ["x"], security }), /security é só/);
-  check("0.2.2", ["0.2.0", "0.2.1"], { compatibleSince: "0.2.1" }); // a seguinte continua desde a que quebrou
+  check("0.2.2", ["0.2.0", "0.2.1"], { compatibleSince: "0.2.1" }); // the next one continues from the one that broke
 });
 
 test("version.json do repositório é válido", () => {
   const file: VersionFile = JSON.parse(readFileSync(new URL("../../version.json", import.meta.url), "utf8"));
-  // Toda versão lançada tem as notas em docs/versoes; a que está sendo preparada também.
+  // Every released version has its notes in docs/versoes; so does the one being prepared.
   const noted = readdirSync(new URL("../../docs/versoes", import.meta.url)).map((name) => name.replace(/\.md$/, ""));
   checkVersion(file, noted.filter((version) => version !== file.version), new Date());
 });

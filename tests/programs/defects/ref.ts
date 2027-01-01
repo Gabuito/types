@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-// O JavaScript não para nestes defeitos; a referência os checa à mão.
+// JavaScript does not stop at these defects; the reference checks them by hand.
 const choice = readFileSync(0, "latin1")[0] ?? "";
 const input = choice.charCodeAt(0);
 const defect =

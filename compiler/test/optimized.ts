@@ -1,9 +1,9 @@
-// O que o gerador de código faz mais rápido precisa dar o mesmo que antes. Sorteia programas com escolhas entre
-// valores simples, valores que esperam em registradores, acessos que só a condição permite e textos que crescem
-// enquanto outros nomes guardam o que eles eram, compila cada um com este compilador e com a 0.3.0, que não faz
-// nada disso, e exige a mesma saída, o mesmo defeito e a mesma posição.
-// Com --plain, compara este compilador com ele mesmo sem o otimizador, e também a lista de quem chamou.
-// Uso: node compiler/test/optimized.ts [--seed N] [--count N] [--old ARQUIVO | --plain] [--compiler ARQUIVO] [--work PASTA]
+// What the code generator does faster has to give the same as before. Draws programs with choices between
+// simple values, values that wait in registers, accesses that only the condition allows and strings that grow
+// while other names keep what they were, compiles each one with this compiler and with 0.3.0, which does none
+// of this, and demands the same output, the same defect and the same position.
+// With --plain, compares this compiler with itself without the optimizer, and also the list of callers.
+// Usage: node compiler/test/optimized.ts [--seed N] [--count N] [--old FILE | --plain] [--compiler FILE] [--work DIR]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -43,14 +43,14 @@ const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 const ints = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize"] as const;
 type Int = (typeof ints)[number];
 const bits = (type: Int) => (type === "usize" ? 64 : Number(type.slice(1)));
-const VARIABLES = 3; // de cada tipo: mais do que cabe nos registradores
-const LENGTH = 7; // dos vetores
+const VARIABLES = 3; // of each type: more than what fits in the registers
+const LENGTH = 7; // of the arrays
 
 const variable = (type: Int) => `${type}_${below(VARIABLES)}`;
 const small = (type: Int) => String(below(Math.min(120, 2 ** (bits(type) - 1))));
 const float = () => `f_${below(VARIABLES)}`;
 
-// Um valor que uma escolha pode calcular sem precisar dele. Às vezes é um pouco mais do que isso.
+// A value that a choice can compute without needing it. Sometimes it is a little more than that.
 function harmless(type: Int, depth = 2): string {
   if (depth === 0 || chance(35)) return variable(type);
   if (chance(4)) return `(${variable(type)} ${pick(["+", "-", "*"])} ${small(type)})`;
@@ -58,7 +58,7 @@ function harmless(type: Int, depth = 2): string {
   return `(${harmless(type, depth - 1)} ${pick(["&", "|", "^"])} ${chance(50) ? small(type) : harmless(type, depth - 1)})`;
 }
 
-// Quase sempre dentro do vetor.
+// Almost always inside the array.
 function index(depth: number): string {
   if (chance(35)) return String(below(LENGTH + (chance(1) ? 2 : 0)));
   if (chance(30)) return "at";
@@ -73,13 +73,13 @@ function expression(type: Int, depth: number): string {
   if (roll < 27) return `${pick(["box", "boxes[" + index(depth - 1) + "]"])}.${type}_field`;
   if (roll < 31 && type === "usize") return pick([`${pick(ints)}s.length`, "words.length", "words[at].length"]);
   if (roll < 34 && type === "u8") return `words[at][${below(4)}]`;
-  if (roll < 40) { // conversões: as que sempre cabem e as que às vezes não
+  if (roll < 40) { // conversions: those that always fit and those that sometimes do not
     const from = pick(ints);
     const mask = bits(type) === 8 ? 127 : 255;
     return `${type}(${expression(from, depth - 1)} & ${bits(from) === 8 ? 127 : mask})`;
   }
   if (roll < 41) return `${type}(${expression(pick(ints), depth - 1)})`;
-  if (roll < 46) return `same_${type}(${expression(type, depth - 1)})`; // uma chamada, que muda os registradores
+  if (roll < 46) return `same_${type}(${expression(type, depth - 1)})`; // a call, which changes the registers
   if (roll < 55) return `(${choice(type, depth - 1)})`;
   const a = expression(type, depth - 1);
   const b = expression(type, depth - 1);
@@ -111,7 +111,7 @@ function condition(depth: number): string {
   return `${expression(type, depth)} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${b}`;
 }
 
-// Escolhas simples e outras em que só um dos lados pode ser calculado.
+// Simple choices and others in which only one of the sides can be computed.
 function choice(type: Int, depth: number): string {
   const other = harmless(type);
   const n = `usize_${below(VARIABLES)}`;
@@ -152,10 +152,10 @@ function statement(depth: number): string {
   return `for (let i: u32 = 0; i < ${1 + below(5)}; i++) {\n    ${Array.from({ length: 1 + below(4) }, () => statement(depth - 1)).join("\n    ")}\n    at = (at + 1) % 7;\n  }`;
 }
 
-const TEXTS = ["t_0", "t_1", "t_2", "given"]; // given é um parâmetro
+const TEXTS = ["t_0", "t_1", "t_2", "given"]; // given is a parameter
 const text = () => pick(TEXTS);
 
-// O que entra no fim de um texto, às vezes ele mesmo.
+// What goes at the end of a string, sometimes the string itself.
 function piece(): string {
   const t = text();
   return pick([
@@ -199,14 +199,14 @@ function textStatement(depth: number): string {
   if (roll < 88) return `count += twice(${t}).length;`;
   if (roll < 90) return `for (const part of ${t}.split(",")) { ${t} += part; if (${t}.length > 500) { break; } }`;
   if (depth === 0) return "count++;";
-  // Todo texto que uma volta lê é encurtado no fim dela: o que ficasse de fora dobraria a cada volta, até acabar a memória.
+  // Every string that a round reads is shortened at its end: one left out would double at each round, until memory ran out.
   const body = Array.from({ length: 1 + below(3) }, () => textStatement(depth - 1)).join("\n      ");
   return `for (let i: u32 = 0; i < ${pick([2, 5, 30, 200])}; i++) {\n      ${body}\n      ${TEXTS.map((name) => `if (${name}.length > most) { ${name} = ${name}.slice(1, 9); }`).join(" ")}
       if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } for (let j: usize = 0; j < kept.length; j++) { if (kept[j].length > most) { kept[j] = kept[j].slice(1, 9); } } last = shorter(last, most); if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
     }`;
 }
 
-// Mostra também um número que depende de cada byte de todos os textos guardados.
+// Also shows a number that depends on each byte of all the stored strings.
 function texts(): string {
   return `interface Card { text: string; count: usize; }
 class Refused extends Error { readonly text: string; }
@@ -280,7 +280,7 @@ export function main(): 0 | 1 uses io.out {
 }
 
 const finals: Record<string, number> = {};
-const did: Record<string, number> = {}; // em quantos programas o otimizador fez cada coisa
+const did: Record<string, number> = {}; // in how many programs the optimizer did each thing
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
@@ -297,7 +297,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
     return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: at === 0 || options.plain ? run.stderr : withoutCalls(run.stderr, text) };
   });
   const [first, second] = results;
-  // o sorteio às vezes compara com null o que uma condição de fora já disse que não é
+  // the random draw sometimes compares with null what an outer condition has already said is not null
   if (first!.status === -1 && first!.build === second!.build && first!.build!.endsWith("so comparing it with `null` does nothing")) {
     refused++;
     continue;

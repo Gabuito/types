@@ -1,7 +1,7 @@
-// Onde `check --fix` põe `try` e a conversão entre inteiros, em cada forma de expressão. Em forms.txt,
-// cada instrução é seguida de como fica, ou de "nada" se não há uma correção única. O que fica compila.
-// "sugestão: " vem antes do que só fica assim com as sugestões, que `--fix` não aplica.
-// Uso: node compiler/test/forms.ts [--show], para escrever o que o compilador fez
+// Where `check --fix` puts `try` and the conversion between integers, in each form of expression. In forms.txt,
+// each statement is followed by how it ends up, or by "nada" if there is no single fix. What it ends up as compiles.
+// "sugestão: " comes before what only ends up that way with the suggestions, which `--fix` does not apply.
+// Usage: node compiler/test/forms.ts [--show], to write what the compiler did
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ const folder = workFolder("forms");
 const file = join(folder, "main.ty");
 const place = join(import.meta.dirname, "forms.txt");
 let failures = 0, count = 0;
-// Como fica com as sugestões e o que elas pedem, se o fim é aceito.
+// How it ends up with the suggestions, and what they ask for, if the end is accepted.
 function suggested(): string | null {
   for (let step = 0; step < 4; step++) {
     const reports = reportsOf(spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8" }).stdout);

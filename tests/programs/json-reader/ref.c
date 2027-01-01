@@ -130,7 +130,7 @@ static void show(buffer *b, const value *v) {
     case 'z': add(b, "null", 4); break;
     case 'b': add(b, v->number ? "true" : "false", v->number ? 4 : 5); break;
     case 's': quote(b, v->text); break;
-    case 'n': { // sem expoente: basta para os valores daqui
+    case 'n': { // without an exponent: enough for the values here
       char digits[40];
       for (int n = 1; n <= 17; n++) {
         sprintf(digits, "%.*g", n, v->number);

@@ -1,5 +1,5 @@
-// Coloração de grafos: vizinhos nunca ficam com a mesma cor. Começa pelos vértices com mais vizinhos
-// e depois repete com os grupos de cada cor em outra ordem, o que nunca aumenta o número de cores.
+// Graph colouring: neighbours never have the same colour. Starts with the vertices with the most neighbours
+// and then repeats with the groups of each colour in another order, which never increases the number of colours.
 interface Graph {
   readonly names: string[];
   readonly neighbors: usize[][];
@@ -9,7 +9,7 @@ function indexes(count: usize): usize[] {
   return new Array<usize>(count).fill(0).map((_, i) => i);
 }
 
-// A menor cor que nenhum vizinho tem. NONE é a de quem ainda não tem.
+// The smallest colour that no neighbour has. NONE is that of a vertex that has none yet.
 const NONE: usize = 18446744073709551615;
 
 function freeColor(neighbors: readonly usize[], colors: readonly usize[]): usize {
@@ -34,7 +34,7 @@ function countColors(colors: readonly usize[]): usize {
   return colors.reduce((most, color) => Math.max(most, color + 1), usize(0));
 }
 
-// Os vértices de cada cor.
+// The vertices of each colour.
 function groupsOf(colors: readonly usize[]): usize[][] {
   const groups = indexes(countColors(colors)).map((_): usize[] => []);
   for (const [vertex, color] of colors.entries()) {
@@ -75,7 +75,7 @@ function color(graph: Graph, rounds: u32): usize[] {
   return improve(graph, paint(graph, order), rounds);
 }
 
-// Provas em horários: cada estudante faz algumas, e duas provas dele não podem ser juntas.
+// Exams in time slots: each student takes some, and two of their exams cannot be at the same time.
 function sample(exams: usize, students: u32): Graph {
   const seen = new Set<usize>();
   const graph: Graph = { names: indexes(exams).map((i) => `prova ${i}`), neighbors: indexes(exams).map((_): usize[] => []) };
@@ -99,7 +99,7 @@ function sample(exams: usize, students: u32): Graph {
   return graph;
 }
 
-// Uma linha "a b" para cada par de vizinhos. null se alguma for de outro jeito.
+// A line "a b" for each pair of neighbours. null if any is different.
 function read(text: string): Graph | null {
   const places = new Map<string, usize>();
   const graph: Graph = { names: [], neighbors: [] };
@@ -126,7 +126,7 @@ function read(text: string): Graph | null {
   return graph;
 }
 
-// 1: grafo inválido; 2: a entrada não pôde ser lida
+// 1: invalid graph; 2: the input could not be read
 export function main(): 0 | 1 | 2 uses io.in, io.out {
   try {
     const text = try readAll();

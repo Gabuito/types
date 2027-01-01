@@ -18,7 +18,7 @@ function checksum(data: ref readonly u8[]): u32 {
   return crc ^ 0xffffffff;
 }
 
-// "123456789" é a entrada de conferência padrão: o resultado é 0xe3069283.
+// "123456789" is the standard check input: the result is 0xe3069283.
 function checkValue(): u32 throws OutOfMemory {
   const digits: own u8[] = try alloc<u8>(9);
   for (let i: usize = 0; i < 9; i++) {
@@ -44,7 +44,7 @@ function largeBuffer(): u32 throws OutOfMemory {
   return crc;
 }
 
-// 3: faltou memória
+// 3: out of memory
 export function main(): 0 | 3 uses io.out {
   try {
     print(try checkValue());

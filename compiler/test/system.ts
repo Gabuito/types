@@ -1,4 +1,4 @@
-// Onde os testes rodam: Linux, Wine (--wine) ou Windows real, e a pasta em que trabalham.
+// Where the tests run: Linux, Wine (--wine) or real Windows, and the directory where they work.
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,13 +10,13 @@ const option = (name: string) => {
   return at < 0 ? undefined : process.argv[at + 1];
 };
 
-// Quantos casos sortear: um número errado faria o teste passar sem conferir nada. É conferido aqui, para todos os testes.
+// How many cases to draw: a wrong number would make the test pass without checking anything. Checked here, for all tests.
 const COUNTS = ["--count", "--runs", "--layouts", "--moves", "--rounds", "--thousands", "--every", "--defects"];
 process.argv.forEach((word, i) => {
   const [name, joined] = word.split("=", 2) as [string, string?];
   if (!COUNTS.includes(name) && name !== "--seed") return;
   const given = joined ?? process.argv[i + 1];
-  if (name === "--seed" && (given === undefined || given.startsWith("--"))) return; // em programs.ts, é a semente do compilador
+  if (name === "--seed" && (given === undefined || given.startsWith("--"))) return; // in programs.ts, it is the seed compiler
   const value = /^\d+$/.test(given ?? "") ? Number(given) : NaN;
   if (!Number.isSafeInteger(value) || (value === 0 && name !== "--seed")) {
     console.error(`${name} precisa ser um inteiro ${name === "--seed" ? "a partir de zero" : "positivo"}, e não ${given ?? "vazio"}`);
@@ -25,8 +25,8 @@ process.argv.forEach((word, i) => {
 });
 
 export const wine = process.argv.includes("--wine") ? startWine() : null;
-// Com --collect, os programas compilados com --debug-alloc juntam o lixo em cada alocação: o que o programa ainda usa e o
-// coletor não vê some logo, e não uma vez em milhões.
+// With --collect, the programs compiled with --debug-alloc collect garbage at each allocation: what the program still uses
+// and the collector does not see vanishes soon, and not once in millions.
 export const collect = process.argv.includes("--collect");
 if (collect) {
   process.env.TYPES_GC_STRESS = "1";
@@ -36,23 +36,23 @@ export const windows = wine !== null || process.platform === "win32";
 export const exe = windows ? ".exe" : "";
 export const compiler = join(root, windows ? "build/windows-x64/types.exe" : "build/linux-x64/types");
 
-// Um programa sorteado termina com o código 0 ou para com um defeito. Um sinal ou o prazo esgotado, que dão null, nunca
-// valem, mesmo que os dois lados de uma comparação terminem assim.
+// A random program ends with exit code 0 or stops with a defect. A signal or the timeout, which give null, are never
+// valid, even if both sides of a comparison end that way.
 export const isEnding = (exit: number | string | null, stderr: string) => exit === 0 || (exit === 101 && /^defect D\d{4} /m.test(stderr));
-// O que o programa escreveu, se terminou com 0. Se não, como ele terminou, que nenhum teste espera.
+// What the program wrote, if it ended with 0. Otherwise, how it ended, which no test expects.
 export const written = (one: { exit: number | null; failure?: string; stdout: string; stderr: string }) =>
   one.exit === 0 && one.failure === undefined ? one.stdout : `terminou com ${one.failure ?? one.exit}: ${one.stdout}${one.stderr}`;
 
-// Uma pasta nova dentro da pasta de --work ou, sem essa opção, da pasta temporária do sistema.
+// A new directory inside that of --work or, without that option, the system's temporary one.
 export function workFolder(name: string): string {
   const parent = resolve(option("--work") ?? tmpdir());
   mkdirSync(parent, { recursive: true });
   return mkdtempSync(join(parent, `types-${name}-`));
 }
 
-// Um erro de compilação em JSON. fix é a única correção possível, quando existe.
+// A compile error in JSON. fix is the only possible fix, when there is one.
 export type Report = { code: string; at: string; error: string; message: string; related?: { at: string; message: string }; fix?: { at: string; remove: number; insert: string; review?: boolean; note?: string } };
-// check --json escreve um erro por linha e, se passam de 100, quantos ficaram de fora.
+// check --json writes one error per line and, if they go past 100, how many were left out.
 export const reportsOf = (stdout: string): Report[] => stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.more === undefined);
 export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: string): Buffer {
   const [line, column] = fix.at.slice(file.length + 1).split(":").map(Number);
@@ -62,10 +62,10 @@ export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: st
   return Buffer.concat([text.subarray(0, at), Buffer.from(fix.insert), text.subarray(at + fix.remove)]);
 }
 
-// A saída de erros sem a linha do índice, que bounds.ts confere, e sem as de quem chamou, que vêm depois da linha de um
-// defeito ou da memória esgotada. Só tira o
-// fim, e só na forma exata. O que elas dizem é conferido em called.ts, modules.ts e tests.ts. Com o texto do programa, de
-// um arquivo só, elas têm que existir se o defeito é fora de main, e a última tem que ser uma chamada escrita nela.
+// The error output without the line of the index, which bounds.ts checks, and without those of the callers, after the line of a
+// defect or of exhausted memory. It only removes the
+// end, and only in the exact form. What they say is checked in called.ts, modules.ts and tests.ts. With the text of the program,
+// of a single file, they have to exist if the defect is outside main, and the last one has to be a call written in it.
 export function withoutCalls(stderr: string, source?: string): string {
   const [, before, calls] = /^((?:[^]*\n)?(?:defect D\d{4} [^\n]*|memory exhausted)\r?\n)(?: {2}index \d+, length \d+\r?\n)?((?: {2}(?:called by [^\n]+ at [^\n]+:\d+:\d+|\.{3} \d+ more calls)\r?\n)*)$/.exec(stderr) ?? [];
   if (before === undefined) return stderr;
@@ -81,13 +81,13 @@ export function withoutCalls(stderr: string, source?: string): string {
   return isWhole ? before : `${stderr}(não diz quem chamou)\n`;
 }
 
-// O que o otimizador diz que fez em cada programa, com --internal-did: em quantos cada coisa aconteceu.
+// What the optimizer says that it did in each program, with --internal-did: in how many each thing happened.
 export function countDid(counts: Record<string, number>, stderr: string): void {
   if (/^wrong [1-9]/m.test(stderr)) throw new Error("o grafo tem um valor do tipo errado");
   for (const [, name, times] of stderr.matchAll(/^([a-z]+) (\d+)$/gm)) if (name !== "wrong") counts[name!] = (counts[name!] ?? 0) + (times === "0" ? 0 : 1);
 }
 
-// O motivo que um D0010 mostra depois da posição do nome do método.
+// The reason that a D0010 shows after the position of the method name.
 export const grew = (method: string): string =>
   method === "sort"
     ? "`sort` would lose the elements added while it sorted: add them after it"

@@ -1,23 +1,23 @@
-// Regras de versão, descritas em docs/contrato.md.
+// Version rules, described in docs/contrato.md.
 
-// O arquivo version.json, que também acompanha cada versão lançada.
+// The version.json file, which also goes with each released version.
 export interface VersionFile {
-  // SemVer até 1.0.0; depois, CalVer no formato AAAA.M.CORREÇÃO.
+  // SemVer until 1.0.0; then, CalVer in the format YYYY.M.PATCH.
   version: string;
-  // A versão mais antiga cujos programas esta ainda aceita e executa igual, sem mudança.
+  // The oldest version whose programs this one still accepts and runs the same, without changes.
   compatibleSince: string;
-  // O que quebrou em relação à versão anterior e o que fazer em cada caso.
+  // What broke relative to the previous version and what to do in each case.
   breaking: string[];
-  // Só em uma correção que quebra a anterior: o que as anteriores aceitavam e podia estragar a memória.
+  // Only in a fix that breaks the previous one: what the previous ones accepted and could damage memory.
   security?: string;
-  // Nome comercial, como "Types 2". Só existe depois da 1.0.0.
+  // Commercial name, such as "Types 2". Only exists after 1.0.0.
   name: string | null;
 }
 
 export interface Version {
   scheme: "semver" | "calver";
   numbers: [number, number, number];
-  // Partes da pré-versão: ["rc", "1"] em 1.0.0-rc.1.
+  // Parts of the pre-release: ["rc", "1"] in 1.0.0-rc.1.
   preview: string[];
 }
 
@@ -38,7 +38,7 @@ export function parseVersion(text: string): Version {
   return { scheme: "calver", numbers, preview };
 }
 
-// Ordem do SemVer, que também vale para o CalVer: negativo quando a é anterior a b.
+// SemVer order, which also holds for CalVer: negative when a comes before b.
 export function compareVersions(a: Version, b: Version): number {
   for (const i of [0, 1, 2] as const) {
     if (a.numbers[i] !== b.numbers[i]) return a.numbers[i] - b.numbers[i];
@@ -55,14 +55,14 @@ export function compareVersions(a: Version, b: Version): number {
   return a.preview.length - b.preview.length;
 }
 
-// A mais nova das versões lançadas que são anteriores a esta.
+// The newest of the released versions that come before this one.
 export function previousVersion(text: string, released: string[]): string | null {
   const version = parseVersion(text);
   const earlier = released.filter((item) => compareVersions(parseVersion(item), version) < 0);
   return earlier.sort((a, b) => compareVersions(parseVersion(a), parseVersion(b))).at(-1) ?? null;
 }
 
-// Confere version.json contra as versões já lançadas e a data de hoje.
+// Checks version.json against the versions already released and today's date.
 export function checkVersion(file: VersionFile, released: string[], today: Date): Version {
   const version = parseVersion(file.version);
   const since = parseVersion(file.compatibleSince);

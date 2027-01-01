@@ -1,9 +1,9 @@
-// Cada palavra que o compilador conhece, chamada com listas de argumentos que não são as dela, sozinha,
-// com new, com <u32> e como método e campo de vários valores. O compilador aceita ou diz o que está errado:
-// nunca para no meio. As formas vão juntas em um programa, cada uma na sua função.
-// Antes, o número de cada constante de defs.ty que é uma palavra (W_, L_, V_, KW_) ou o tipo com o nome de uma (TY_)
-// precisa ser o lugar dessa palavra na lista: uma palavra nova no meio muda o de todas as seguintes.
-// Uso: node compiler/test/words.ts
+// Each word that the compiler knows, called with argument lists that are not its own, alone,
+// with new, with <u32> and as a method and field of several values. The compiler accepts or says what is wrong:
+// it never stops midway. The forms go together in one program, each in its own function.
+// Before that, the number of each constant of defs.ty that is a word (W_, L_, V_, KW_) or the type with the name of one (TY_)
+// has to be the place of that word in the list: a new word in the middle changes that of all the following ones.
+// Usage: node compiler/test/words.ts
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,11 +15,11 @@ const known = /"(i8 i16 [^"]*)"/.exec(definitions)![1]!.trim().split(" ");
 const plain = (text: string) => text.replace(/\W|_/g, "").toLowerCase();
 const KEYWORD = Number(/^export const KEYWORD: u64 = (\d+);/m.exec(definitions)![1]);
 const LAST_TYPE = known.indexOf("string") + 1;
-const OTHER: Record<string, string> = { W_ARRAY_TYPE: "Array", W_MAP_TYPE: "Map", W_SET_TYPE: "Set", L_TABLE: "#Map", V_TEXT: "#name" }; // têm outro nome
+const OTHER: Record<string, string> = { W_ARRAY_TYPE: "Array", W_MAP_TYPE: "Map", W_SET_TYPE: "Set", L_TABLE: "#Map", V_TEXT: "#name" }; // have another name
 let constants = 0;
 for (const [, kind, name, number] of definitions.matchAll(/^export const (W|L|V|KW|TY)_(\w+): u64 = (\d+);/gm)) {
   const at = Number(number) - (kind === "KW" ? KEYWORD : 0);
-  if (kind === "TY" && (at === 0 || at > LAST_TYPE)) continue; // sem uma palavra
+  if (kind === "TY" && (at === 0 || at > LAST_TYPE)) continue; // without one word
   constants++;
   const word = known[at - 1] ?? "nenhuma palavra";
   if (OTHER[`${kind}_${name}`] === word || plain(word) === plain(name!)) continue;
@@ -57,7 +57,7 @@ const search = (list: string[]): void => {
   search(list.slice(0, middle));
   search(list.slice(middle));
 };
-for (let i = 0; i < forms.length; i += 90) search(forms.slice(i, i + 90)); // menos que os 100 erros que são mostrados
+for (let i = 0; i < forms.length; i += 90) search(forms.slice(i, i + 90)); // fewer than the 100 errors that are shown
 rmSync(folder, { recursive: true });
 console.log(`${forms.length} formas de ${names.length} palavras, ${constants} constantes, ${failures} falhas`);
 process.exit(failures ? 1 : 0);

@@ -1,8 +1,8 @@
-// O índice e o tamanho que um D0001 mostra, em cada tipo de vetor e em `string`, com cada tipo de índice: em uma
-// leitura, uma gravação, um empréstimo, uma troca, em laços e quando o vetor muda de tamanho no meio do comando.
-// O teste calcula os dois números sozinho. Exige também a linha e a coluna, e a mesma saída inteira, com e sem o
-// otimizador. Não sorteia nada: são todas as combinações.
-// Uso: node compiler/test/bounds.ts [--compiler ARQUIVO] [--work PASTA]
+// The index and the length that a D0001 shows, in each type of array and in `string`, with each type of index: in a
+// read, a write, a borrow, a swap, in loops and when the array changes length in the middle of the statement.
+// The test computes both numbers on its own. It also demands the line and the column, and the same whole output, with and
+// without the optimizer. It draws nothing at random: these are all the combinations.
+// Usage: node compiler/test/bounds.ts [--compiler FILE] [--work DIR]
 import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -24,7 +24,7 @@ function run(command: string, args: string[], stdout: "pipe" | "ignore" = "pipe"
   });
 }
 
-// A saída de erros de cada chamada do programa, com o código dela no fim. No Linux, um só sh faz todas, que é mais rápido.
+// The index and the length of the check that fails with n elements and index i, or null if none fails.
 async function outputs(program: string, n: bigint, i: bigint, used: Shape[], most: bigint): Promise<string[]> {
   if (!windows) {
     const loop = `i=0; while [ $i -lt ${used.length} ]; do "$0" ${n} ${i} $i 2>&1 >/dev/null; echo "= $?"; i=$((i+1)); done`;
@@ -47,19 +47,19 @@ const elements: Record<string, { value: string; field: string }> = {
 const indexes = { u8: 8, u16: 16, u32: 32, u64: 64, usize: 64 } as const;
 type Index = keyof typeof indexes;
 
-// O índice e o tamanho da conferência que falha com n elementos e o índice i, ou null se nenhuma falha.
+// The index and the length of the check that fails with n elements and the index i, or null if none fails.
 type Fails = (n: bigint, i: bigint) => [index: bigint, length: bigint] | null;
 type Shape = { text: string; fails: Fails; only?: (kind: Kind, element: string) => boolean; when?: (n: bigint, i: bigint, most: bigint) => boolean };
 const at = (index: bigint, length: bigint): [bigint, bigint] | null => (index < length ? null : [index, length]);
-// O primeiro índice, dos que o laço visita, que passa do tamanho.
+// The first index, among those the loop visits, that goes past the length.
 const first = (from: bigint, to: bigint, step: bigint, n: bigint): [bigint, bigint] | null => {
   const reached = from >= n ? from : from + ((n - from + step - 1n) / step) * step;
   return from < to && reached < to ? [reached, n] : null;
 };
 const isWritten = (kind: Kind) => kind !== "string";
 const isGrowing = (kind: Kind) => kind === "T[]";
-const isShort = (_: bigint, i: bigint) => i < 250n; // para que o laço acabe, e a conta dele caiba no tipo
-// `§` marca o colchete que falha. E é o tipo dos elementos, I o do índice, V um valor e .F o campo de um struct.
+const isShort = (_: bigint, i: bigint) => i < 250n; // so that the loop ends, and its arithmetic fits in the type
+// `§` marks the bracket that fails. E is the type of the elements, I that of the index, V a value and .F the field of a struct.
 const shapes: Shape[] = [
   { text: "print(a§[i].F);", fails: (n, i) => at(i, n) },
   { text: "if (i === i) { hits = same(a§[i].F, W) ? 1 : 2; }", fails: (n, i) => at(i, n) },

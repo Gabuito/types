@@ -1,8 +1,8 @@
-// Anda por um programa da Types, uma instrução por vez, e em cada lugar pede ao RtlVirtualUnwind do Windows o caminho
-// de volta até o começo. O que ele responde tem de ser o que as chamadas deixaram: endereço de volta, rsp e
-// registradores. O Windows carrega o programa também neste processo, sem o executar, e é a tabela que ele mesmo achou ali
-// que se usa: sem ela, um `jmp` entre dois pedaços de uma rotina parece o fim dela. A pilha é uma cópia.
-// Uso: walk.exe programa.exe limite-de-instruções começo-das-funções-do-programa rotinas-que-encerram; escreve uma linha com as contagens. Compilado por walk.ts.
+// Walks through a Types program, one instruction at a time, and at each place asks Windows' RtlVirtualUnwind for the way
+// back to the start. What it answers has to be what the calls left: return address, rsp and
+// registers. Windows also loads the program in this process, without running it, and the table that it found there itself
+// is the one used: without it, a `jmp` between two pieces of a routine looks like its end. The stack is a copy.
+// Usage: walk.exe program.exe instruction-limit start-of-the-program-functions routines-that-end; writes one line with the counts. Compiled by walk.ts.
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,9 +18,9 @@ static RUNTIME_FUNCTION *entries;
 static DWORD entryCount;
 static BYTE *seen;
 static long steps, distinct, bad, frames;
-static DWORD ends[16]; // rotinas que encerram o processo: depois delas, os registradores de quem chamou não existem mais
+static DWORD ends[16]; // routines that end the process: after them, the registers of the caller no longer exist
 static int endCount, ending;
-static DWORD64 firstOfProgram; // onde as funções do programa começam, depois do runtime
+static DWORD64 firstOfProgram; // where the functions of the program start, after the runtime
 #define WINDOW 0x40000
 static BYTE stack[WINDOW + 64] __attribute__((aligned(16)));
 
@@ -109,7 +109,7 @@ int main(int count, char **values) {
       IMAGE_DATA_DIRECTORY table = nt->OptionalHeader.DataDirectory[3];
       entries = (void *)(image + table.VirtualAddress);
       entryCount = table.Size / sizeof *entries;
-      // para no começo do programa
+      // stops at the start of the program
       BYTE stop = 0xcc;
       DWORD64 at = base + nt->OptionalHeader.AddressOfEntryPoint;
       WriteProcessMemory(process, (void *)at, &stop, 1, NULL);
@@ -142,7 +142,7 @@ int main(int count, char **values) {
           }
           while (depth > 0 && c.Rsp > calls[depth - 1].place) depth--;
           isCall = 0;
-          if (c.Rip < base || c.Rip >= base + size) { // o sistema: até voltar
+          if (c.Rip < base || c.Rip >= base + size) { // the system: until it returns
             DWORD64 back = 0;
             ReadProcessMemory(process, (void *)c.Rsp, &back, 8, NULL);
             c.Dr0 = back;

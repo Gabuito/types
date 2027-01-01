@@ -1,11 +1,11 @@
-// Troca de funções com o programa rodando (types-4.md, seção 11 e critério 14).
-//   1. Casos: cada linha da seção 11, com o que o comando diz e o que o programa passa a fazer.
-//   2. Trocas sorteadas de várias funções durante as chamadas (--count): cada chamada tem uma só versão do começo ao
-//      fim, e toda chamada que começa depois da primeira com a versão nova já usa a nova.
-//   3. A memória: nenhuma vista do código pode ser escrita, nem o arquivo de onde ele veio.
-//   4. O tempo de uma troca em cem mil linhas (--speed).
-// Uso: node compiler/test/watch.ts [--seed N] [--count N] [--jobs N] [--only TEXTO] [--speed] [--compiler ARQUIVO] [--probe ARQUIVO] [--wine] [--collect]
-// No Windows real, --probe diz onde está o watch.c já compilado.
+// Swapping functions with the program running (types-4.md, section 11 and criterion 14).
+//   1. Cases: each row of section 11, with what the command says and what the program comes to do.
+//   2. Random swaps of several functions during the calls (--count): each call has a single version from start to
+//      end, and every call that starts after the first with the new version already uses the new one.
+//   3. The memory: no view of the code can be written, nor the file it came from.
+//   4. The time of a swap in a hundred thousand lines (--speed).
+// Usage: node compiler/test/watch.ts [--seed N] [--count N] [--jobs N] [--only TEXT] [--speed] [--compiler FILE] [--probe FILE] [--wine] [--collect]
+// On real Windows, --probe says where the already compiled watch.c is.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -28,13 +28,13 @@ const fail = (name: string, text: string) => {
   console.error(`FALHOU ${name}: ${text}`);
 };
 
-// ---------------------------------------------------------------- um programa e o comando que o acompanha
+// ---------------------------------------------------------------- a program and the command that follows it
 
-// Os nomes dos arquivos salvos e o que eles têm. null tira o arquivo.
+// The names of the saved files and what they have. null removes the file.
 type Files = Record<string, string | null>;
 
-// No Windows, um arquivo aberto não pode ser trocado por outro, e o comando abre cada um para ler o texto depois de uma
-// mudança: quem salva nesse instante tenta de novo, como fazem os editores. A conta vai na saída.
+// On Windows, an open file cannot be replaced by another, and the command opens each one to read the text after a
+// change: whoever saves at that instant tries again, as the editors do. The count goes in the output.
 let retries = 0;
 function replace(from: string, to: string): void {
   for (let left = 100; ; left--) {
@@ -48,13 +48,13 @@ function replace(from: string, to: string): void {
   }
 }
 
-// As linhas do programa começam com ">" e vão para a saída de erros, que não espera por um bloco cheio. As outras são do comando.
+// The lines of the program start with ">" and go to the error output, which does not wait for a full block. The others are the command's.
 class Session {
   readonly folder: string;
   readonly child: ChildProcess;
-  readonly said: string[] = []; // o que o comando disse e ninguém leu
-  readonly told: string[] = []; // o que o programa disse
-  readonly lines: string[] = []; // e o que escreveu na saída, só nos sorteados
+  readonly said: string[] = []; // what the command said and nobody read
+  readonly told: string[] = []; // what the program said
+  readonly lines: string[] = []; // and what it wrote on the output, only in the random ones
   exit: number | string | null = null;
   #rest = "";
   #wake = () => {};
@@ -83,8 +83,8 @@ class Session {
       this.#wake();
     });
   }
-  // Todos de uma vez, e nenhum pela metade: com a máquina ocupada, 20 ms podem passar no meio, e seriam duas mudanças, a
-  // primeira de um arquivo vazio. A medida do tempo grava direto, como a maioria dos editores.
+  // All at once, and none by halves: with the machine busy, 20 ms can go by in the middle, and they would be two changes, the
+  // first one of an empty file. The time measurement writes directly, like most editors.
   save(files: Files): void {
     const places = Object.entries(files).map(([path, text]) => [join(this.folder, path), text] as const);
     for (const [place, text] of places) {
@@ -107,13 +107,13 @@ class Session {
       });
     }
   }
-  // O que o comando diz de uma mudança: a primeira linha e as que vêm logo depois.
+  // What the command says of a change: the first line and those that come right after.
   async answer(): Promise<string> {
     await this.until(() => this.said.length > 0 || this.exit !== null, "o comando");
     await sleep(windows ? 80 : 25);
     return this.said.splice(0).join("\n");
   }
-  // Sem uma linha, só espera a resposta.
+  // Without a line, it only waits for the answer.
   async ask(line: string | null): Promise<string> {
     if (line !== null) this.child.stdin!.write(`${line}\n`);
     await this.until(() => this.told.length > 0 || this.exit !== null, `a resposta de "${line}"`);
@@ -131,14 +131,14 @@ process.on("exit", () => {
   rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
-// ---------------------------------------------------------------- casos
+// ---------------------------------------------------------------- cases
 
-// Um passo muda um texto por outro em um arquivo ("arquivo: antes => depois"), e o comando diz algo sem o tempo; ou
-// pergunta ao programa ("? linha") e espera a resposta; "! linha" não espera, e "?" espera depois.
+// A step replaces one text by another in a file ("file: before => after"), and the command says something without the time; or
+// it asks the program ("? line") and waits for the answer; "! line" does not wait, and "?" waits afterwards.
 type Step = [does: string | Files, gives: string | RegExp];
 interface Case { name: string; files: Files; steps: Step[]; args?: string[]; exit?: number }
 
-// O programa lê uma linha, e responde com o que as funções dele dão.
+// The program reads a line, and answers with what its functions give.
 const loop = (answer: string, before = "", head = "") => `${head}
 function next(): string | null {
   try {
@@ -444,7 +444,7 @@ const cases: Case[] = [
       ["? a", "5 5"],
       ["${f()} ${id(u32(5))} => ${f()}", /^replaced 1 function in N ms: main\nmain is running/],
       ["return id(u32(5)); => return 6;", replaced(1, "f")],
-      ["return x; => const y = x;\n  return y;", "no function changed"], // main ainda corre o texto antigo, e a instância também
+      ["return x; => const y = x;\n  return y;", "no function changed"], // main still runs the old text, and so does the instance
       ["? a", "6 5"],
       ["return 6; => return id(u32(7));", replaced(2, "f, id")],
       ["? a", "7 5"],
@@ -504,7 +504,7 @@ async function runCase(one: Case): Promise<void> {
       if (does === "?") got = (await session.ask(null)).replace(/^>/, "");
       else if (typeof does === "string" && does.startsWith("? ")) got = (await session.ask(does.slice(2))).replace(/^>/, "");
       else if (typeof does === "string" && does.startsWith("! ")) {
-        await sleep(500); // o programa já começou
+        await sleep(500); // the program has already started
         session.child.stdin!.write(`${does.slice(2)}\n`);
         await sleep(200);
         got = "";
@@ -514,7 +514,7 @@ async function runCase(one: Case): Promise<void> {
         if (typeof does !== "string") changes = does;
         else if (does !== "") {
           const [, path = "main.ty", text] = /^(?:([\w/]+\.ty): )?([^]*)$/.exec(does)!;
-          // O último " => " separa, menos quando o texto novo começa com "=>".
+          // The last " => " separates, except when the new text starts with "=>".
           const at = text!.startsWith("=> ") ? text!.indexOf(" => => ") : text!.indexOf(" => ");
           const [from, to] = [text!.slice(0, at), text!.slice(at + 4)];
           if (at < 0 || files[path]!.split(from).length !== 2) throw new Error(`o caso não diz o que mudar: ${does}`);
@@ -547,8 +547,8 @@ async function inParallel<T>(list: T[], jobs: number, work: (one: T) => Promise<
 
 // ---------------------------------------------------------------- trocas sorteadas
 
-// Cada função do programa tem a sua versão, o número da mudança que a escreveu por último, e a diz quando começa e quando
-// termina, por três textos diferentes no corpo. O que ela faz no meio é sorteado de novo a cada mudança.
+// Each function of the program has its version, the number of the change that last wrote it, and says it when it starts and when
+// it ends, through three different strings in the body. What it does in between is drawn again at each change.
 const FUNCTIONS = 14;
 interface Drawn { version: number; name: string; key: string; body: (version: number) => string; kind: "common" | "generic" | "maker" | "extra"; constant: number }
 
@@ -560,12 +560,12 @@ async function runDrawn(seed: number, count: number): Promise<void> {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) % n;
   };
-  const constants = [0, 0, 0]; // a versão que cada constante tem: muda todas as funções que a usam
+  const constants = [0, 0, 0]; // the version that each constant has: it changes all the functions that use it
   const functions: Drawn[] = [];
   let version = 0;
   let extras = 0;
 
-  // O corpo de uma função: só chama as que têm número maior, e desce um nível de d quando chama qualquer uma.
+  // The body of a function: it only calls those with a larger number, and goes down one level of d when it calls any.
   const drawBody = (index: number, isGeneric: boolean): string => {
     const lines: string[] = [];
     const call = () => {
@@ -643,14 +643,14 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
   const name = `sorteio ${seed}`;
   const session = new Session(name, program(), ["main.ty"]);
   running.add(session);
-  // O que cada mudança trocou: as versões de todas as funções, por mudança.
+  // What each change replaced: the versions of all the functions, by change.
   const versions: Map<string, number>[] = [];
   const known = () => new Map(functions.map((one) => [one.key, one.constant < 0 ? one.version : constants[one.constant]!]));
-  // E as instâncias da genérica que o texto de cada função usa, por mudança.
+  // And the instances of the generic one that the text of each function uses, by change.
   const used: Map<string, string[]>[] = [];
   const instances = () => new Map(functions.map((one) => [one.key, [...textOf(one).matchAll(/\bf3<(.+?)>(?=[(;])/g)].map((all) => all[1]!).filter((type) => type !== "T")]));
   try {
-    await session.until(() => session.lines.length > 20, "o programa", windows ? 180_000 : 10_000); // a saída vem em blocos, e lá sleep(1) leva 16 ms
+    await session.until(() => session.lines.length > 20, "o programa", windows ? 180_000 : 10_000); // the output comes in blocks, and there sleep(1) takes 16 ms
     versions.push(known());
     used.push(instances());
     for (let i = 0; i < count; i++) {
@@ -674,12 +674,12 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
         Object.assign(fresh, draw(functions.length - 1, "extra", fresh.name));
         added.push(fresh.name);
       }
-      // Uma função que usa uma constante diz o número dela, então ele também tem que ser novo. O dela mesma está em uma soma: sem
-      // ele, o sorteio poderia repetir o corpo que ela já tinha.
+      // A function that uses a constant says its number, so that has to be new too. That of the function is in a sum: without
+      // it, the random draw could repeat the body that it already had.
       session.save(program());
       const said = await session.answer();
       const [, names = ""] = /^replaced \d+ functions? in \d+ ms(?:: ([^;\n]*))?/.exec(said) ?? [];
-      // A genérica só conta nas instâncias que o programa tem: pode não ter nenhuma, ou voltar a ter uma antiga.
+      // The generic one only counts in the instances that the program has: it may have none, or come to have an old one again.
       const without = (list: string[]) => list.filter((one) => one !== "" && one !== "f3").sort().join();
       const expected = without([...changed].map((one) => one.name));
       if (!said.startsWith("replaced ") && !(said === "no function changed" && expected === "")) throw new Error(`mudança ${version}: ${said}`);
@@ -701,10 +701,10 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
 
 const drawn = { changes: 0, calls: 0, crossed: 0, old: 0, left: 0 };
 
-// O que o programa escreveu, em ordem: "+f v" quando uma chamada começa, "-f v" quando termina, "*f a b" quando um literal
-// guardado por f roda.
+// What the program wrote, in order: "+f v" when a call starts, "-f v" when it ends, "*f a b" when a literal
+// stored by f runs.
 function checkDrawn(lines: string[], versions: Map<string, number>[], used: Map<string, string[]>[]): void {
-  let now = 0; // a mudança mais nova que alguma chamada já mostrou
+  let now = 0; // the newest change that some call has already shown
   const open: [name: string, version: number, since: number][] = [];
   for (const [i, line] of lines.entries()) {
     const [, sign, name, first, second] = /^([+*-])(\w+) (\d+)(?: (\d+))?$/.exec(line) ?? [];
@@ -722,10 +722,10 @@ function checkDrawn(lines: string[], versions: Map<string, number>[], used: Map<
       continue;
     }
     drawn.calls++;
-    // A chamada tem que ser do texto de agora, ou de uma mudança que ninguém tinha visto ainda.
+    // The call has to be of the current text, or of a change that nobody had seen yet.
     if (versions[now]!.get(name!) !== version) {
       let next = versions.findIndex((all, at) => at > now && all.get(name!) === version);
-      // Uma instância que o texto novo não usa fica como estava (types-4.md), e quem já rodava com o texto antigo ainda a chama.
+      // An instance that the new text does not use stays as it was (types-4.md), and whoever was running the old text still calls it.
       const caller = open.at(-1);
       if (next < 0 && name === "f3" && caller !== undefined) {
         const last = (type: string, at: number) => used.findLastIndex((all, one) => one <= at && [...all.values()].some((types) => types.includes(type)));
@@ -743,17 +743,17 @@ function checkDrawn(lines: string[], versions: Map<string, number>[], used: Map<
 const isWanted = (name: string) => name.includes(options.only);
 await inParallel(cases.filter((one) => isWanted(one.name)), Number(options.jobs), runCase);
 const total = Number(options.count);
-const each = Math.min(total, 125); // mudanças de cada programa
+const each = Math.min(total, 125); // changes of each program
 const seeds = Array.from({ length: Math.ceil(total / each) }, (_, i) => Number(options.seed) * 1000 + i);
 if (isWanted("sorteio")) {
   await inParallel(seeds, Number(options.jobs), (seed) => runDrawn(seed, each));
   console.log(`${drawn.changes} mudanças sorteadas, ${drawn.calls} chamadas, ${drawn.crossed} atravessadas por uma mudança, ${drawn.old} usos de um literal antigo, ${drawn.left} de uma instância que o texto novo não usa`);
   if (failed === 0 && (drawn.crossed === 0 || drawn.old === 0)) fail("sorteio", "nenhuma chamada foi atravessada, ou nenhum literal ficou antigo");
 }
-// ---------------------------------------------------------------- a memória
+// ---------------------------------------------------------------- the memory
 
-// Depois de três trocas, o programa tem quatro pedaços de código, cada um com as suas constantes. Ninguém pode escrever
-// por nenhuma dessas vistas, nem pelo arquivo de onde ela veio.
+// After three swaps, the program has four pieces of code, each with its constants. Nobody can write
+// through any of these views, nor through the file it came from.
 async function runViews(): Promise<void> {
   const name = "vistas da memória";
   const probe = options.probe === undefined ? join(folder, `probe${exe}`) : resolve(options.probe);
@@ -778,7 +778,7 @@ async function runViews(): Promise<void> {
     running.delete(session);
   };
   try {
-    // Um programa encerrado à força, como nos outros casos, deixa arquivos na pasta temporária.
+    // A program ended by force, as in the other cases, leaves files in the temporary directory.
     const left = new Set(!windows ? [] : spawnSync(start[0]!, [...start.slice(1), "arquivos"], { encoding: "utf8", timeout: 30_000 }).stdout.split(/\r?\n/).map((line) => line.split(" ")[1]));
     const { lines, session } = await look([]);
     const all = lines.join("\n");
@@ -786,7 +786,7 @@ async function runViews(): Promise<void> {
     const files = lines.filter((line) => line.startsWith("file ") && !left.has(line.split(" ")[1]));
     if (lines.some((line) => line.startsWith("both "))) throw new Error(`código que pode ser escrito, ou que veio de outro lugar:\n${all}`);
     if (views.filter((line) => / x /.test(line)).length !== 4) throw new Error(`não são quatro pedaços de código:\n${all}`);
-    // A imagem que está rodando nem se abre. Os outros arquivos do Linux se abrem, mas estão selados.
+    // The image that is running does not even open. The other Linux files open, but are sealed.
     if (files.length < 3 || files.some((line) => / escreveu/.test(line)) || files.filter((line) => / recusou/.test(line)).length < 3) throw new Error(`o arquivo:\n${all}`);
     if (!windows) {
       if (views.some((line) => !line.endsWith(" recusou"))) throw new Error(`a memória:\n${all}`);
@@ -797,7 +797,7 @@ async function runViews(): Promise<void> {
     }
     if (await session.ask("a") !== ">3") throw new Error("o programa mudou");
     stop(session);
-    for (let i = 0; windows && i < views.length; i++) { // a escrita que é recusada termina o programa
+    for (let i = 0; windows && i < views.length; i++) { // the write that is refused ends the program
       const again = await look([String(i)]);
       if (!again.lines.at(-1)!.startsWith("recusou")) throw new Error(`a vista ${i}:\n${again.lines.join("\n")}`);
       stop(again.session);
@@ -809,13 +809,13 @@ async function runViews(): Promise<void> {
   }
 }
 
-// O processo que o comando começou.
+// The process that the command started.
 const programOf = (session: Session): number =>
   Number(readFileSync(`/proc/${session.child.pid}/task/${session.child.pid}/children`, "utf8").trim().split(" ")[0]);
 
-// ---------------------------------------------------------------- o tempo
+// ---------------------------------------------------------------- the time
 
-// Um projeto de cem mil linhas: da hora em que o arquivo é salvo até o programa usar o texto novo, em cem mudanças.
+// A project of a hundred thousand lines: from saving the file to the program using the new text, in a hundred changes.
 async function runSpeed(): Promise<void> {
   const name = "tempo";
   const place = join(folder, name);
@@ -858,7 +858,7 @@ async function runSpeed(): Promise<void> {
   running.delete(session);
 }
 
-// ---------------------------------------------------------------- o que não tem nada disso, e o fim
+// ---------------------------------------------------------------- what has none of this, and the end
 
 async function runRest(): Promise<void> {
   const name = "sem --watch, e o fim do comando";
@@ -868,7 +868,7 @@ async function runRest(): Promise<void> {
   try {
     const start = wine === null ? [compiler] : [...wine.prefix, wine.loader, compiler];
     const use = (...args: string[]) => spawnSync(start[0]!, [...start.slice(1), ...args], { cwd: session.folder, encoding: "latin1", timeout: 60_000 });
-    // Uma instrução do runtime da troca: os números de clone no Linux, e os de quem abre o código no Windows.
+    // An instruction of the swap runtime: the clone numbers on Linux, and those of whoever opens the code on Windows.
     const note = !windows ? "\xbf\x00\x0f\x05\x00" : "\xba\x00\x00\x00\xa0";
     if (!readFileSync(compiler, "latin1").includes(note)) throw new Error("o runtime mudou");
     if (use("build", "main.ty", "-o", `plain${exe}`).status !== 0) throw new Error("types build falhou");
@@ -877,7 +877,7 @@ async function runRest(): Promise<void> {
       if (use(...args).status !== 2) throw new Error(`${args.join(" ")} não é um erro de uso`);
     }
     if (await session.ask("a") !== ">1") throw new Error("o programa não respondeu");
-    if (!windows) { // o programa não fica sozinho
+    if (!windows) { // the program does not stay alone
       const id = programOf(session);
       session.child.kill("SIGKILL");
       await session.until(() => session.exit !== null, "o fim do comando");
@@ -892,8 +892,8 @@ async function runRest(): Promise<void> {
   running.delete(session);
 }
 
-// Com pouco espaço para o código novo, o fim dele chega depressa: a troca é recusada inteira, e o programa segue com o código
-// que já tinha, também depois de outra tentativa.
+// With little room for the new code, its end arrives fast: the swap is refused whole, and the program goes on with the code
+// that it already had, also after another attempt.
 async function runFull(): Promise<void> {
   const name = "espaço";
   const text = (n: number) => `function f(): u32 {\n  return ${n};\n}\nfunction g(): u32 {\n  return ${n + 5};\n}\n${loop("f()} ${g()")}`;
@@ -912,7 +912,7 @@ async function runFull(): Promise<void> {
     }
     if (last === 0) throw new Error("nenhuma mudança coube");
     if (await session.ask("a") !== `>${last} ${last + 5}`) throw new Error("depois da recusa, o programa mudou");
-    session.save({ "main.ty": `${text(9)}+` }); // e o comando também segue
+    session.save({ "main.ty": `${text(9)}+` }); // and the command goes on too
     if (!(await session.answer()).includes("T0")) throw new Error("depois da recusa, um erro não foi mostrado");
     await session.end();
     if (session.exit !== 0) throw new Error(`fim ${session.exit}`);
@@ -925,14 +925,14 @@ async function runFull(): Promise<void> {
   running.delete(session);
 }
 
-// O mesmo com a lista das chamadas em andamento, que tem um lugar para cada função que o programa já teve.
+// The same with the list of the calls in progress, which has a place for each function that the program has ever had.
 async function runMany(): Promise<void> {
   const name = "muitas funções";
   const text = (n: number) => `${Array.from({ length: 4 }, (_, i) => `function new${n}x${i}(): u32 {\n  return ${n};\n}\n`).join("")}function f(): u32 {\n  return new${n}x0() + new${n}x1() + new${n}x2() + new${n}x3();\n}\n${loop("f()")}`;
   const session = new Session(name, { "main.ty": text(0) }, ["main.ty", "--internal-small"]);
   running.add(session);
   try {
-    if (await session.ask("a") !== ">0") throw new Error("o programa não respondeu"); // antes disso, uma mudança seria só o primeiro texto
+    if (await session.ask("a") !== ">0") throw new Error("o programa não respondeu"); // before that, a change would be just the first text
     let last = 0;
     for (let n = 1; ; n++) {
       if (n > 10) throw new Error("a lista não acabou");
@@ -956,7 +956,7 @@ async function runMany(): Promise<void> {
   running.delete(session);
 }
 
-// Um arquivo salvo enquanto o comando ainda lê os outros, antes de o programa começar: o programa fica com o texto novo.
+// A file saved while the command still reads the others, before the program starts: the program gets the new text.
 async function runEarly(): Promise<void> {
   const name = "salvo durante a leitura";
   const files: Files = {};
@@ -985,8 +985,8 @@ async function runEarly(): Promise<void> {
   }
 }
 
-// Enquanto nada muda, o comando não abre os arquivos: trocar um por outro, com calma, nunca é recusado. Só o Windows de
-// verdade recusa. Antes do conserto, eram 6 em 80.
+// While nothing changes, the command does not open the files: replacing one by another, calmly, is never refused. Only real
+// Windows refuses. Before the fix, it was 6 in 80.
 async function runReplaced(): Promise<void> {
   const name = "salvo por troca de arquivo";
   const text = (n: number) => `function f(): u32 {\n  return ${n};\n}\n${loop("f()")}`;
@@ -998,7 +998,7 @@ async function runReplaced(): Promise<void> {
     for (let n = 1; n <= 100; n++) {
       await sleep(200);
       writeFileSync(`${main}.new`, text(n));
-      // O sleep do sistema acorda junto com o do comando: sem esta espera, a troca cairia sempre no mesmo ponto da volta dele.
+      // The system's sleep wakes up with the command's: without this wait, the swap would always fall at the same point of its round.
       for (const end = performance.now() + n * 7 % 20; performance.now() < end;);
       renameSync(`${main}.new`, main);
       const said = await session.answer();

@@ -1,5 +1,5 @@
-// A primeira linha da entrada é o padrão; as outras são o texto.
-// `^` prende ao começo, `$` ao fim, `.` vale um byte qualquer e `x*` repete o que vem antes.
+// The first line of the input is the pattern; the others are the text.
+// `^` anchors to the start, `$` to the end, `.` stands for any byte and `x*` repeats what comes before.
 function matchesHere(pattern: string, p: usize, text: string, t: usize): boolean {
   if (p === pattern.length) {
     return true;
@@ -46,7 +46,7 @@ function sample(): string {
   return lines.join("\n");
 }
 
-// 1: nada encontrado; 2: a entrada não pôde ser lida
+// 1: nothing found; 2: the input could not be read
 export function main(): 0 | 1 | 2 uses io.in, io.out {
   try {
     const input = try readAll();

@@ -21,7 +21,7 @@ function dot(a: Vector, b: Vector): number {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// Soma a target um vetor vezes um número.
+// Adds to target a vector times a number.
 function addScaled(target: Vector, a: Vector, by: number): void {
   target.x += a.x * by;
   target.y += a.y * by;
@@ -71,7 +71,7 @@ const bodies = [
   planet({ x: 12.8943695621391310, y: -15.1111514016986312, z: -0.223307578892655734 }, { x: 0.00296460137564761618, y: 0.00237847173959480950, z: -0.0000296589568540237556 }, 0.0000436624404335156298),
   planet({ x: 15.3796971148509165, y: -25.9193146099879641, z: 0.179258772950371181 }, { x: 0.00268067772490389322, y: 0.00162824170038242295, z: -0.0000951592254519715870 }, 0.0000515138902046611451),
 ];
-for (let i = 1; i < bodies.length; i++) { // o conjunto fica parado
+for (let i = 1; i < bodies.length; i++) { // the system as a whole stays still
   addScaled(bodies[0]!.speed, bodies[i]!.speed, -(bodies[i]!.mass / bodies[0]!.mass));
 }
 console.log(energy(bodies).toFixed(9));

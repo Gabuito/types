@@ -1,7 +1,7 @@
-// Confere a função de hash do runtime com os 64 vetores publicados pelos autores da SipHash
-// (vectors_sip64, do repositório de referência): chave 00 01 ... 0f, e o texto de número n com os
-// n bytes 00 01 ... Confere também que o segredo é sorteado uma vez só.
-// Uso: hash runtime.bin. hash.ts passa os números de layout.inc.
+// Checks the hash function of the runtime with the 64 vectors published by the authors of SipHash
+// (vectors_sip64, from the reference repository): key 00 01 ... 0f, and text number n with the
+// n bytes 00 01 ... It also checks that the secret is drawn only once.
+// Usage: hash runtime.bin. hash.ts passes the numbers of layout.inc.
 #include <stdint.h>
 #include <stdio.h>
 #ifdef _WIN32
@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
 #else
   unsigned char *region = mmap(0, DATA_SIZE + size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 #endif
-  // Constantes, dados e código: o arquivo tem o primeiro e o último.
+  // Constants, data and code: the file has the first and the last.
   if (fread(region, 1, CONST_SIZE, file) != CONST_SIZE) return 2;
   unsigned char *text = region + CONST_SIZE + DATA_SIZE;
   if (fread(text, 1, size - CONST_SIZE, file) != (size_t)size - CONST_SIZE) return 2;
@@ -64,11 +64,11 @@ int main(int argc, char **argv) {
 
   static Text t;
   int failures = 0;
-  // sorteado na primeira vez, e o mesmo depois
+  // drawn the first time, and the same afterwards
   u64 first = enter(HASH_NUMBER, 42), v0 = secret[0];
   if (v0 == 0 || enter(HASH_NUMBER, 42) != first || secret[0] != v0) printf("FALHOU: segredo\n"), failures++;
   secret[0] = 0;
-  *(u64 *)(region + CONST_SIZE + D_DRAWING) = 0; // como se ninguém o tivesse sorteado ainda
+  *(u64 *)(region + CONST_SIZE + D_DRAWING) = 0; // as if nobody had drawn it yet
   t.length = 3;
   u64 second = enter(HASH_TEXT, (u64)&t);
   if (secret[0] == 0 || secret[0] == v0 || enter(HASH_TEXT, (u64)&t) != second) printf("FALHOU: outro segredo\n"), failures++;
@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
   secret[2] = k0 ^ 0x6c7967656e657261;
   secret[3] = k1 ^ 0x7465646279746573;
   for (int n = 0; n < 64; n++) {
-    for (int i = 0; i < 64; i++) t.bytes[i] = i < n ? i : 0xee; // o que vem depois não conta
+    for (int i = 0; i < 64; i++) t.bytes[i] = i < n ? i : 0xee; // what comes after does not count
     t.length = n;
     u64 found = enter(HASH_TEXT, (u64)&t);
     if (found != vectors[n]) printf("FALHOU: %d bytes, %016llx\n", n, (unsigned long long)found), failures++;

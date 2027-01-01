@@ -1,17 +1,17 @@
-// O resultado certo de exp, log, sin, cos e pow, com inteiros do tamanho que for preciso. Não tem nada em comum com
-// compiler/lib/math.ty: nem as contas, nem as tabelas. Um número é um BigInt em unidades de 2^-p; a conta é refeita com
-// o dobro de p enquanto o erro dela puder mudar o arredondamento. Só um resultado exato, ou no meio de dois números,
-// nunca se decide: com 4.000 algarismos iguais, ele é dado como exato.
+// The right result of exp, log, sin, cos and pow, with integers of whatever size is needed. It has nothing in common with
+// compiler/lib/math.ty: neither the arithmetic nor the tables. A number is a BigInt in units of 2^-p; the computation is
+// redone with twice p while its error can change the rounding. Only an exact result, or one at the midpoint of two numbers,
+// is never decided: with 4,000 equal digits, it is taken as exact.
 const view = new DataView(new ArrayBuffer(8));
 export const bitsOf = (x: number): bigint => { view.setFloat64(0, x); return view.getBigUint64(0); };
 export const fromBits = (bits: bigint): number => { view.setBigUint64(0, bits); return view.getFloat64(0); };
 export const NAMES = ["exp", "log", "sin", "cos", "pow"] as const;
 export type Name = (typeof NAMES)[number];
 
-const SLACK = 40n; // o erro de cada resultado é muito menor que 2^40 unidades
+const SLACK = 40n; // the error of each result is much smaller than 2^40 units
 const LAST = 4096;
 
-// |x| = m * 2^e, com m ímpar
+// |x| = m * 2^e, with m odd
 function parts(x: number): [m: bigint, e: number] {
   const bits = bitsOf(x), field = Number(bits >> 52n & 0x7ffn), rest = bits & 0xfffffffffffffn;
   let m = field === 0 ? rest : rest | 1n << 52n, e = Math.max(field, 1) - 1075;
@@ -29,7 +29,7 @@ const kept = (name: string, p: number, make: () => bigint) => {
   if (found === undefined) cache.set(key, found = make());
   return found;
 };
-// a soma de ±1/((2i+1) n^(2i+1))
+// the sum of ±1/((2i+1) n^(2i+1))
 function inverse(n: bigint, p: number, alternate: boolean): bigint {
   let term = (1n << BigInt(p)) / n, sum = 0n;
   for (let i = 1n; term !== 0n; i += 2n) { sum += (alternate && i % 4n === 3n ? -term : term) / i; term /= n * n; }
@@ -38,7 +38,7 @@ function inverse(n: bigint, p: number, alternate: boolean): bigint {
 const pi = (p: number) => kept("pi", p, () => 4n * (12n * inverse(18n, p, true) + 8n * inverse(57n, p, true) - 5n * inverse(239n, p, true)));
 const ln2 = (p: number) => kept("ln2", p, () => 14n * inverse(31n, p, false) + 10n * inverse(49n, p, false) + 6n * inverse(161n, p, false));
 
-// e^y, com y em unidades de 2^-p: o resultado é v * 2^(k-p), com v entre 0,7 e 1,5
+// e^y, with y in units of 2^-p: the result is v * 2^(k-p), with v between 0.7 and 1.5
 function power(y: bigint, p: number): [v: bigint, k: number] {
   const P = BigInt(p), one = 1n << P, l = ln2(p);
   let k = y / l;
@@ -54,13 +54,13 @@ function power(y: bigint, p: number): [v: bigint, k: number] {
   for (let i = 0; i < 6; i++) v = v * v >> P;
   return [v, Number(k)];
 }
-// log(x), em unidades de 2^-p, com p - 100 algarismos certos ou mais
+// log(x), in units of 2^-p, with p - 100 right digits or more
 function logarithm(x: number, p: number): bigint {
   const P = BigInt(p), one = 1n << P, [m, e] = parts(x), n = lengthOf(m);
-  // x = m / 2^(n-1) * 2^k, entre 0,7 e 1,42; log(z) = 2 atanh((z-1)/(z+1)), com raízes antes para a série ser curta
+  // x = m / 2^(n-1) * 2^k, between 0.7 and 1.42; log(z) = 2 atanh((z-1)/(z+1)), with roots first so that the series is short
   let k = e + n - 1, z = shifted(m, p - n + 1);
   if (z * 10n > one * 14n) { z = shifted(m, p - n); k++; }
-  if (k === 0 && (z - one) * (z - one) < one) return z - one; // só no começo da precisão, que dobra
+  if (k === 0 && (z - one) * (z - one) < one) return z - one; // only at the start of the precision, which doubles
   const close = z > one * 63n / 64n && z < one * 65n / 64n;
   let turns = 0n;
   if (!close) for (; turns < 6n; turns++) z = root(z << P);
@@ -73,10 +73,10 @@ function root(v: bigint): bigint {
   let x = 1n << BigInt((lengthOf(v) + 1) >> 1);
   for (;;) { const next = (x + v / x) >> 1n; if (next >= x) return x; x = next; }
 }
-// sin ou cos, em unidades de 2^-p
+// sin or cos, in units of 2^-p
 function turn(x: number, p: number, quarter: bigint): bigint {
   const [m, e] = parts(x), more = Math.max(e + 60, 0), P = BigInt(p), one = 1n << P;
-  const wide = shifted(m, e + p + more), half = pi(p + more) >> 1n; // em unidades de 2^-(p+more), exato se e + p + more >= 0
+  const wide = shifted(m, e + p + more), half = pi(p + more) >> 1n; // in units of 2^-(p+more), exact if e + p + more >= 0
   let n = wide / half;
   let r = (wide - n * half) >> BigInt(more);
   n += quarter;
@@ -90,11 +90,11 @@ function turn(x: number, p: number, quarter: bigint): bigint {
   return (n & 2n) === 0n ? sum : -sum;
 }
 
-// v * 2^k, com erro menor que 2^SLACK unidades de v, para o mais perto. null: não dá para saber
+// v * 2^k, with an error smaller than 2^SLACK units of v, to nearest. null: there is no way to know
 function rounded(v: bigint, k: number, single: boolean, exact: boolean): bigint | null {
   const sign = v < 0n, a = sign ? -v : v, n = lengthOf(a), width = single ? 24 : 53, least = single ? -149 : -1074;
   if (n < Number(SLACK) + width + 8 && !exact) return null;
-  const last = Math.max(n + k - width, least), drop = last - k; // o resultado é múltiplo de 2^last
+  const last = Math.max(n + k - width, least), drop = last - k; // the result is a multiple of 2^last
   let q: bigint;
   if (drop <= 0) q = a << BigInt(-drop);
   else {
@@ -108,17 +108,17 @@ function rounded(v: bigint, k: number, single: boolean, exact: boolean): bigint 
   }
   const top = single ? 128 : 1024;
   const infinite = q !== 0n && lengthOf(q) + last > top;
-  // q tem até 53 algarismos: a conta com o expoente é exata, em duas partes para não passar dos limites
+  // q has up to 53 digits: the computation with the exponent is exact, in two parts so as not to go past the limits
   const value = infinite ? Infinity : Number(q) * 2 ** Math.max(last, -1000) * 2 ** Math.min(last + 1000, 0);
   return bitsOf(sign ? -value : value);
 }
 
 const NAN = 0x7ff8000000000000n | 1n << 63n;
-// Os bits do f64 com o resultado; em f32, os do f64 igual a ele. x e y têm que ser do tipo.
+// The bits of the f64 with the result; for f32, those of the f64 equal to it. x and y have to be of the type.
 export function reference(name: Name, x: number, y: number, single: boolean): bigint {
   if (name === "pow") {
     if (y === 0) return bitsOf(1);
-    const js = x ** y; // para o que não é um número comum, a norma é o JavaScript
+    const js = x ** y; // for what is not a common number, the specification is JavaScript
     if (Number.isNaN(js)) return NAN;
     if (!Number.isFinite(x) || !Number.isFinite(y) || x === 0 || Math.abs(x) === 1) return bitsOf(js);
   } else {
@@ -128,7 +128,7 @@ export function reference(name: Name, x: number, y: number, single: boolean): bi
     if (x === Infinity || (name === "log" && x === 1) || (name === "sin" && x === 0)) return bitsOf(name === "log" && x === 1 ? 0 : x);
     if (x === 0) return bitsOf(1);
   }
-  // Longe dos limites, só para não fazer contas enormes: o resultado passa do maior número, ou da metade do menor.
+  // Far from the limits, only to avoid huge computations: the result goes past the largest number, or below half the smallest.
   const size = name === "exp" ? x : name === "pow" ? y * Math.log(Math.abs(x)) : 0;
   const negative = name === "pow" && x < 0 && Math.abs(y) < 2 ** 53 && Math.abs(y % 2) === 1;
   if (size > 800) return bitsOf(negative ? -Infinity : Infinity);
@@ -140,10 +140,10 @@ export function reference(name: Name, x: number, y: number, single: boolean): bi
   }
 }
 
-// O resultado exato é v * 2^k, com um erro menor que 2^SLACK unidades de v e p algarismos ou mais. Em pow, x é positivo.
+// The exact result is v * 2^k, with an error smaller than 2^SLACK units of v and p digits or more. In pow, x is positive.
 export function unrounded(name: Name, x: number, y: number, p: number): [v: bigint, k: number] {
   if (name === "log" || name === "sin" || name === "cos") {
-    // Um argumento pequeno precisa de mais algarismos depois da vírgula.
+    // A small argument needs more digits after the point.
     const [m, e] = parts(x), q = p + (name === "log" ? 64 : Math.max(-(e + lengthOf(m)), 0) * 3);
     if (name === "log") return [logarithm(x, q), -q];
     const v = turn(x, q, name === "cos" ? 1n : 0n);
@@ -153,5 +153,5 @@ export function unrounded(name: Name, x: number, y: number, p: number): [v: bigi
   if (extra > 1100) throw new Error("fora do alcance");
   const q = p + extra + 64, wide = shifted(name === "exp" ? m << BigInt(q) : m * logarithm(Math.abs(x), q), e);
   const [v, k] = power(base < 0 ? -wide : wide, q);
-  return [v >> BigInt(q - p), k - p]; // o erro cresce com y: os algarismos a mais saem
+  return [v >> BigInt(q - p), k - p]; // the error grows with y: the extra digits leave
 }

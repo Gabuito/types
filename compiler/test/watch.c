@@ -1,12 +1,12 @@
-// Para watch.ts: as vistas do código de um programa que troca funções, e o que acontece ao escrever por cada uma e pelo
-// arquivo de onde ela veio. Uma linha por vista: "view INÍCIO FIM x|- escreveu|recusou", e uma por arquivo.
+// For watch.ts: the views of the code of a program that swaps functions, and what happens on writing through each one and
+// through the file it came from. One line per view: "view START END x|- escreveu|recusou", and one per file.
 #ifdef _WIN32
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-// O programa é o processo que um types.exe começou.
+// The program is the process that a types.exe started.
 static DWORD find_program(void) {
   static PROCESSENTRY32 all[4096];
   HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -22,7 +22,7 @@ static DWORD find_program(void) {
   return 0;
 }
 
-// Uma thread do programa escreve aqui. Diz se algo mudou.
+// A thread of the program writes here. Says whether something changed.
 static int changes(HANDLE process, void *place) {
   char before[8], after[8];
   SIZE_T got = 0;
@@ -33,7 +33,7 @@ static int changes(HANDLE process, void *place) {
   return ReadProcessMemory(process, place, after, 8, &got) && memcmp(before, after, 8) != 0;
 }
 
-// Tenta abrir para escrever cada arquivo com o nome dos que o compilador faz.
+// Tries to open for writing each file with the name of those that the compiler makes.
 void try_files(void) {
   char folder[600], path[1200];
   WIN32_FIND_DATAA found;
@@ -48,8 +48,8 @@ void try_files(void) {
   }
 }
 
-// Com um número, o próprio programa escreve nessa vista, em outra thread: GetSystemTimeAsFileTime escreve 8 bytes onde
-// lhe dizem. WriteProcessMemory não serve, porque muda a proteção antes. Com "arquivos", só olha os arquivos.
+// With a number, the program itself writes in that view, in another thread: GetSystemTimeAsFileTime writes 8 bytes where
+// it is told. WriteProcessMemory will not do, as it changes the protection first. With "arquivos", only looks at the files.
 int main(int count, char **words) {
   if (count > 1 && !strcmp(words[1], "arquivos")) return try_files(), 0;
   DWORD id = find_program();
@@ -62,7 +62,7 @@ int main(int count, char **words) {
     if (about.State != MEM_COMMIT) continue;
     int runs = (about.Protect & 0xf0) != 0;
     if ((about.Protect & 0xc0) != 0) printf("both %p\n", about.BaseAddress);
-    if (first == 0 && runs) { // o programa é o que está no menor endereço dos executáveis de 64 bits
+    if (first == 0 && runs) { // the program is the one at the lowest address among the 64-bit executables
       IMAGE_DOS_HEADER head;
       SIZE_T got;
       if (about.Type != MEM_IMAGE || !ReadProcessMemory(process, about.AllocationBase, &head, sizeof head, &got) || head.e_magic != 0x5a4d) continue;
@@ -105,13 +105,13 @@ int main(int count, char **words) {
     sscanf(line, "%lx-%lx %7s %lx %x:%x %lu %599[^\n]", &start, &end, how, &offset, &major, &minor, &node, name);
     if (how[1] == 'w' && how[2] == 'x') printf("both %lx\n", start);
     if (strstr(name, "memfd:") == 0) {
-      if (how[2] == 'x' && name[0] != '[') printf("both %lx %s\n", start, name); // código que não veio de um arquivo do comando
+      if (how[2] == 'x' && name[0] != '[') printf("both %lx %s\n", start, name); // code that did not come from a file of the command
       continue;
     }
     char byte = 0;
     struct iovec here = { &byte, 1 }, there = { (void *)start, 1 };
     process_vm_readv(id, &here, 1, &there, 1, 0);
-    // Ao contrário de /proc/N/mem, respeita a proteção de cada vista.
+    // Unlike /proc/N/mem, it respects the protection of each view.
     int wrote = process_vm_writev(id, &here, 1, &there, 1, 0) == 1;
     printf("view %lx %lx %c %s\n", start, end, how[2], wrote ? "escreveu" : "recusou");
     snprintf(path, sizeof path, "/proc/%d/map_files/%lx-%lx", id, start, end);

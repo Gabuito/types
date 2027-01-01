@@ -1,7 +1,7 @@
-// Uma função genérica não pode custar mais que a escrita à mão para um tipo: em cada uma das 100 de
-// generics.txt, o número de instruções das duas difere em até 3%. As instruções são contadas pelo
-// cachegrind, só no Linux; as da preparação dos dados não contam, para não esconder a diferença.
-// Uso: node compiler/test/generics.ts [--show]
+// A generic function may not cost more than the one written by hand for a type: in each of the 100 of
+// generics.txt, the number of instructions of the two differs by at most 3%. The instructions are counted by
+// cachegrind, only on Linux; those that prepare the data do not count, so as not to hide the difference.
+// Usage: node compiler/test/generics.ts [--show]
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ const cases = readFileSync(join(import.meta.dirname, "generics.txt"), "utf8").sp
   const rename = (text: string) => [functionName, ...kinds].reduce((all, name) => all.replace(new RegExp(`\\b${name}\\b(?=[<(])`, "g"), `${name}${at}`), text);
   return { name: functionName, types: types.split(", ").map((type) => type.split("=") as [string, string]), code: rename(code), use: rename(use), kinds: kinds.map((kind) => `${kind}${at}`), at };
 });
-// A escrita à mão: sem os parâmetros de tipo, com o tipo concreto no lugar de cada um.
+// The one written by hand: without the type parameters, with the concrete type in place of each.
 function byHand(text: string, item: (typeof cases)[number]): string {
   let made = text.replace(/function (\w+)<[^(]*>\(/g, "function $1(");
   for (const kind of item.kinds) made = made.replace(new RegExp(`\\b${kind}<[^<>]*>`, "g"), kind);
@@ -78,7 +78,7 @@ const waiting = [...cases];
 let worst = { name: "", ratio: 1 };
 await Promise.all([0, 1, 2, 3].map(async () => {
   for (let item = waiting.shift(); item; item = waiting.shift()) {
-    // O segredo sorteado muda o custo das buscas em Map e Set de um processo para outro: neles vale a média.
+    // The random secret changes the cost of Map and Set lookups from one process to another: for them, the average counts.
     const samples = /\b(Map|Set)</.test(item.code) ? 24 : 1;
     const totals = [0, 0];
     const outputs = ["", ""];

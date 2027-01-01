@@ -1,5 +1,5 @@
-// Índice espacial para qualquer tipo de item: uma árvore k-d, que divide os itens ao meio, em um nível
-// por x e no seguinte por y. O índice só sabe de um item onde ele está, pela função recebida.
+// Spatial index for any type of item: a k-d tree, which splits the items in half, by x at one level
+// and by y at the next. The index only knows where an item is, through the function it receives.
 interface Point {
   readonly x: f64;
   readonly y: f64;
@@ -29,7 +29,7 @@ interface Placed<T> {
 
 interface Found<T> {
   readonly item: T;
-  readonly distance: f64; // ao quadrado
+  readonly distance: f64; // squared
 }
 
 function newIndex<T>(items: readonly T[], placeOf: (item: T) => Point): Index<T> {
@@ -77,7 +77,7 @@ function within<T>(index: Index<T>, area: Area): T[] {
   return found;
 }
 
-// Os mais próximos, do mais perto para o mais longe. Só entra em uma metade se ela ainda pode ter um.
+// The closest ones, from the nearest to the farthest. It only enters a half if that can still have one.
 function nearest<T>(index: Index<T>, to: Point, count: usize): T[] {
   const best: Found<T>[] = [];
   search(ref best, index.root, to, Math.min(count, index.size), true);
@@ -113,7 +113,7 @@ function keep<T>(ref best: Found<T>[], found: Found<T>, count: usize): void {
   best[at] = found;
 }
 
-// ---------------------------------------------------------------- para medir
+// ---------------------------------------------------------------- to measure
 
 interface Bus {
   readonly line: u32;
@@ -174,7 +174,7 @@ function measure(): void uses io.out {
   print(`${lines} ${letters} ${inside} ${waiting}`);
 }
 
-// ---------------------------------------------------------------- da entrada
+// ---------------------------------------------------------------- of the input
 
 interface Named {
   readonly name: string;
@@ -213,7 +213,7 @@ function answer(words: readonly string[], ref items: Named[]): string {
   return `${items.length}`;
 }
 
-// 2: a entrada não pôde ser lida
+// 2: the input could not be read
 export function main(): 0 | 2 uses io.in, io.out {
   try {
     const text = try readAll();

@@ -1,11 +1,11 @@
-// Programas de vários arquivos, com ou sem types.json, de modules.txt. Um caso tem arquivos, cada
-// um depois de uma linha "//// caminho", e o que se espera, depois de "--- ": código de saída e
-// saída, ou um erro. O erro fica em § e traz a mensagem, a outra posição e a correção, se houver:
-// aplicada, ela faz o programa ser aceito, ou dá o erro que a última linha diz. Uma linha "$ " no
-// começo do caso é o comando, sem o qual vale `run` do main.ty, ou da pasta, se há types.json.
-// Depois, confere atalhos do sistema, que o caminho da máquina não entra no binário, e que arquivos
-// estragados ao acaso nunca derrubam o compilador.
-// Uso: node compiler/test/modules.ts [--wine] [--show] [--seed N] [--count N]
+// Programs of several files, with or without types.json, from modules.txt. A case has files, each
+// one after a line "//// path", and what is expected, after "--- ": exit code and
+// output, or an error. The error is at § and brings the message, the other position and the fix, if any:
+// once applied, it makes the program accepted, or gives the error that the last line says. A line "$ " at the
+// start of the case is the command, without which `run` of main.ty applies, or of the directory, if there is types.json.
+// Then it checks system links, that the path of the machine does not go into the binary, and that files
+// damaged at random never crash the compiler.
+// Usage: node compiler/test/modules.ts [--wine] [--show] [--seed N] [--count N]
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { run } from "../../tools/lib/process.ts";
 import { applyFix, compiler, exe, windows, wine, workFolder, type Report } from "./system.ts";
 
 const folder = workFolder("modules");
-const show = process.argv.includes("--show"); // escreve o que o compilador disse, para um caso novo
+const show = process.argv.includes("--show"); // writes what the compiler said, for a new case
 const launch = (args: string[], cwd: string) => run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, ...args], "", { cwd, timeoutMs: 60_000 });
 let failures = 0;
 const everyFile: Map<string, string>[] = [];
@@ -65,7 +65,7 @@ for (const [number, text] of cases.entries()) {
     const command = head!.startsWith("$ ") ? head!.slice(2).trim().split(" ") : ["run", ...main];
     const result = launch(command, at);
     actual = `${result.exit ?? result.failure}\n${result.stdout}${result.stderr}`.trimEnd();
-    actual = actual.replace(/^( {2}\.\.\.) \d{4,} (more calls)$/m, "$1 MANY $2"); // depende do tamanho da pilha
+    actual = actual.replace(/^( {2}\.\.\.) \d{4,} (more calls)$/m, "$1 MANY $2"); // depends on the size of the stack
   }
   if (show) console.log(`=== ${title}\n${actual}\n`);
   else if (actual !== expected) {
@@ -83,7 +83,7 @@ const outcome = (args: string[], cwd: string) => {
   return `${exit ?? failure} ${stdout}${stderr}`;
 };
 
-// O caminho da máquina não entra no binário, e o mesmo programa em outra pasta dá os mesmos bytes.
+// The path of the machine does not go into the binary, and the same program in another directory gives the same bytes.
 const program = new Map([
   ["types.json", '{ "name": "loja", "version": "0.1.0", "main": "src/main.ty", "effects": ["io.out"] }'],
   ["src/main.ty", 'import { a } from "./lib/a.ty";\nimport { b } from "./b.ty";\nexport function main(): void uses io.out { print(a() + b()); }\n'],
@@ -100,7 +100,7 @@ const binaries = ["uma-pasta", "outra-pasta-com-nome-maior"].map((name) => {
 expect("mesmos bytes em outra pasta", binaries[0]!.equals(binaries[1]!), true);
 expect("a pasta no binário", binaries[1]!.includes("outra-pasta"), false);
 
-// Um atalho leva ao mesmo módulo, e a mensagem mostra o arquivo de verdade.
+// A link leads to the same module, and the message shows the real file.
 if (!windows) {
   const at = join(folder, "uma-pasta");
   symlinkSync("lib", join(at, "src/shortcut"));
@@ -120,7 +120,7 @@ if (!windows) {
   expect("atalho para fora do projeto", outcome(["check"], at), '1 src/b.ty:1:19: T0204 module_not_found: `./outside/n.ty` is outside of the folder of `types.json`\n');
 }
 
-// A saída não apaga o que o compilador leu, seja qual for o caminho até lá.
+// The output does not erase what the compiler read, whatever the path to it.
 {
   const at = join(folder, "saída");
   write(at, program);
@@ -139,25 +139,25 @@ if (!windows) {
     expect(`build -o ${output.replace(at, "PROJETO")}`, outcome(["build", "-o", output], at), /\.(ty|json)$/i.test(output) ? named : "2 types: the output cannot be one of the files of the program\n");
     for (const name of files) expect(`${name} depois de build -o ${output.replace(at, "PROJETO")}`, readFileSync(join(at, name), "utf8"), program.get(name));
   }
-  // Nem o que outro programa pode ler, exista ou não. O Windows abre `b.ty` também por estes nomes.
+  // Nor what another program can read, whether it exists or not. Windows also opens `b.ty` by these names.
   for (const output of ["src/unused.ty", "src/UNUSED.Ty", "src/types.json", ...(windows ? ["src/b.ty.", "src/b.ty ", "src/b.ty::$DATA"] : [])]) expect(`build -o ${output}`, outcome(["build", "-o", output], at), named);
   writeFileSync(join(at, "src/notes.txt"), "um arquivo que não é de um programa\n");
   expect("build -o em outro arquivo", outcome(["build", "-o", "src/notes.txt"], at), "0 ");
 }
 
-// Um `..` não passa da raiz do disco, e o caminho certo a partir dela leva ao arquivo.
+// A `..` does not go past the root of the disk, and the right path from it leads to the file.
 {
   const at = join(folder, "raiz");
   const path = `${"../".repeat(40)}${at.replaceAll("\\", "/").replace(/^(?:[A-Za-z]:)?\//, "")}/b.ty`;
   write(at, new Map([["main.ty", `import { b } from "${path}";\nexport function main(): void uses io.out { print(b); }\n`], ["b.ty", "export const b: u32 = 7;\n"]]));
   expect("acima da raiz", outcome(["run", "main.ty"], at), "0 7\n");
-  // Um caminho longo demais não cabe na correção.
+  // A path that is too long does not fit in the fix.
   writeFileSync(join(at, "main.ty"), `import { b } from "${"./".repeat(300_000)}B.ty";\nexport function main(): void { }\n`);
   const long = launch(["check", "main.ty", "--json"], at);
   expect("caminho longo demais", [long.exit, long.stdout.split("\n")[0]!.slice(0, 15), long.stdout.includes('"fix"'), long.stderr], [1, '{"code":"T0204"', false, ""]);
 }
 
-// A correção não leva para fora do projeto.
+// The fix does not lead out of the project.
 {
   const at = join(folder, "fora");
   write(at, new Map([...program].map(([name, text]) => [`dentro/${name}`, text])));
@@ -168,8 +168,8 @@ if (!windows) {
   expect("correção para fora do projeto", [code, fix], ["T0204", undefined]);
 }
 
-// A mensagem diz qual arquivo do projeto não pode ser lido. O administrador lê tudo, então, se for ele,
-// quem compila é outro usuário.
+// The message says which file of the project cannot be read. The administrator reads everything, so, in that case,
+// another user compiles.
 if (!windows) {
   const at = join(folder, "fechado");
   write(at, program);
@@ -186,14 +186,14 @@ if (!windows) {
   unread("src/main.ty");
 }
 
-// Arquivos estragados: uma resposta, nunca uma queda. Sorteia um caso e troca, tira ou repete trechos.
+// Damaged files: an answer, never a crash. Draws a case and replaces, removes or repeats pieces.
 const option = (name: string, other: number) => (process.argv.includes(name) ? Number(process.argv[process.argv.indexOf(name) + 1]) : other);
 let state = option("--seed", 1) * 7919 + 1;
 const below = (n: number) => {
   state = (state * 48271) % 2147483647;
   return Math.floor(state / 7) % n;
 };
-// Palavras que são nomes em um lugar e outra coisa em outro, e chaves que juntam ou separam declarações.
+// Words that are names in one place and something else in another, and braces that join or separate declarations.
 const traps = ["type", " type ", "main", "\ntype main;\n", " x64 ", " as ", " from ", "import ", "export ", "const type: u32 = ;\n", "\nconst main: u32 = 1;\n", "\ntype ",
   " type = ", " function type() ", " { ", " } ", " {\ntype main;\n", "\n{ type ", " default: main(); ", " default: const type: u32 = 1; print(type); ", "`", "${", "/*", "\""];
 for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "programs-1.txt", "programs-2.txt"]) {
@@ -208,24 +208,24 @@ for (let i = 0; i < damaged && failures < 5; i++) {
   for (let n = 1 + (below(2) && below(3)); n > 0; n--) {
     const path = [...files.keys()][below(files.size)]!;
     let text = files.get(path)!;
-    if (below(4) === 0) { // uma declaração com um nome desses, em todo lugar
+    if (below(4) === 0) { // a declaration with one of these names, everywhere
       const names = [...text.matchAll(/\b(?:function|const|let|interface|class|type|case) (\w+)/g)].map((m) => m[1]!);
       const name = names[below(names.length)] ?? "main";
       text = text.replaceAll(new RegExp(`\\b${name}\\b`, "g"), ["type", "x64", "main", "from", "as", "test"][below(6)]!);
     }
-    if (below(3) === 0) { // um default com instruções dentro, no fim de um switch, onde pode não caber
+    if (below(3) === 0) { // a default with statements inside, at the end of a switch, where it may not fit
       const statements = [...(text.match(/(?:const|let|return|try|throw)\b[^;{}]*;|\b\w+\([^;{}]*;/g) ?? []), "const zz: u32 = 1;", "main();", "{ const zz = \"a\"; }"];
       const starts = [...text.matchAll(/\bswitch \([^{]*\{/g)].map((m) => m.index + m[0].length);
       let end = starts[below(starts.length)] ?? text.length;
       for (let depth = 1; end < text.length && (depth -= text[end] === "}" ? 1 : text[end] === "{" ? -1 : 0) > 0;) end++;
       text = `${text.slice(0, end)}default: ${statements[below(statements.length)]} ${text.slice(end)}`;
     }
-    if (below(4) === 0) { // uma declaração sem o valor ou o corpo
+    if (below(4) === 0) { // a declaration without the value or the body
       const values = [...text.matchAll(/(?<=^(?:export )?(?:const|type|function|class|interface) [^\n]*)(= ?[^;\n]+|\{[^\n]*)/gm)];
       const value = values[below(values.length)];
       if (value) text = `${text.slice(0, value.index)}${["=", "{", "", "= {"][below(4)]!}${text.slice(value.index + value[0].length)}`;
     }
-    if (text !== files.get(path) && below(4) !== 0) { // só com esse engano, o compilador vai mais longe
+    if (text !== files.get(path) && below(4) !== 0) { // with only this mistake, the compiler goes further
       files.set(path, text);
       continue;
     }

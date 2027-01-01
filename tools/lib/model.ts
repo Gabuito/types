@@ -1,4 +1,4 @@
-// Formato dos resultados, comum ao comparador e ao relatório.
+// Format of the results, common to the comparer and the report.
 
 export type Status = "pass" | "fail" | "not-run";
 
@@ -6,7 +6,7 @@ export interface Check {
   id: string;
   subject: "reference" | "types";
   status: Status;
-  // Motivo de não ter passado.
+  // Reason for not having passed.
   detail?: string;
 }
 
@@ -18,7 +18,7 @@ export interface Measure {
   implementation: Implementation;
   rounds: number;
   medianMs: number;
-  // Metade da distância entre o primeiro e o terceiro quartil.
+  // Half the distance between the first and the third quartile.
   spreadMs: number;
   binaryBytes?: number;
   compileMs?: number;
@@ -34,22 +34,22 @@ export interface Results {
   compiler: string | null;
   compilerSha256: string | null;
   node: string;
-  // O que pode ter mudado as medidas.
+  // What may have changed the measurements.
   notes: string[];
   checks: Check[];
-  // Testes próprios do compilador, que só rodam aqui na pasta montada por tools/kit.ts. "ok" é null no que não rodou.
+  // The compiler's own tests, which only run here in the directory built by tools/kit.ts. "ok" is null in what did not run.
   compilerTests?: { name: string; ok: boolean | null; detail: string }[];
   measures: Measure[];
-  // Segunda medição dos programas em que o ruído não deixou concluir se houve regressão.
+  // Second measurement of the programs where the noise did not allow concluding whether there was a regression.
   remeasures?: Measure[];
   problems: string[];
 }
 
-// Sistemas testados fora do host da sessão, em um computador de verdade.
+// Systems tested outside the session host, on a real computer.
 export const isDevice = (platform: string) => platform === "windows-x64" || platform === "linux-x64-wsl";
 
-// Onde um resultado foi medido. O modelo do computador de uma pessoa não precisa ser público. Uma máquina
-// virtual que mostra o processador do hospedeiro só se conhece pelo --virtual.
+// Where a result was measured. The model of a person's computer does not need to be public. A virtual
+// machine that shows the host's processor is only known through --virtual.
 export function machineName(platform: string, model = "?", virtual = false): string {
   if (!isDevice(platform)) return model;
   if (process.env["GITHUB_ACTIONS"]) return "uma máquina virtual do GitHub";
@@ -78,8 +78,8 @@ export function typesTotals(checks: Check[]): Record<Status | "total", number> {
   return totals;
 }
 
-// Uma verificação da Types só pode estar aprovada ou declaradamente não executada.
-// O que já passou uma vez fica em required.json e não pode voltar atrás.
+// A check of Types can only be approved or declared as not run.
+// What has passed once stays in required.json and cannot go back.
 export function findProblems(checks: Check[], required: string[]): string[] {
   const problems: string[] = [];
   const byId = new Map(checks.map((check) => [check.id, check]));

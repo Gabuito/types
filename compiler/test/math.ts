@@ -1,13 +1,13 @@
-// exp, log, sin, cos e pow de Math: os bits de cada resultado são os de math-reference.ts, que calcula de outro jeito.
-// Confere os valores especiais, os casos difíceis, argumentos sorteados (nove de cada dez onde o resultado é útil, e os
-// outros só pelos bits) e a soma de uma lista fixa de um milhão de argumentos, com e sem o otimizador. Os casos difíceis
-// também passam por cada passo sozinho. Confere ainda que tables.ty é o que compiler/math/tables.ts escreve, e que só tem
-// as tabelas o programa que as usa. Ver docs/types-4.md, seção 19, e compiler/math/.
-// Uso: node compiler/test/math.ts [--wine] [--seed N] [--count N] [--only exp] [--step 2|3] [--list]
-//      node compiler/test/math.ts --file ARQUIVO --only pow [--type f64]: cada caso de uma lista, em cada passo.
-//      node compiler/test/math.ts --draw useful|bits [--type f64|f32]: só os sorteios, de um tipo só. É como rodam os
-//      milhões que a norma pede a cada mudança do código ou das tabelas, um processo por semente.
-// Com --list, calcula as somas da lista fixa pela referência, em alguns minutos.
+// exp, log, sin, cos and pow of Math: the bits of each result are those of math-reference.ts, which computes another way.
+// Checks the special values, the hard cases, random arguments (nine out of ten where the result is useful, and the
+// others by their bits only) and the digest of a fixed list of a million arguments, with and without the optimizer. The hard
+// cases also go through each step alone. It also checks that tables.ty is what compiler/math/tables.ts writes, and that only
+// a program that uses the tables has them. See docs/types-4.md, section 19, and compiler/math/.
+// Usage: node compiler/test/math.ts [--wine] [--seed N] [--count N] [--only exp] [--step 2|3] [--list]
+//      node compiler/test/math.ts --file FILE --only pow [--type f64]: each case of a list, at each step.
+//      node compiler/test/math.ts --draw useful|bits [--type f64|f32]: only the random ones, of a single type. This is how
+//      the millions that the specification asks for at each change of the code or tables run, one process per seed.
+// With --list, computes the digests of the fixed list by the reference, in a few minutes.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +25,7 @@ const folder = workFolder("math");
 let failures = 0;
 const fail = (text: string) => { if (failures++ < 20) console.log(`FALHOU ${text}`); };
 
-// ------------------------------------------------------------------ o programa: ver math-cases.ts
+// ------------------------------------------------------------------ the program: see math-cases.ts
 
 const start = (command: string, given: string[], input: string) => {
   const [file, args] = wine ? [wine.loader, [command, ...given]] : [command, given];
@@ -41,7 +41,7 @@ const build = (name: string, given: string[]): string => {
 };
 const built = build("math", []);
 
-// ------------------------------------------------------------------ os casos
+// ------------------------------------------------------------------ the cases
 
 const decided: Record<string, number[]> = {};
 function check(name: Name, single: boolean, first: number, cases: readonly Case[], title: string): void {
@@ -58,7 +58,7 @@ function check(name: Name, single: boolean, first: number, cases: readonly Case[
   counts.forEach((n, i) => all[i]! += n);
 }
 
-// A soma da lista fixa: os mesmos bits em todos os sistemas e em todas as versões.
+// The digest of the fixed list: the same bits on all systems and in all versions.
 const SUMS: Record<Name, readonly [f64: string, f32: string]> = {
   exp: ["12227861863090612190", "16702037101409936320"],
   log: ["12240017851367030101", "8166593319987520448"],

@@ -1,0 +1,20 @@
+// Text, maps and the collector, with far more memory asked for than what is alive.
+interface Entry {
+  name: string;
+  count: u32;
+}
+
+export function main(): void uses io.out {
+  const seen = new Map<string, Entry>();
+  for (let i: u32 = 0; i < 40000; i++) {
+    const name = `key ${i * 7919 % 1000}`.toUpperCase();
+    const entry = seen.get(name);
+    if (entry === null) seen.set(name, { name, count: 1 });
+    else entry.count++;
+  }
+  let total: u32 = 0;
+  for (const [name, entry] of seen) {
+    if (name === entry.name) total += entry.count;
+  }
+  print(`${seen.size} ${total}`);
+}

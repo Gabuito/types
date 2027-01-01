@@ -16,6 +16,7 @@ The language, the commands, the exit codes and the messages of the compiler are 
 | `tests/programs/NAME/` | Program in Types (`main.ty`), references (`ref.c`, `ref.ts`) and expected result (`test.json`) |
 | `tests/rejected/NAME/` | Program that the compiler must refuse (`bad.ty`) and its correct version (`good.ty`) |
 | `examples/NAME/` | Example project, with its own tests. `compiler/test/examples.ts` runs them and talks to the finished program |
+| `web/` | The page that runs the published `types` in a browser, and its own test. [`web/README.md`](../web/README.md) explains it. It is not part of the validation |
 | `tests/required.json` | What already passed on each system and cannot stop passing |
 | `tools/` | Comparator, report and their tests |
 

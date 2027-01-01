@@ -1,0 +1,47 @@
+// What a processor does with numbers: each size, with and without sign, and with a point.
+function integers(a: i64, b: i64): void uses io.out {
+  print(`${a / b} ${a % b} ${a & b} ${a | b} ${a ^ b} ${a >> 3} ${a < b}`);
+  const c = i32(a % 100000);
+  const d = i32(b % 1000);
+  print(`${c / d} ${c % d} ${c * d} ${c >> 2} ${c << 3} ${c >= d}`);
+  const e = u8(c & 255);
+  const f = u16(c & 65535);
+  print(`${e / 7} ${e % 7} ${e >> 1} ${f / 7} ${f % 7} ${f >> 5} ${u64(e) * u64(f)}`);
+}
+
+function points(a: f64, b: f64): void uses io.out {
+  print(`${a + b} ${a - b} ${a * b} ${a / b} ${a < b} ${a === b} ${a !== a}`);
+  print(
+    `${Math.sqrt(a)} ${Math.floor(a)} ${Math.min(a, b)} ${Math.max(a, b)} ${Math.sin(a)} ${Math.pow(a, b)}`,
+  );
+  const c = f32(a);
+  const d = f32(b);
+  print(`${c + d} ${c - d} ${c * d} ${c / d} ${c < d} ${c === d}`);
+}
+
+export function main(): void uses io.out {
+  const whole: i64[] = [
+    1,
+    -1,
+    7,
+    -13,
+    250,
+    -99999,
+    4294967297,
+    -9007199254740993,
+    9223372036854775807,
+  ];
+  const small: i64[] = [3, -7, 641];
+  for (const a of whole) {
+    for (const b of small) {
+      integers(a, b);
+    }
+  }
+  const real: f64[] = [0.0, -0.0, 1.5, -2.25, 1e-9, 123456.789, 1e300];
+  const other: f64[] = [0.5, -3.0, 1e-300];
+  for (const a of real) {
+    for (const b of other) {
+      points(a, b);
+    }
+  }
+}

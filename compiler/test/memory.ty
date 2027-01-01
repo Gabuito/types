@@ -4,7 +4,7 @@ import { collectMemory, memoryStats } from "std/memory";
 import { listen, NetFailed } from "std/net";
 import { ProcessFailed, run } from "std/process";
 import { sleep } from "std/time";
-import { scope, ThreadFailed } from "std/thread";
+import { scope } from "std/thread";
 
 const MIB: u64 = 1048576;
 
@@ -187,14 +187,26 @@ function stats(): void throws OutOfMemory uses io.out, memory.read, memory.colle
   print(seen.processBytes >= seen.usedBytes && seen.processBytes < 200 * MIB);
 }
 
+// readLine in the body of a scope
+function scoped(seen: boolean): void
+  throws ReadFailed
+  uses io.in, io.out, io.err, thread.start, memory.read, memory.collect {
+  peak(300, seen);
+  writeError(`b\n`);
+  try scope((ref _tasks) => {
+    print((try readLine()) ?? "nada");
+  });
+  show("end");
+}
+
 // What waiting for a piece of `wait` does, with a peak before it.
 function idle(
   kind: string,
   itself: string,
   seen: boolean,
 ): void
-  throws NetFailed | ProcessFailed | ReadFailed | ThreadFailed
-  uses io.in, io.out, io.err, process.run, thread.start, time.sleep, net.listen, memory.read, memory.collect {
+  throws NetFailed | ProcessFailed | ReadFailed
+  uses io.in, io.out, io.err, process.run, time.sleep, net.listen, memory.read, memory.collect {
   switch (kind) {
     case "sleep":
       peak(300, seen);
@@ -217,11 +229,6 @@ function idle(
       writeError(`b\n`);
       print((try readLine()) ?? "nada");
       break;
-    case "scoped": // the same, in the body of a scope
-      peak(300, seen);
-      writeError(`b\n`);
-      try scope((ref _tasks) => { print((try readLine()) ?? "nada"); });
-      break;
     default:
       break;
   }
@@ -237,6 +244,9 @@ export function main(): void
         peak(300, a[1] === "seen");
         collectMemory();
         show("end");
+        break;
+      case "scoped":
+        try scoped(a[3] === "seen");
         break;
       case "idle":
         try idle(a[1], a[2], a[3] === "seen");
@@ -271,7 +281,6 @@ export function main(): void
       case "NetFailed":
       case "ProcessFailed":
       case "ReadFailed":
-      case "ThreadFailed":
       case "OutOfMemory":
         writeError(`${e.kind}\n`);
         break;

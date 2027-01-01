@@ -494,8 +494,11 @@ async function batch(first: number, size: number): Promise<void> {
     const { stderr } = await run(compiler, ["check", file]);
     const found = new Map(stderr.split("\n").filter(Boolean).map((text) => [Number(/\.ty:(\d+):/.exec(text)?.[1]), text]));
     for (const [at, text] of wanted) if (!found.has(at)) fail(`${file}:${at} foi aceita: ${text}`);
-    // A scope whose tasks were cut off needs no `try`, which is only told where nothing else is wrong.
-    for (const [at, text] of found) if (!wanted.has(at) && !(file.includes("espera") && text.includes("T0503"))) fail(`o modelo aceita: ${text}`);
+    // A scope whose tasks were cut off needs no `try`, and then the `catch` around it has nothing to catch. Both are only told
+    // where nothing else is wrong.
+    const isCut = [...found.values()].some((text) => text.includes("T0503"));
+    const isOfTheCut = (text: string) => file.includes("espera") && (text.includes("T0503") || (isCut && text.includes("T0505") && text.includes("throws `ThreadFailed`")));
+    for (const [at, text] of found) if (!wanted.has(at) && !isOfTheCut(text)) fail(`o modelo aceita: ${text}`);
   };
   const expected = made.map((one) => String(one.sum));
   const runs = async (name: string, flags: string[], env: Record<string, string>) => {

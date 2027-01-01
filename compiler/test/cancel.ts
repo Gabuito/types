@@ -172,8 +172,8 @@ export function main(): void uses io.out, io.in, io.err, thread.start, time.slee
       try scope((ref tasks) => {
         const t = try tasks.spawn(() => {
           try {
-            if (kind === 0) { const x = try one.receive(); print(try x.read(10)); }
-            if (kind === 1) { print(try readLine() ?? "end"); }
+            if (kind === 1) { const x = try one.receive(); print(try x.read(10)); }
+            if (kind === 0) { print(try readLine() ?? "end"); }
             if (kind === 2) { const l = try all.receive(); try serve(l, {}, (_r, _s) => textResponse(200, "")); }
             print("no end");
           } catch (e) { switch (e.kind) { case "ChannelClosed": case "NetFailed": case "ReadFailed": print("no catch"); break; } }

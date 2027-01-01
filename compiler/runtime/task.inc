@@ -459,7 +459,9 @@ input_begin:
         THREAD  r10
         mov     [r10+TH_BELL], rax
 .has:   lea     ebx, [rax-1]
-.again: mov     r8d, AT_BELL
+.again: xor     r8d, r8d
+        cmp     ebx, -1
+        setne   r8b                     ; AT_BELL, or nothing if there is no bell to ring
         call    publish
         jnz     .stop
         mov     qword [rsp], 0          ; the input, for what there is to read, POLLIN

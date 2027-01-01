@@ -1366,6 +1366,49 @@ let most: u64 = 0;
 print(`${sum} ${most > 150_000_000}`);
 ---
 3160 false
+=== ok several threads count and let go of the same Shared, with others in it, at the same time
+import { collectMemory } from "std/memory";
+interface Part { readonly mark: u64; readonly data: Shared<u64[]>; readonly more: Shared<Part> | null; }
+function some(mark: u64): Shared<u64[]> { const all: u64[] = new Array<u64>(20).fill(mark); return new Shared(copy all); }
+function first(mark: u64): Shared<Part> { const p: Part = { mark, data: some(mark), more: null }; return new Shared(copy p); }
+function after(mark: u64, more: Shared<Part>): Shared<Part> { const p: Part = { mark, data: some(mark), more }; return new Shared(copy p); }
+function wrong(part: Shared<Part>): u64 {
+  const p = part.read();
+  let count: u64 = p.data.read()[19] === p.mark ? 0 : 1;
+  const more = p.more;
+  if (more !== null) { const q = more.read(); if (q.mark + 1 !== p.mark || q.data.read()[7] !== q.mark) { count++; } }
+  return count;
+}
+function work(now: Mutex<Shared<Part>[]>, area: Mutex<u64[]>, seed: u64): u64 uses memory.collect {
+  let bad: u64 = 0;
+  const mine = new Mutex<u64[]>([0]); // nobody waits for this one, so all count the same Shared at once
+  for (let i: u64 = 0; i < 2_000; i++) {
+    const at = usize((i + seed) % 3);
+    const part = now.lock((ref all) => all[at]);
+    bad += wrong(part);
+    for (let times: u32 = 0; times < 10; times++) { mine.lock((ref v) => { v[0] += wrong(part); }); }
+    area.lock((ref v) => { v[0] += wrong(part); });
+    if (i % 4 === seed) {
+      const made = i % 16 === seed ? first(i) : after(part.read().mark + 1, part);
+      now.lock((ref all) => { all[at] = made; });
+    }
+    if (i % 32 === 0) { collectMemory(); }
+  }
+  return bad + mine.lock((ref v) => v[0]);
+}
+***
+const now = new Mutex<Shared<Part>[]>([first(1), first(2), first(3)]);
+const area = new Mutex<u64[]>([0]);
+#ThreadFailed const bad = try scope((ref tasks) => {
+  const all: Task<u64>[] = [];
+  for (const seed of [u64(0), 1, 2, 3]) { all.push(try tasks.spawn(() => work(now, area, seed))); }
+  let sum: u64 = 0;
+  for (const t of all) { sum += t.join(); }
+  return sum;
+});
+print(bad + area.lock((ref v) => v[0]));
+---
+0
 === ok what the value of a Mutex keeps of a large Shared is still right after the area is collected
 interface Version { readonly data: Shared<u64[]>; readonly names: string[]; }
 interface Row { name: string; from: Shared<Version> | null; }

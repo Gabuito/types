@@ -45,6 +45,7 @@ import {
   E_COPY,
   E_FIELD,
   E_HOLE,
+  E_INT,
   E_KNOWN,
   E_LAMBDA,
   E_LET,
@@ -710,7 +711,7 @@ function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limi
     || type === 0
     || type === TY_VOID
     || crossing(m, type) === CROSSES
-    || n.kind === E_NULL
+    || n.kind === E_INT // null
   ) {
     return;
   }

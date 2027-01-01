@@ -442,7 +442,7 @@ So a server that had a peak and then has no requests also gives the memory back,
 
 ### The limit of the process
 
-The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. The first 4 MiB are never refused. **The last 4 MiB are a reserve for [`repair`](#a-broken-lock),** which nothing else can use. Near the limit, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
+The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. The first 4 MiB are never refused. **The last 4 MiB are a reserve for [`repair`](#a-broken-lock),** which nothing else can use. This size, and the 10 seconds of [a server that only closes connections](#memory-of-an-answer), were calculated and not measured: part 4 measures both. Near the limit, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
 
 **Without the limit of a container, nothing that this document says about lack of memory is certain:** the system can accept the request and end the process afterwards, without a message. Then there is no reserve, a `repair` can fail, and a server can end. A server that has to go on needs the limit of a container.
 

@@ -39,6 +39,8 @@ To open it, serve `out/web/` with any server of static files: the browser refuse
 
 The site has 4 MB, and a first visit downloads about 0.2 MB, or 1 MB more where it compiles. GitHub Pages allows 1 GB and 100 GB a month.
 
+The token in `site/site.ts` turns WebMCP on in Chrome, and ends on 25 May 2027. Until then, ask for another one in the [origin trial](https://developer.chrome.com/origintrials/#/register_trial/4163014905550602241), for `https://gabuito.github.io`, or take it out if the trial is over.
+
 ## Limits
 
 - **Speed:** from 16 to 120 times slower than on Linux, in the programs of `tests/programs/`.

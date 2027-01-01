@@ -76,6 +76,7 @@ start 5-testes tests.ts
 start 5-sozinhas alone.ts
 start 5-custos costs.ts
 start 5-auditoria audit.ts
+start 5-de-fora outside.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
 start 5-paginas pages.ts
@@ -159,6 +160,7 @@ start 8-marca-wine mark.ts --wine
 start 8-sozinhas-wine alone.ts --wine
 start 8-custos-wine costs.ts --wine
 start 8-auditoria-wine audit.ts --wine
+start 8-de-fora-wine outside.ts --wine
 start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-paginas-wine pages.ts --wine

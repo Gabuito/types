@@ -1,4 +1,4 @@
-import { readText } from "std/fs";
+import { readText, stat } from "std/fs";
 import { K_END, MAX_SOURCE, P_LBRACE, P_RBRACE, P_SEMICOLON, WORDS } from "./defs.ty";
 import { putText } from "./image.ty";
 import { continuesName, countTokens, internWords, lex } from "./lexer.ty";
@@ -196,11 +196,17 @@ const BYTE_ORDER_MARK: string = "\xef\xbb\xbf";
 export function readProgram(path: string): string throws ReadFailed | Limit uses fs.read {
   let source = "";
   try {
+    const facts = try stat(path);
+    if (facts !== null && facts.size > u64(MAX_SOURCE + BYTE_ORDER_MARK.length)) { // not even read
+      throw new Limit();
+    }
     source = try readText(path);
   } catch (e) {
     switch (e.kind) {
       case "FileFailed": // what is said of it is the same for any reason
         throw new ReadFailed();
+      case "Limit":
+        throw e;
     }
   }
   if (source.startsWith(BYTE_ORDER_MARK)) {

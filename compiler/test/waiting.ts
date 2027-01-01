@@ -29,11 +29,11 @@ const short: Record<string, Set<string>> = {
     SET_STOP_HANDLER SHUT_DOWN SOCKET START STOP_NAME CLOSE DRAW FIND_END FIND_FIRST FIND_NEXT FULL_PATH GET_ATTRIBUTES
     GET_FACTS GET_LINE GET_PATH GET_SECURITY GET_TICKS GET_TICK_RATE GET_TIME GET_TYPE GET_VARIABLE MAKE_FOLDER OPEN_AGAIN
     OPEN_FILE PROCESS_MEMORY READ_FILE REMOVE_FILE REMOVE_FOLDER SET_FACTS SET_SECURITY SYNC_FILE TO_BYTES TO_WIDE CACHES
-    GET_CORES GET_PRIORITY JOB_INFORMATION SET_CORES SET_PRIORITY WAKE_ALL WAKE_ONE OPEN_THREAD STOP_READING`),
+    GET_CORES GET_PRIORITY JOB_INFORMATION SET_CORES SET_PRIORITY WAKE_ALL WAKE_ONE OPEN_THREAD PROTECT STOP_READING`),
 };
 // The functions of the runtime, and those that the compiler writes, called with a # or as the language has them.
-const blocking = words("readInput readInputPart readAll readLine #inputFill #inputLine #inputTake #readAll #readLine");
-const quick = words(`#Map #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #end #enter #environment #exchange #failure
+const blocking = words("readInput readInputPart readAll readLine #inputFill #inputLine #inputTake #readAll #readLine #reserve");
+const quick = words(`#Map #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #end #enter #environment #exchange #exhausted #failure
   #fields #flush #give #given #here #hold #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
   #owned #peek #place #plain #publish #put #release #report #result #run #same #seal #settle #share #stops #swap #take #test #text #textOf
   #throwFields #thrower #thrown #tryRun #unseal #waits #windows Array Map Set alloc bitsOf checked f32 f64 free i16 i32 i64 i8

@@ -1,5 +1,6 @@
 // Random tasks that are cancelled at any moment: by who opened them, by an error of another one, or with the scope around
-// them. What goes through the channel is counted on both sides. Receives the first seed and how many. See cancel.ts.
+// them. What goes through the channel is counted on both sides. Receives the first seed and how many, and then, for tasks that
+// can also have a defect, which ends only them, 1. See cancel.ts.
 import { Atomic, Channel, ChannelClosed, Mutex, region, scope, ThreadFailed } from "std/thread";
 import { sleep } from "std/time";
 
@@ -13,16 +14,55 @@ function draw(ref d: Draw, limit: u64): u64 {
   return d.state % limit;
 }
 
-interface Box { n: u64; all: Map<u64, string>; }
+interface Box { n: u64; all: Map<u64, string>; isHalf: boolean; }
+
+// A defect, of several kinds. Those in a lock leave the box half changed.
+function fall(kind: u64, m: Mutex<Box>): void {
+  const none: u64[] = [];
+  switch (kind) {
+    case 0: none[usize(kind)] = 1; break;
+    case 1: none.push(7 / kind / (kind - 1)); break;
+    case 2: m.lock((ref box) => { const empty: u64[] = []; box.isHalf = true; box.n += 1000; box.all.set(box.n, `${empty[usize(box.n)]}`); }); break;
+    case 3: region(() => { const empty: u64[] = []; return [empty[usize(kind)]]; }); break;
+    case 4: m.lock((ref box) => { box.isHalf = true; box.n = sink(box.n, [1, 2, 3, 4]); }); break;
+    case 5: sink(0, [1, 2, 3, 4]); break;
+    default: dig(kind, m, [1, 2, 3, 4]); break;
+  }
+}
+
+// They never come back: the stack ends anywhere in one of these, or in what the runtime does for them.
+function dig(n: u64, m: Mutex<Box>, last: readonly u64[]): u64 {
+  if (n % 50 === 3 && !m.isBroken()) { m.lock((ref box) => { box.n++; box.all.set(box.n, `${n}`); }); }
+  return n > 20_000 ? sink(n + 1, last) : dig(n + 1, m, last) + last[1];
+}
+
+function sink(n: u64, last: readonly u64[]): u64 {
+  let now = [...last, n].slice(1);
+  if (n % 5 === 1) { now = region(() => [1, 2, 3, n]).read().slice(0, 4); }
+  if (n % 5 === 2) { const all = new Map<u64, u64>(); all.set(n, n); now[0] = all.get(n)!; }
+  return sink(n + 1, now) + now[0];
+}
+
+// Only after a defect in the lock is the box half changed, and then nobody finds it so without repair.
+function mend(m: Mutex<Box>): void {
+  if (m.isBroken()) {
+    m.repair((ref box) => {
+      box.all.clear();
+      box.n = 0;
+      box.isHalf = false;
+    });
+  }
+}
 
 // Each value that goes through the channel is counted by who sent it and by who received it: no wait comes between, so a
 // cancellation cannot either.
-function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>, received: Atomic<u64>, depth: u64): void throws Bad | ThreadFailed | OutOfMemory | ChannelClosed uses thread.start, time.sleep {
+function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>, received: Atomic<u64>, depth: u64, falls: boolean): void throws Bad | ThreadFailed | OutOfMemory | ChannelClosed uses thread.start, time.sleep {
   const d: Draw = { state: seed + 1 };
   const mine = try alloc<u64>(40);
   mine[0] = seed;
+  const kinds: u64 = falls ? u64(10) : u64(9);
   for (let i: u64 = 0; i < 40; i++) {
-    const what = draw(ref d, 9);
+    const what = draw(ref d, kinds);
     if (what === 0) { sleep(u32(draw(ref d, 3))); }
     if (what === 1 || what === 2) {
       const one = try alloc<u64>(usize(3 + draw(ref d, 900)));
@@ -37,9 +77,14 @@ function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>
       received.update((n) => n + value);
       if (one[2] !== 3) { throw new Bad(); }
     }
+    if (what === 9) {
+      if (draw(ref d, 3) === 0) { fall(draw(ref d, 9), m); }
+      mend(m);
+    }
     if (what === 5) {
       const n = m.lock((ref box) => {
         box.n++;
+        if (box.isHalf) { return u64(0); }
         box.all.set(box.n, `text ${box.n}`);
         return box.n;
       });
@@ -48,11 +93,11 @@ function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>
     if (what === 6 && depth < 2) {
       const inner = draw(ref d, 1 << 40);
       const stops = draw(ref d, 3);
-      try scope((ref tasks) => {
+      try scope({ containDefects: falls && inner % 2 === 0 }, (ref tasks) => {
         const other = try alloc<u64>(5);
         other[0] = 1;
-        const first = try tasks.spawn(() => { try work(inner, c, m, sent, received, depth + 1); });
-        try tasks.spawn(() => { try work(inner + 1, c, m, sent, received, depth + 1); });
+        const first = try tasks.spawn(() => { try work(inner, c, m, sent, received, depth + 1, falls); });
+        try tasks.spawn(() => { try work(inner + 1, c, m, sent, received, depth + 1, falls); });
         if (stops === 0) { first.cancel(); }
         if (stops === 1) { tasks.cancel(); }
         if (stops === 2) { sleep(1); }
@@ -70,13 +115,14 @@ export function main(): void uses io.out, os.args, time.sleep, thread.start {
   const given = args();
   const first = parse<u64>(given[0]) ?? 0;
   const rounds = parse<u64>(given[1]) ?? 0;
+  const falls = given.length > 2;
   let all: u64 = 0;
   let errors: u64 = 0;
   let left: u64 = 0;
   for (let round = first; round < first + rounds; round++) {
     const d: Draw = { state: round * 77_777 + 5 };
     const c = new Channel<own u64[]>(usize(1 + draw(ref d, 4)));
-    const m = new Mutex<Box>({ n: 0, all: new Map<u64, string>() });
+    const m = new Mutex<Box>({ n: 0, all: new Map<u64, string>(), isHalf: false });
     const sent = new Atomic<u64>(0);
     const received = new Atomic<u64>(0);
     const count = 1 + draw(ref d, 5);
@@ -85,10 +131,10 @@ export function main(): void uses io.out, os.args, time.sleep, thread.start {
     const spin = draw(ref d, 20_000);
     const seed = draw(ref d, 1 << 40);
     try {
-      try scope((ref tasks) => {
+      try scope({ containDefects: falls }, (ref tasks) => {
         for (let i: u64 = 0; i < count; i++) {
           const one = seed + i * 1001;
-          const t = try tasks.spawn(() => { try work(one, c, m, sent, received, 0); });
+          const t = try tasks.spawn(() => { try work(one, c, m, sent, received, 0, falls); });
           if (how === 0 && i % 2 === 0) { t.cancel(); }
         }
         let n: u64 = 0;
@@ -116,6 +162,8 @@ export function main(): void uses io.out, os.args, time.sleep, thread.start {
       }
     }
     if (sent.read() !== received.read()) { print(`round ${round}: ${sent.read()} sent and ${received.read()} received`); }
+    mend(m);
+    if (m.isBroken()) { print(`round ${round}: nobody can repair`); }
     if (!m.lock((ref box) => box.n === u64(box.all.size))) { print(`round ${round}: the Mutex`); }
     all += sent.read();
   }

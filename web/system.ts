@@ -15,6 +15,8 @@ export interface Limits {
   childMs?: number;
   /** Bytes of the two outputs together. */
   output: number;
+  /** What the program reads. Without it, nothing. */
+  input?: Uint8Array;
 }
 
 export interface Ending {
@@ -560,7 +562,7 @@ export function execute(
   const [out, err] = world.outputs;
   const entry = (kind: Open["kind"], parts: Uint8Array[] | null) =>
     ({ open: { kind, path: "", at: 0, parts: parts as Open["parts"] }, inherited: true });
-  const table: Table = new Map([[0, entry("empty", null)], [1, entry("output", out)], [2, entry("output", err)]]);
+  const table: Table = new Map([[0, limits.input ? entry("pipe", [limits.input]) : entry("empty", null)], [1, entry("output", out)], [2, entry("output", err)]]);
   let ending: { stop: Stop; exit: number | null };
   try {
     ending = run(world, { id: 2, parent: 1, program, args, table, folder: FOLDER, copied: null, ms: limits.ms });

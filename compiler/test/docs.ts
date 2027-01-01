@@ -138,7 +138,7 @@ await programs(code3.filter((code) => !isDeclaration(code) && !PROJECT.includes(
 // Those of types-5.md: what is not in the compiler yet is in missing, and leaves it with the part that brings it
 const fifth = readFileSync(join(root, "docs/types-5.md"), "utf8").replaceAll("\r\n", "\n").split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
 const missing = ['import { fileResponse, matchPath, Request, Response, sendRequest, serveThreads, textResponse } from "std/http";', "const cache = new Mutex<Map<string, User>>(new Map());",
-  "const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take", "stock.set(item, left - 1);", "if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });",
+  "const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take", "stock.set(item, left - 1);",
   "function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {", "export function serveThreads<F extends Effect>(", "async function sendRows(request: Request): Promise<Response> uses fs.read {"];
 for (const first of missing) if (!fifth.some((code) => code.startsWith(`${first}\n`))) fail(first, "exemplo que saiu do documento");
 await programs(fifth.filter((code) => !missing.includes(code.split("\n")[0]!)), {
@@ -163,6 +163,33 @@ export function main(): void uses io.out, fs.read, fs.write, thread.start {
   }
 }\n`,
     output: "16\nnada\n",
+  },
+  "if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });": {
+    around: (code) => `import { Mutex } from "std/thread";
+function rebuild(ref state: u32[]): void { state.push(1); }
+` + main(`  const db = new Mutex<u32[]>([]);\n${code}  print(db.repair((ref state) => { rebuild(ref state); return state.length; }));`),
+    output: "1\n",
+  },
+  "try tasks.spawn(() => {": {
+    around: (code) => `import { FileFailed, readText } from "std/fs";
+import { Channel, ChannelClosed, scope, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
+function fill(rows: Channel<string>): void throws FileFailed uses fs.read, time.sleep {
+  sleep(50);
+  const text = try readText("nada");
+  try { try rows.send(text); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+function show(rows: Channel<string>): void throws FileFailed | ThreadFailed uses io.out, fs.read, time.sleep, thread.start {
+  try scope((ref tasks) => {
+    try tasks.spawn(() => { try { print(try rows.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } } });
+${code}  });
+}
+export function main(): void uses io.out, fs.read, time.sleep, thread.start {
+  try { try show(new Channel<string>(1)); } catch (e) {
+    switch (e.kind) { case "FileFailed": print(e.path); break; case "ThreadFailed": break; }
+  }
+}\n`,
+    output: "closed\nnada\n",
   },
 });
 

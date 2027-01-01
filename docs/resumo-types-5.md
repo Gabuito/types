@@ -1,13 +1,13 @@
 # Resumo do Types-5
 
-Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela onde os dois diferirem. **No compilador estão a parte da memória** (`std/memory`, a devolução ao sistema e o limite do contêiner) **e, de `std/thread`, as tarefas com função comum, `Shared`, `region` e `Atomic`.** Ainda não: `Mutex`, `Channel`, `async`, cancelamento e o servidor com várias threads.
+Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela onde os dois diferirem. **No compilador estão a parte da memória** (`std/memory`, a devolução ao sistema e o limite do contêiner) **e, de `std/thread`, as tarefas com função comum, `Shared`, `region`, `Atomic`, `Mutex` e `Channel`.** Ainda não: `async`, cancelamento (por isso, um erro em uma tarefa ainda não acorda outra que espera em um canal: feche o canal também no `catch`) e o servidor com várias threads.
 
 - **Áreas de memória:** cada thread tem a sua, cada `Mutex` também, e uma área congelada não muda mais. Um objeto nunca é alcançado por duas threads que possam alterá-lo. O que passa de uma área para outra é número, `struct`, texto (copiado), valor compartilhado, `own` (muda de dono) ou `copy x`, sempre escrito.
 - **Valores compartilhados**, em `std/thread`:
   - `Shared<T>`: só leitura. Nasce de `region(() => ...)`, sem cópia, ou de `new Shared(copy x)`.
   - `Atomic<T>`: um número ou `boolean`, com `read`, `write` e `update`.
-  - `Mutex<T>`: qualquer dado, também um `Map` de objetos. Só se mexe nele dentro de `lock((ref value) => ...)`.
-  - `Channel<T>`: uma fila entre threads.
+  - `Mutex<T>`: qualquer dado, também um `Map` de objetos. Só se mexe nele dentro de `lock((ref value) => ...)`, e nada espera ali dentro. Um de objetos tem uma área própria, de uns 16 KiB: um processo no Linux aguenta cerca de 13.000 deles.
+  - `Channel<T>`: uma fila entre threads, de números, textos, `struct`, `Shared`, listas `own` e recursos.
 - **Tarefas:** `scope({ threads, stackSize, cores, priority }, (ref tasks) => { ... })` abre threads do sistema e só termina quando todas acabaram. O primeiro erro de uma tarefa cancela as outras e sobe pelo `scope`.
 - **Cancelar:** a tarefa acaba na próxima espera, sem passar por `catch`, e os seus `own` são soltos.
 - **Esperar:** uma só função para cada ação. Em uma função `async`, a chamada que espera leva `await` e deixa a thread livre. Em uma comum, a mesma chamada, sem `await`, ocupa a thread até terminar. Vale também para as funções `async` do programa. Não há `then`, `Promise.all` nem espera esquecida. O caso que o compilador não vê para com o defeito `D0011`, em vez de travar o servidor.

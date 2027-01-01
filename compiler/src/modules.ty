@@ -1011,16 +1011,18 @@ function checkExportedOnce(ref m: Compiler, name: u64, at: u64): void throws Rej
 
 // Others must be able to write every type and error that something exported mentions.
 export function checkCitations(ref m: Compiler): void {
+  const visited = new Map<u64, u64>();
   for (const module of m.modules) {
     if (module.cited) {
       const list: Declared[] = module.declared.values();
       for (const declared of list) {
         if (declared.isExport) {
           try {
-            try checkCited(ref m, declared, 0, 0);
+            try checkCited(ref m, declared, 0, 0, ref visited);
           } catch (e) {
             switch (e.kind) {
               case "Rejected":
+                visited.clear(); // those on the way were not looked into until the end
                 keepRejection(ref m);
                 break;
             }
@@ -1031,17 +1033,22 @@ export function checkCitations(ref m: Compiler): void {
   }
 }
 
-// Place is where the name being looked into is cited, or 0 for the export itself.
+// Place is where the name being looked into is cited, or 0 for the export itself. Visited has the
+// least depth at which each name was looked into: again, and not less deep, it would tell nothing
+// new, and the time would double with each type that cites the one before twice.
 function checkCited(
   ref m: Compiler,
   declared: Declared,
   place: u64,
   depth: u64,
+  ref visited: Map<u64, u64>,
 ): void throws Rejected {
   const symbol = globalSymbol(m, declared.name);
-  if (symbol === null || depth > 100) {
+  const before = visited.get(declared.name);
+  if (symbol === null || depth > 100 || (before !== null && before <= depth)) {
     return;
   }
+  visited.set(declared.name, depth);
   const mine = symbol.func !== null ? symbol.func!.parameters
     : symbol.kind === SY_TYPE
       && hasRecord(symbol.type)
@@ -1081,7 +1088,7 @@ function checkCited(
       continue;
     }
     if (cited.kind === SY_TYPE && isAlias(m, cited)) {
-      try checkCited(ref m, other, at, depth + 1);
+      try checkCited(ref m, other, at, depth + 1, ref visited);
       continue;
     }
     if (m.told.has(m.tokens[other.first].at)) {

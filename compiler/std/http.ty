@@ -702,6 +702,7 @@ const GO_AHEAD: string = "HTTP/1.1 100 Continue\r\n\r\n";
 // What serve sends to a client that sends these bytes and no more. No time passes and there is no
 // network: the peer is 127.0.0.1:0, and the date is always the first of 1970.
 export function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): string uses io.err, F {
+  #waits();
   const limits = limitsOf(options);
   const date = dateOf(0);
   const parts: string[] = [];
@@ -799,6 +800,7 @@ interface Hall {
 // Answers the requests that come to this listener, one at a time, until someone stops it: answer,
 // with server.stop(), or who runs the program, with Ctrl+C.
 export function serve<F extends Effect>(listener: own Listener, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): void throws NetFailed uses io.err, net.listen, F {
+  #waits();
   const limits = limitsOf(options);
   const inside = #inside(listener);
   const hall = try openHall(inside.handle, inside.address, limits);
@@ -1295,6 +1297,7 @@ export class InvalidResponse extends Error {
 // Sends one request, in a connection of its own, and gives back what was answered, whatever the
 // status is. It does not follow redirections.
 export function sendRequest(options: ClientOptions): Response throws NetFailed | InvalidResponse uses net.connect {
+  #waits();
   const timeout: u32 = options.timeout ?? 30_000;
   const head: usize = options.headerLimit ?? 0x10000;
   const body: usize = options.bodyLimit ?? 0x1000000;

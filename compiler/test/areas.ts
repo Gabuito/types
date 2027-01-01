@@ -26,12 +26,13 @@ const pick = <T>(list: T[]): T => list[rnd(list.length)]!;
 // ---------------------------------------------------------------- what the programs have
 
 interface Item { id: number; o: Item | null; r: Item | null; s: number | null; h: Item | null }
-type Kind = "obj" | "view" | "text" | "shared" | "own";
+// "mutex" is a Mutex of an object, and "cells" and "cellh" are of a text and of a Shared, each with its value now.
+type Kind = "obj" | "view" | "text" | "shared" | "own" | "mutex" | "cells" | "cellh";
 type Value = Item | number | null;
 interface Name { text: string; kind: Kind; value: Value; place: Place; changes: boolean; gone: boolean }
 // A task, a region, the body of a scope or the whole function.
 interface Place {
-  kind: "main" | "scope" | "spawn" | "region";
+  kind: "main" | "scope" | "spawn" | "region" | "lock";
   outer: Place | null;
   names: Name[];
   at: number; // the line that opens it, which depends on what is inside: what it can throw
@@ -41,8 +42,9 @@ interface Place {
   canMiss: boolean; // and OutOfMemory
 }
 
-const types: Record<Kind, string> = { obj: "Item | null", view: "readonly Item | null", text: "string | null", shared: "Shared<Item> | null", own: "own u8[]" };
-const prelude = `import { Atomic, region, scope, Shared, Task, ThreadFailed } from "std/thread";
+const types: Record<Kind, string> = { obj: "Item | null", view: "readonly Item | null", text: "string | null", shared: "Shared<Item> | null", own: "own u8[]", mutex: "Mutex<Item>", cells: "Mutex<string>", cellh: "Mutex<Shared<Item>>" };
+const fixed: Kind[] = ["own", "mutex", "cells", "cellh"];
+const prelude = `import { Atomic, Channel, Mutex, region, scope, Shared, Task, ThreadFailed } from "std/thread";
 import { collectMemory } from "std/memory";
 
 interface Item { readonly id: u32; o: Item | null; r: readonly Item | null; s: string | null; h: Shared<Item> | null; }
@@ -50,6 +52,8 @@ class Lost extends Error { readonly s: string | null; readonly h: Shared<Item> |
 function made(id: u32): Item { return { id, o: null, r: null, s: null, h: null }; }
 function maybe(id: u32): Item | null { return id === 0 ? null : made(id); }
 function orNew(item: readonly Item | null): readonly Item { return item ?? made(1); }
+function same(item: Item | null): Item | null { return item; }
+function orTwo(item: Item | null): Item { return item ?? made(2); }
 function getO(item: Item | null): Item | null { return item === null ? null : item.o; }
 function viewO(item: readonly Item | null): readonly Item | null { return item === null ? null : item.o; }
 function getR(item: readonly Item | null): readonly Item | null { return item === null ? null : item.r; }
@@ -60,6 +64,16 @@ function kept(h: Shared<Item>): Shared<Item> | null { return h; }
 function read(h: Shared<Item> | null): readonly Item | null { return h === null ? null : h.read(); }
 function textOf(n: u32): string | null { return \`\${n}0\${n}\`; }
 function stamp(ref item: Item | null): string | null { if (item !== null) { item.s = textOf(77); } return textOf(78); }
+function orText(s: string | null): string { return s ?? "101"; }
+function orShared(h: Shared<Item> | null): Shared<Item> { const one = made(1); return h ?? new Shared(copy one); }
+function sent(s: string | null): string | null {
+  const c = new Channel<string>(2);
+  try { try c.send(orText(s)); try c.send("x"); return try c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return "0"; } }
+}
+function handed(h: Shared<Item> | null): Shared<Item> | null {
+  const c = new Channel<Shared<Item>>(1);
+  try { try c.send(orShared(h)); collectMemory(); return try c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return null; } }
+}
 function no(): boolean { return cells().length === 0; }
 function cells(): u32[] { return [1]; }
 function textSum(s: string | null): u64 { return s === null ? 5 : (parse<u64>(s) ?? 999_999) % 1_000_003; }
@@ -95,12 +109,15 @@ const copyOf = (value: Item | null, seen = new Map<Item, Item>()): Item | null =
   return made;
 };
 
+// What orText, orShared and orNew give.
+const orOne = (value: Value, kind: Kind): Value => value ?? (kind === "text" || kind === "cells" ? 1 : { id: 1, o: null, r: null, s: null, h: null });
+
 // ---------------------------------------------------------------- as regras
 
 // The literals between this variable and whoever uses it.
 function borders(name: Name, place: Place): string[] {
   const found: string[] = [];
-  for (let one: Place | null = place; one !== null && one !== name.place; one = one.outer) if (one.kind === "spawn" || one.kind === "region") found.push(one.kind);
+  for (let one: Place | null = place; one !== null && one !== name.place; one = one.outer) if (one.kind === "spawn" || one.kind === "region" || one.kind === "lock") found.push(one.kind);
   return found;
 }
 function canRead(name: Name, place: Place, copied = false): boolean {
@@ -113,11 +130,15 @@ function canRead(name: Name, place: Place, copied = false): boolean {
 }
 // A task keeps what belongs to whoever opened it, in the body of the same scope.
 const canTake = (name: Name, place: Place) => !name.gone && place.kind === "spawn" && name.place === place.outer;
+// Who has a Mutex, or is called by who has one, cannot wait.
+const isHeld = (place: Place | null): boolean => place !== null && (place.kind === "lock" || isHeld(place.outer));
+// Two tasks that use the same Mutex would make the sum depend on who runs first.
+const isAlone = (name: Name, place: Place) => !name.gone && !borders(name, place).includes("spawn");
 const canChange = (name: Name, place: Place) => !name.gone && borders(name, place).length === 0;
 
 // ---------------------------------------------------------------- the programs
 
-interface Program { lines: string[]; sum: number; refused: { lines: string[]; at: number } | null; uses: Record<string, number> }
+interface Program { lines: string[]; sum: number; refused: { lines: string[]; at: number; waits: boolean } | null; uses: Record<string, number> }
 
 function program(number: number): Program {
   const lines = [`function p${number}(total: Atomic<u64>): void throws ThreadFailed | OutOfMemory uses thread.start, memory.collect {`];
@@ -135,21 +156,22 @@ function program(number: number): Program {
     return found.length === 0 ? null : here.length > 0 && rnd(3) > 0 ? pick(here) : pick(found);
   };
   // A line that the compiler has to refuse, at the end of what is already there: one stays per program, any of them.
-  const refuse = (line: string) => {
+  const refuse = (line: string, waits = false) => {
     if (rnd(++tried) !== 0) return;
     const all = [...lines, line];
     let inner = null as Place | null;
     for (let one: Place | null = place; one; one = one.outer) {
       inner = { ...one, canFail: one.canFail || (inner?.canFail ?? false), canMiss: one.canMiss || (inner?.canMiss ?? false) };
-      all[one.at] = one.open(inner);
+      // A scope cut before its tasks gets one, or its `try` and the `catch` around it would have nothing to do.
+      all[one.at] = one.open(inner) + (one.kind === "scope" ? " try tasks.spawn(() => {});" : "");
       all.push(...one.close(inner));
     }
-    refused = { lines: all, at: lines.length };
+    refused = { lines: all, at: lines.length, waits };
   };
   const declare = (kind: Kind, code: string, value: Value, what: string): Name => {
-    const name: Name = { text: `v${++names}`, kind, value, place, changes: kind !== "own" && rnd(6) === 0, gone: false };
+    const name: Name = { text: `v${++names}`, kind, value, place, changes: !fixed.includes(kind) && rnd(6) === 0, gone: false };
     if (name.changes) say(`let ${name.text}: ${types[kind]} = null; ${name.text} = ${code};`, what);
-    else say(kind === "own" ? `const ${name.text} = ${code};` : `const ${name.text}: ${types[kind]} = ${code};`, what);
+    else say(fixed.includes(kind) ? `const ${name.text} = ${code};` : `const ${name.text}: ${types[kind]} = ${code};`, what);
     place.names.push(name);
     return name;
   };
@@ -167,12 +189,18 @@ function program(number: number): Program {
       if (one.gone || rnd(3) === 0) continue;
       if (one.kind === "obj" || one.kind === "view") { say(`add(total, sumOf(${one.text}, 4));`, "sum"); sum += sumOf(item(one), 4); }
       else if (one.kind === "shared") { say(`add(total, sumOf(read(${one.text}), 4));`, "sum"); sum += sumOf(item(one), 4); }
+      else if (fixed.slice(1).includes(one.kind)) {
+        if (isHeld(place)) continue;
+        if (one.kind === "mutex") { say(`add(total, sumOf(${one.text}.lock((ref q) => copy q), 4));`, "sum"); sum += sumOf(item(one), 4); }
+        else if (one.kind === "cells") { say(`add(total, textSum(${one.text}.lock((ref q) => q)));`, "sum"); sum += textSum(one.value as number | null); }
+        else { say(`add(total, ${one.text}.lock((ref q) => sumOf(read(q), 4)));`, "sum"); sum += sumOf(item(one), 4); }
+      }
       else if (one.kind === "text") { say(`add(total, textSum(${one.text}));`, "sum"); sum += textSum(one.value as number | null); }
     }
   };
   const step = (depth: number): void => {
     const [a, b, s, h, v, o] = [some("obj"), some("obj"), some("text"), some("shared"), some("view"), some("own")];
-    const x = a?.text, c = rnd(24);
+    const x = a?.text, c = rnd(30);
     if (c < 3) { const id = 1 + rnd(50000); declare("obj", `maybe(${id})`, { id, o: null, r: null, s: null, h: null }, "new"); }
     else if (c === 3) { const n = 1 + rnd(99999); declare("text", `textOf(${n})`, n, "text"); }
     else if (c < 8) { // a field changes
@@ -224,17 +252,36 @@ function program(number: number): Program {
       const other = to && pick([...all().filter((one) => one.changes && one.kind === to.kind && one !== to), null]);
       const from = other ?? (to && some(to.kind));
       if (!to || !from || from === to) return;
-      if (from.changes) { // both change
+      if (from.changes && !(from.text + to.text).includes("q")) { // both change
         const line = `[${to.text}, ${from.text}] = [${from.text}, ${to.text}];`;
         if (!canChange(to, place) || !canChange(from, place) || !canRead(to, place) || !canRead(from, place)) return refuse(line);
         say(line, "exchange");
         [to.value, from.value] = [from.value, to.value];
         return;
       }
-      const line = `${to.text} = ${from.text};`;
-      if (canChange(to, place) && canRead(from, place)) { say(line, "assign"); to.value = from.value; } else refuse(line);
-    } else if (depth < 4) {
-      if (c < 21) inScope(depth);
+      const isHeldBy = to.text.startsWith("q"); // what a Mutex keeps is never null
+      const line = `${to.text} = ${isHeldBy ? `${to.kind === "text" ? "orText" : "orShared"}(${from.text})` : from.text};`;
+      if (canChange(to, place) && canRead(from, place)) { say(line, "assign"); to.value = isHeldBy ? orOne(from.value, to.kind) : from.value; } else refuse(line);
+    } else if (c === 24) { // a Mutex is made
+      const way = rnd(5);
+      if (way === 0) { const n = 1 + rnd(99999); if (s && canRead(s, place)) declare("cells", `new Mutex<string>(orText(${s.text}))`, orOne(s.value, "text"), "mutex"); else declare("cells", `new Mutex<string>(orText(textOf(${n})))`, n, "mutex"); }
+      else if (way === 1) { if (h) attempt(canRead(h, place), "cellh", `new Mutex<Shared<Item>>(orShared(${h.text}))`, () => orOne(h.value, "shared"), "mutex"); }
+      else if (way === 2) { // an object written there
+        const o = a && canRead(a, place, true) ? a : null;
+        if (x) refuse(`const v0 = new Mutex<Item>({ id: 5, o: null, r: ${x}, s: null, h: null });`);
+        declare("mutex", `new Mutex<Item>({ id: 5, o: null, r: ${o ? `copy ${o.text}` : "null"}, s: null, h: null })`, { id: 5, o: null, r: o && copyOf(item(o)), s: null, h: null }, "mutex");
+      } else if (a) {
+        const isCopied = rnd(4) > 0;
+        attempt(isCopied && canRead(a, place), "mutex", `new Mutex<Item>(${isCopied ? "copy " : ""}orNew(${x}))`, () => copyOf(item(a) ?? { id: 1, o: null, r: null, s: null, h: null }), "mutex");
+      }
+    } else if (c === 25) { // through a Channel
+      const from = rnd(2) ? s : h;
+      if (from && isHeld(place)) { if (canRead(from, place)) refuse(`${from === s ? "sent" : "handed"}(${from.text});`, true); }
+      else if (from) attempt(canRead(from, place), from.kind, `${from === s ? "sent" : "handed"}(${from.text})`, () => orOne(from.value, from.kind), "channel");
+    } else if (depth < 4 && c > 25) inLock(depth);
+    else if (depth < 4) {
+      if (isHeld(place) && c < 21) refuse("scope((ref tasks) => {});", true);
+      else if (c < 21) inScope(depth);
       else inRegion(depth);
     }
   };
@@ -336,6 +383,47 @@ function program(number: number): Program {
     fill(rnd(3), depth + 1);
     leave("});");
   };
+  const inLock = (depth: number) => {
+    const m = pick([some("mutex"), some("cells", "cellh")]) ?? some("mutex", "cells", "cellh");
+    if (!m || !isAlone(m, place)) return;
+    const word = rnd(4) ? "lock" : "repair";
+    if (isHeld(place)) return refuse(`${m.text}.${word}((ref q) => {});`, true);
+    const number = ++calls;
+    uses["lock"] = (uses["lock"] ?? 0) + 1;
+    const kind: Kind = m.kind === "mutex" ? "obj" : m.kind === "cells" ? "text" : "shared";
+    const inside: Name = { text: `q${number}`, kind, value: m.value, place, changes: kind !== "obj", gone: false };
+    // A Mutex used in there makes its area be collected at the end, and has to change nothing.
+    const asks = rnd(3) === 0 ? pick([m, some("mutex", "cells", "cellh")]) ?? m : null;
+    const begin = () => { if (asks) { uses["settle"] = (uses["settle"] ?? 0) + 1; lines.push(`if (${asks.text}.isBroken()) { add(total, 1); }`); } inside.place = place; place.names.push(inside); if (kind === "obj") lines.push(`const q${number}: Item | null = same(p${number});`); };
+    const open = `${m.text}.${word}((ref ${kind === "obj" ? "p" : "q"}${number})`;
+    if (rnd(4) === 0) { // it throws, and what changed stays
+      lines.push(`let s${number}: string | null = null; let h${number}: Shared<Item> | null = null;`, "try {");
+      const end = (from: Place) => ["});", caught(number, from)];
+      enter("lock", () => `try ${open} => {`, (from) => [lost, ...end(from)]);
+      begin();
+      fill(1 + rnd(5), depth + 1);
+      const thrown = lose();
+      lines.push(...end(leave()));
+      m.value = inside.value;
+      receive(number, thrown);
+      return;
+    }
+    let result: Name | null = null;
+    enter("lock", (from) => `${result ? `const t${number} = ` : ""}${rest(from) === "" ? "" : "try "}${open}${result ? `: ${types[result.kind]}` : ""} => {`, () => ["});"]);
+    begin();
+    fill(1 + rnd(6), depth + 1);
+    const back = some("obj", "view", "text", "shared");
+    const isManaged = back?.kind === "obj" || back?.kind === "view";
+    if (back && !canRead(back, place, isManaged)) refuse(`return ${isManaged ? "copy " : ""}${back.text};`);
+    else if (back) {
+      if (isManaged) refuse(`return ${back.text};`);
+      result = { ...back, kind: isManaged ? "obj" : back.kind, value: isManaged ? copyOf(item(back)) : back.value };
+    }
+    leave(result ? `return ${isManaged ? "copy " : ""}${back!.text};` : "", "});");
+    m.value = inside.value;
+    const found = result as Name | null;
+    if (found) declare(found.kind, `t${number}`, found.value, "unlock");
+  };
   const inRegion = (depth: number) => {
     const number = ++calls;
     uses["region"] = (uses["region"] ?? 0) + 1;
@@ -353,9 +441,9 @@ function program(number: number): Program {
     fill(1 + rnd(5), depth + 1);
     const back = some("obj");
     const right = back !== null && canRead(back, place);
-    if (back && !right) refuse(`return ${back.text} ?? made(2);`);
+    if (back && !right) refuse(`return orTwo(${back.text});`);
     const value = (right ? item(back!) : null) ?? { id: 2, o: null, r: null, s: null, h: null };
-    leave(right ? `return ${back!.text} ?? made(2);` : "return made(2);", "});");
+    leave(right ? `return orTwo(${back!.text});` : "return made(2);", "});");
     declare("shared", `kept(k${number})`, value, "freeze");
   };
   fill(6 + rnd(10), 0);
@@ -388,8 +476,9 @@ async function batch(first: number, size: number): Promise<void> {
   const here = join(folder, String(first));
   mkdirSync(here);
   // The refused ones go together. The compiler shows a hundred errors, and here there is one per function.
-  const rejected = made.flatMap((one) => (one.refused ? [one.refused] : []));
-  const files = Array.from({ length: Math.ceil(rejected.length / 90) }, (_, i) => {
+  // A wait with a lock held is only looked for in a file without other errors, so those go in files of their own.
+  const refusals = made.flatMap((one) => (one.refused ? [one.refused] : []));
+  const files = [false, true].flatMap((waits) => { const rejected = refusals.filter((one) => one.waits === waits); return Array.from({ length: Math.ceil(rejected.length / 90) }, (_, i) => {
     const wanted = new Map<number, string>();
     let [source, line] = [prelude, lineCount];
     for (const { lines, at } of rejected.slice(i * 90, i * 90 + 90)) {
@@ -398,9 +487,9 @@ async function batch(first: number, size: number): Promise<void> {
       line += lines.length;
     }
     refusedLines += wanted.size;
-    writeFileSync(join(here, `recusado${i || ""}.ty`), `${source}export function main(): void {}\n`);
-    return { file: join(here, `recusado${i || ""}.ty`), wanted };
-  });
+    writeFileSync(join(here, `${waits ? "espera" : "recusado"}${i || ""}.ty`), `${source}export function main(): void {}\n`);
+    return { file: join(here, `${waits ? "espera" : "recusado"}${i || ""}.ty`), wanted };
+  }); });
   writeFileSync(join(here, "aceito.ty"), prelude + made.map((one) => one.lines.join("\n")).join("\n") + "\n" + main(made.map((_, i) => `p${first + i}`), "thread.start, memory.collect"));
   const checks = async (file: string, wanted: Map<number, string>) => {
     const { stderr } = await run(compiler, ["check", file]);

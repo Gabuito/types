@@ -20,7 +20,7 @@ if ((task !== "prepare" && !group) || !/^[0-9a-f]{64}$/.test(wanted ?? "")) {
 const compiler = join(root, "build", "windows-x64", "types.exe");
 const folder = join(root, "out", "windows");
 const references = join(root, "references", "windows-x64");
-const helpers = ["watch", "overflow", "memory"].filter((name) => existsSync(join(root, "compiler", "test", `${name}.c`)));
+const helpers = ["watch", "overflow", "memory", "walk"].filter((name) => existsSync(join(root, "compiler", "test", `${name}.c`)));
 
 function need(what: string, { exit, failure, stdout, stderr }: Outcome): void {
   if (failure || exit !== 0) throw new Error(`${what}: ${failure ?? `código ${exit}`}\n${stdout}${stderr}`);
@@ -94,7 +94,7 @@ function test([name, ...args]: string[]): boolean {
   if (helpers.includes("memory")) env["TYPES_TEST_JOB"] = join(folder, "memory.exe");
   const outcome = run([process.execPath, file, ...args], "", { timeoutMs: 3_600_000, cwd: root, env });
   const ok = !outcome.failure && outcome.exit === 0;
-  const shown = ok ? outcome.stdout.trim().split("\n").slice(-4).join("\n").slice(0, 1500) : isDetailed ? (outcome.stdout + outcome.stderr).trim().slice(-6000) : `${cases(outcome.stdout + outcome.stderr)}${hidden}`;
+  const shown = ok ? outcome.stdout.trim().split("\n").slice(-4).join("\n").slice(0, 1500) : isDetailed ? (outcome.stdout + outcome.stderr).trim().slice(-6000) : `${outcome.failure ?? `código ${outcome.exit}`}; ${cases(outcome.stdout + outcome.stderr)}${hidden}`;
   report(`${ok ? "passou" : "FALHOU"} ${label}, ${Math.round(outcome.ms / 1000)} s: ${shown}`);
   return ok;
 }

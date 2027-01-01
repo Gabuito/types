@@ -16,7 +16,7 @@ The language, the commands, the exit codes and the messages of the compiler are 
 | `tests/programs/NAME/` | Program in Types (`main.ty`), references (`ref.c`, `ref.ts`) and expected result (`test.json`) |
 | `tests/rejected/NAME/` | Program that the compiler must refuse (`bad.ty`) and its correct version (`good.ty`) |
 | `examples/NAME/` | Example project, with its own tests. `compiler/test/examples.ts` runs them and talks to the finished program |
-| `web/` | The page that runs the published `types` in a browser, and its own test. [`web/README.md`](../web/README.md) explains it. It is not part of the validation |
+| `web/` | The site, with the published `types` inside of the browser, and its own test. [`web/README.md`](../web/README.md) explains it. It is not part of the validation |
 | `tests/required.json` | What already passed on each system and cannot stop passing |
 | `tools/` | Comparator, report and their tests |
 
@@ -94,7 +94,7 @@ gh api -X POST repos/Gabuito/types/actions/workflows/windows.yml/dispatches -f r
 ```
 
 - **What is tested.** The SHA-256 is that of the `types.exe` that the host of the session generated and validated. The workflow builds the compiler of the same commit and stops if its sum is another one, so the tested file is the same, byte by byte. That first job runs on Linux, but it tests nothing there.
-- **What runs.** The groups of [`tools/lib/windows.ts`](../tools/lib/windows.ts), each one on its own machine: the comparison without measures, the tests of the compiler that the kit runs, and the ones that the kit leaves out. A test that fails rejects the pass.
+- **What runs.** The groups of [`tools/lib/windows.ts`](../tools/lib/windows.ts), each one on its own machine: the comparison without measures, the tests of the compiler that the kit runs, the ones that the kit leaves out, and the stack, walked one instruction at a time. A test that fails rejects the pass.
 - **Name.** The results are of "Windows (virtual machine of GitHub)", never of a physical computer. Times from there are not a measure of performance.
 - **The logs are public.** Of a failure, only the names of the test and of its cases appear. `inputs[details]=true` writes the rest, and is only for a failure that is known not to be exploitable in a published version.
 - **Permissions.** The workflow only reads the repository and has no secret. The actions it uses are only those of GitHub, fixed by commit.
@@ -130,9 +130,9 @@ A patch never breaks compatibility, with one exception: it can refuse a program 
 ## Releasing a version
 
 1. In a PR, change the file `version.json` and write the notes in `docs/versoes/VERSION.md`: what is new and the known limits. Validate and merge. The result of the validation is added at the end of the notes.
-2. In the commit of the version, run `node tools/validate.ts` and `node tools/release.ts`. The files are left in `out/release/`.
+2. In the commit of the version, run `node tools/validate.ts` and `node tools/release.ts`. The files are left in `out/release/`. The same `types.exe` must also pass on [Windows on GitHub](#windows-on-github).
 3. Publish with `node tools/release.ts --publish`, on a computer whose `gh` can create releases. The cloud sessions cannot. The alternative is to create the release on the page of GitHub, with the files and the text of `notes.md`.
-4. Test the page of `web/` with the new version and publish it, as [`web/README.md`](../web/README.md) says.
+4. Add the version to the site of `web/`, test it and publish it, as [`web/README.md`](../web/README.md) says.
 
 A version only of corrections can come out of a line of its own, from the tag of the previous version, without taking what `main` already has of the next one. The corrections reach `main` by a PR of the same line. The commit of the version must be contained in `main`, have the complete validation approved in itself and descend from the previous version.
 

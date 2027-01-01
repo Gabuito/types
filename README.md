@@ -1,4 +1,4 @@
-# Types
+# <img src="web/site/logo.svg" width="96" height="96" align="center" alt="The logo of Types"> Types
 
 A language with the syntax of TypeScript that compiles to a native program, with no virtual machine and nothing to install next to it. It is made for AI agents and people to write the same code: before anything runs, the compiler says which errors each function can throw and what it uses from the system.
 
@@ -116,6 +116,7 @@ In 24 comparison programs, on Linux, 0.7.0 takes on average 0.36 times the time 
 
 | To | Read |
 | --- | --- |
+| Try it without installing | The [site](https://gabuito.github.io/types/): the documents with a search, a playground, and the compiler inside of the browser |
 | Learn | [Getting started with Types](docs/getting-started.md) and the [manual](https://github.com/Gabuito/types/blob/v0.7.0/compiler/guide.md) |
 | See a whole project | [An MCP server](examples/mcp-notes/README.md) that lets an agent read the notes of a folder |
 | Move from one version to another | The notes of [0.7.0](docs/versoes/0.7.0.md), [0.6.0](docs/versoes/0.6.0.md), [0.5.3](docs/versoes/0.5.3.md), [0.5.2](docs/versoes/0.5.2.md), [0.5.1](docs/versoes/0.5.1.md), [0.5.0](docs/versoes/0.5.0.md), [0.4.1](docs/versoes/0.4.1.md), [0.4.0](docs/versoes/0.4.0.md), [0.3.1](docs/versoes/0.3.1.md), [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) |

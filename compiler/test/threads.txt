@@ -797,3 +797,770 @@ try scope((ref tasks) => {
 });
 ---
 109
+=== T0302 a Mutex of a number
+***
+const m = new Mutex<§u32>(0);
+=== T0323 a Mutex of a resource
+import { Connection } from "std/net";
+function f(c: own Connection): void { const m = new Mutex<§own Connection>(c); }
+***
+=== T0325 a Mutex that leads to another one
+interface App { readonly pages: Mutex<string>; }
+function f(app: Shared<App>): void { const m = new Mutex<§Shared<App>>(app); }
+***
+=== T0325 a Channel in an object of a Mutex
+interface Node { name: string; readonly next: Map<string, Channel<u32>>; }
+function f(m: Mutex<§Node[]>): void {}
+***
+=== T0325 a Channel of a Mutex
+***
+const c = new Channel<§Mutex<string>>(1);
+=== T0325 in the instance of a generic
+function f<T extends Copyable>(value: T): void { const m = new Mutex<T>(copy value); print(`${m.isBroken()}`); }
+interface App { readonly pages: Mutex<string>; }
+function g(app: Shared<App>): void { §f(app); }
+***
+=== T0319 a Mutex of any type
+function f<T>(m: Mutex<§T>): void {}
+***
+=== T0319 a Channel of any type
+function f<T extends Copyable>(m: Channel<§T>): void {}
+***
+=== T0322 a Mutex of a function
+interface Calls { f: () => void; }
+function f(m: Mutex<§Calls>): void {}
+***
+=== T0323 a Channel of objects
+interface User { name: string; }
+***
+const c = new Channel<§User>(8);
+=== T0323 a Channel of files being written
+import { FileFailed, FileWriter } from "std/fs";
+function f(c: Channel<§own FileWriter>): void {}
+***
+=== T0323 a Channel of functions
+***
+const c = new Channel<§() => void>(1);
+=== T0324 a new Mutex without copy
+***
+const a: u32[] = [1];
+const m = new Mutex<u32[]>(§a);
+=== T0324 a new Mutex without copy and without the type
+***
+const a: u32[] = [1];
+const m = new Mutex(§a);
+=== T0324 an object of outside in what goes to a new Mutex
+interface Box { list: u32[]; n: u32; }
+***
+const a: u32[] = [1];
+const m = new Mutex<Box>({ list: §a, n: 1 });
+=== T0324 what the lock returns
+***
+const m = new Mutex<u32[][]>([]);
+const a = m.lock((ref all) => all§[0]);
+=== T0324 what the lock returns in a block
+interface Box { first: u32[]; n: u32; }
+***
+const m = new Mutex<u32[][]>([]);
+const a = m.lock((ref all): Box => { return { first: all§[0], n: 1 }; });
+=== T0324 what the lock uses from outside
+***
+const m = new Mutex<u32[][]>([]);
+const a: u32[] = [1];
+m.lock((ref all) => { all.push(§a); });
+=== T0324 what the lock of a text returns
+***
+const m = new Mutex<string>("a b");
+const a: string[] = ["x"];
+const b = m.lock((ref all) => §a);
+=== T0323 the lock changes a variable of outside
+***
+const m = new Mutex<u32[]>([]);
+let n: usize = 0;
+m.lock((ref all) => { §n = all.length; });
+=== T0324 the lock changes an array of outside
+***
+const m = new Mutex<u32[]>([]);
+const list: u32[] = [];
+m.lock((ref all) => { §list.push(all[0]); });
+=== T0323 the lock uses an own of outside
+***
+const m = new Mutex<u32[]>([]);
+const list = try alloc<u32>(3);
+m.lock((ref all) => { all.push(§list[0]); });
+free(list);
+=== T0323 the lock uses a function of outside
+***
+const m = new Mutex<u32[]>([]);
+const f: () => u32 = () => 1;
+m.lock((ref all) => { all.push(§f()); });
+=== T0323 the lock throws something with an object
+interface Box { n: u32; }
+class Full extends Error { readonly box: Box; }
+***
+const m = new Mutex<u32[]>([]);
+try { try m.lock(§(ref all) => { const box: Box = { n: 1 }; throw new Full({ box }); }); } catch (e) { switch (e.kind) { case "Full": break; } }
+=== T0203 the whole value of a managed Mutex
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref all) => { §all = []; });
+=== T0302 a parameter without ref
+***
+const m = new Mutex<u32[]>([]);
+m.lock((§all) => { print(all.length); });
+=== T0302 a parameter of an own with ref before it
+***
+const list = try alloc<u32>(3);
+const m = new Mutex<own u32[]>(list);
+m.lock((ref §all) => { print(all.length); });
+=== T0302 a parameter of another type
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref §all: string[]) => { print(all.length); });
+=== T0302 one parameter too many
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref all, §other) => { print(all.length); });
+=== T0302 a ref to a text outside of a lock
+***
+const f = (§ref text: string): void => { print(text); };
+=== T0323 a function in a variable
+***
+const m = new Mutex<u32[]>([]);
+const f = (ref all: u32[]): void => { all.push(1); };
+m.lock(§f);
+=== T0411 an own that went to a Mutex
+***
+const list = try alloc<u32>(3);
+const m = new Mutex<own u32[]>(list);
+print(§list.length);
+=== T0411 an own that went to a Channel that was closed
+***
+const c = new Channel<own u32[]>(2);
+const list = try alloc<u32>(3);
+try { try c.send(list); } catch (e) { switch (e.kind) { case "ChannelClosed": print(§list.length); break; } }
+=== T0311 a method that a Channel does not have
+***
+const c = new Channel<u32>(2);
+c.§push(1);
+=== T0302 another option
+***
+const c = new Channel<u32>(2);
+print(try c.receive(§{ wait: 3 }));
+=== T0501 send without try
+***
+const c = new Channel<u32>(2);
+c.§send(1);
+=== T0514 sleep in a lock
+import { sleep } from "std/time";
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref all) => { §sleep(5); });
+=== T0514 a lock in a lock
+***
+const a = new Mutex<u32[]>([]);
+const b = new Mutex<u32[]>([]);
+a.lock((ref x) => { b.§lock((ref y) => { y.push(1); }); });
+=== T0514 the same lock in itself
+***
+const a = new Mutex<u32[]>([]);
+a.lock((ref x) => { a.§repair((ref y) => { y.push(1); }); });
+=== T0514 send in a lock
+***
+const a = new Mutex<u32[]>([]);
+const c = new Channel<u32>(2);
+#ChannelClosed try a.lock((ref x) => { try c.§send(x[0]); });
+=== T0514 a function that waits in the end
+function third(c: Channel<u32>): u32 { try { return try c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return 0; } } }
+function second(c: Channel<u32>): u32 { return third(c) + 1; }
+***
+const a = new Mutex<u32[]>([]);
+const c = new Channel<u32>(2);
+a.lock((ref x) => { x.push(§second(c)); });
+=== T0514 a function that makes one that waits
+function third(c: Channel<u32>): u32 { try { return try c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return 0; } } }
+function maker(c: Channel<u32>): () => u32 { return () => third(c); }
+***
+const a = new Mutex<u32[]>([]);
+const c = new Channel<u32>(2);
+a.lock((ref x) => { const f = §maker(c); x.push(f()); });
+=== T0514 a literal that waits, for map
+import { sleep } from "std/time";
+***
+const a = new Mutex<u32[]>([]);
+a.lock((ref x) => { const y = x.map((n) => { §sleep(n); return n; }); x.push(y[0]); });
+=== T0514 a function of the program that waits, as a value
+import { sleep } from "std/time";
+function slow(n: u32): u32 { sleep(n); return n; }
+***
+const a = new Mutex<u32[]>([]);
+a.lock((ref x) => { const y = x.map(§slow); x.push(y[0]); });
+=== T0514 a function of the program that waits, given to lock
+import { sleep } from "std/time";
+function slow(ref all: u32[]): void { sleep(all[0]); }
+***
+const a = new Mutex<u32[]>([]);
+a.lock(§slow);
+=== T0514 a scope in a lock
+***
+const a = new Mutex<u32[]>([]);
+try a.lock((ref x) => { try §scope((ref tasks) => { try tasks.spawn(() => {}); }); });
+=== T0514 readLine in a lock
+function ask(): string uses io.in { try { return try readLine() ?? ""; } catch (e) { switch (e.kind) { case "ReadFailed": return ""; } } }
+function f(a: Mutex<string[]>): void uses io.in { a.lock((ref x) => { x.push(§ask()); }); }
+***
+=== ok a Map in a Mutex, and what is read of it
+interface User { name: string; tags: string[]; }
+***
+const users = new Mutex<Map<u32, User>>(new Map());
+const ana: User = { name: "Ana", tags: ["a", "b"] };
+users.lock((ref all) => { all.set(1, copy ana); all.set(2, { name: "Bia", tags: [] }); });
+ana.tags.push("c");
+const one = users.lock((ref all) => copy all.get(1));
+const names = users.lock((ref all) => { const list: string[] = []; for (const [id, user] of all) { user.tags.push(`${id}`); list.push(user.name); } return copy list; });
+print(`${one!.name} ${one!.tags.join(",")} ${names.join(",")} ${users.lock((ref all) => all.get(2)!.tags.length)}`);
+one!.tags.push("z");
+print(users.lock((ref all) => all.get(1)!.tags.join(",")));
+---
+Ana a,b Ana,Bia 1
+a,b,1
+=== ok each kind of Mutex
+struct Dot { x: i32; y: f64; }
+interface User { name: string; }
+type Color = "red" | "blue";
+function move(ref d: Dot): void { d.x += 1; }
+***
+const text = new Mutex<string>("x");
+text.lock((ref t) => { t = t + "y"; t += "z"; });
+print(`${text.lock((ref t) => t)} ${text.lock((ref t: string): usize => { t = "long ".repeat(20); return t.length; })} ${text.lock((ref t) => t.length)}`);
+const dot = new Mutex<Dot>({ x: 1, y: 2 });
+dot.lock(move);
+dot.lock((ref d) => { d.y = 0.5; });
+const seen = dot.lock((ref d) => d);
+dot.lock((ref d) => { d = { x: 7, y: 7 }; });
+print(`${seen.x} ${seen.y} ${dot.lock((ref d) => d.x)}`);
+const ana: User = { name: "Ana" };
+const user = new Mutex<Shared<User>>(new Shared(copy ana));
+const before = user.lock((ref s) => s);
+const bia: User = { name: "Bia" };
+const other = new Shared(copy bia);
+user.lock((ref s) => { s = other; });
+print(`${before.read().name} ${user.lock((ref s) => s).read().name}`);
+const color = new Mutex<Color>("red");
+color.lock((ref c) => { c = "blue"; });
+print(color.lock((ref c) => c));
+const line = new Mutex<[u32; 3]>([1, 2, 3]);
+line.lock((ref l) => { l[1] = 9; });
+print(line.lock((ref l) => l[0] + l[1] + l[2]));
+const list = try alloc<u32>(3);
+list[2] = 4;
+const own = new Mutex<own u32[]>(list);
+own.lock((all: ref u32[]) => { all[0] = all[2] + 1; });
+print(own.lock((all: ref u32[]) => all[0] * 10 + all[2]));
+---
+xyz 100 100
+2 0.5 7
+Ana Bia
+blue
+13
+54
+=== ok an error lets go of the lock, and what changed stays
+class Low extends Error { readonly n: u32; }
+***
+const m = new Mutex<u32[]>([1]);
+const t = new Mutex<string>("a");
+for (let i: u32 = 0; i < 3; i++) {
+  try { try m.lock((ref all) => { all.push(i); throw new Low({ n: i }); }); } catch (e) { switch (e.kind) { case "Low": print(e.n); break; } }
+  try { try t.lock((ref s): string => { s += `${i}`; throw new Low({ n: i }); }); } catch (e) { switch (e.kind) { case "Low": print(e.n); break; } }
+}
+print(`${m.lock((ref all) => all.map((n) => `${n}`).join(","))} ${t.lock((ref s) => s)} ${m.isBroken()} ${m.repair((ref all) => all.length)}`);
+---
+0
+0
+1
+1
+2
+2
+1,0,1,2 a012 false 4
+=== ok an own that a lock makes
+class Low extends Error { readonly n: u32; }
+***
+const m = new Mutex<u32[]>([5, 6]);
+#Low const a = try m.lock((ref all) => { try { const a = try alloc<u32>(all.length); a[1] = all[1]; return a; } catch (e) { switch (e.kind) { case "OutOfMemory": throw new Low({ n: 1 }); } } });
+print(a[1]);
+free(a);
+---
+6
+=== ok a Channel of each kind
+struct Dot { x: i32; y: i32; }
+interface User { name: string; }
+***
+#ChannelClosed #TimedOut const numbers = new Channel<u32>(3);
+try numbers.send(1); try numbers.send(2, { timeout: 5 }); try numbers.send(3);
+try { try numbers.send(4, { timeout: 5 }); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; case "TimedOut": print("late"); break; } }
+numbers.close(); numbers.close();
+print(`${try numbers.receive()} ${try numbers.receive({ timeout: 5 })} ${try numbers.receive()}`);
+try { print(try numbers.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } }
+try { try numbers.send(5); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } }
+const texts = new Channel<string>(1);
+try { print(try texts.receive({ timeout: 5 })); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; case "TimedOut": print("late"); break; } }
+try texts.send("a".repeat(3));
+print(try texts.receive());
+const dots = new Channel<Dot>(1);
+try dots.send({ x: 1, y: 2 });
+const dot = try dots.receive();
+print(dot.x + dot.y);
+const ana: User = { name: "Ana" };
+const users = new Channel<Shared<User>>(1);
+try users.send(new Shared(copy ana));
+print((try users.receive()).read().name);
+const arrays = new Channel<own u32[]>(2);
+const a = try alloc<u32>(2);
+a[1] = 7;
+try arrays.send(a);
+const b = try arrays.receive();
+print(b[1]);
+try arrays.send(b);
+arrays.close();
+const c = try alloc<u32>(2);
+try { try arrays.send(c); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } }
+---
+late
+1 2 3
+closed
+closed
+late
+aaa
+3
+Ana
+7
+closed
+=== ok a Mutex and a Channel in a Shared, in tasks
+interface App { readonly hits: Mutex<u32[]>; readonly work: Channel<u32>; readonly count: Atomic<u32>; }
+***
+#ChannelClosed const app = region((): App => ({ hits: new Mutex<u32[]>([0]), work: new Channel<u32>(2), count: new Atomic<u32>(0) }));
+try scope((ref tasks) => {
+  for (let i: u32 = 0; i < 3; i++) {
+    try tasks.spawn(() => {
+      let more: boolean = true;
+      while (more) {
+        try { const n = try app.read().work.receive(); app.read().hits.lock((ref h) => { h[0] += n; }); app.read().count.update((x) => x + 1); }
+        catch (e) { switch (e.kind) { case "ChannelClosed": more = false; break; } }
+      }
+    });
+  }
+  for (let i: u32 = 1; i <= 100; i++) { try app.read().work.send(i); }
+  app.read().work.close();
+});
+print(`${app.read().hits.lock((ref h) => h[0])} ${app.read().count.read()}`);
+---
+5050 100
+=== ok a generic Mutex
+function keep<T extends Copyable>(m: Mutex<T>): T { return m.lock((ref value) => copy value); }
+function pass<T extends Key>(c: Channel<T>, value: T): T throws ChannelClosed { try c.send(value); return try c.receive(); }
+interface User { name: string; }
+***
+const ana: User = { name: "Ana" };
+print(keep(new Mutex<User>(copy ana)).name);
+print(keep(new Mutex<string>("text")));
+#ChannelClosed const c = new Channel<string>(1);
+print(try pass(c, "gone"));
+---
+Ana
+text
+gone
+=== ok what does not wait in a lock
+function add(n: u32): u32 { return n + 1; }
+***
+const m = new Mutex<u32[]>([3, 1, 2]);
+const total = new Atomic<u32>(0);
+const c = new Channel<u32>(1);
+m.lock((ref all) => {
+  all.sort((a, b) => i32(a) - i32(b));
+  const more = all.map(add);
+  const first = more[0];
+  total.update((n) => n + first);
+  c.close();
+  const other = new Mutex<u32[]>([1]);
+  print(`${all.map((n) => `${n}`).join(",")} ${other.isBroken()}`);
+  const r = region((): u32[] => [1, 2]);
+  all.push(r.read()[1]);
+});
+print(`${m.lock((ref all) => all.map((n) => `${n}`).join(","))} ${total.read()}`);
+---
+1,2,3 false
+1,2,3,2 2
+=== T0324 a field of a literal that a function gives
+interface Box { list: u32[]; }
+function saved(): u32[] { return [1]; }
+***
+const m = new Mutex<Box>({ list: §saved() });
+=== T0324 an element of a literal
+***
+const a: u32[] = [1];
+const m = new Mutex<u32[][]>([[2], §a]);
+=== T0324 an object inside of an object that is written there
+interface Box { list: u32[]; }
+interface Big { box: Box; }
+***
+const a: u32[] = [1];
+const m = new Mutex<Big>({ box: { list: §a } });
+=== T0324 what ... has
+interface Box { list: u32[]; n: u32; }
+***
+const a: Box = { list: [1], n: 1 };
+const m = new Mutex<Box>({ ...§a, n: 2 });
+=== T0324 an array with ... of another one
+***
+const a: u32[][] = [[1]];
+const m = new Mutex<u32[][]>(§[...a]);
+=== T0324 one of the two sides
+***
+const a: u32[] = [1];
+const m = new Mutex<u32[]>(a.length > 0 ? §a : [2]);
+=== T0324 a named function that returns what the Mutex has
+function find(ref all: u32[][]): u32[] { return all[0]; }
+***
+const m = new Mutex<u32[][]>([[1]]);
+const a = m.lock(§find);
+=== T0323 a parameter that is a function, in a lock
+function f(m: Mutex<u32[]>, work: (ref all: u32[]) => void): void { m.lock((ref all) => §work(ref all)); }
+***
+=== T0302 another text in a Channel of literals
+type Two = "a" | "b";
+***
+#ChannelClosed const c = new Channel<Two>(1);
+const text = "a".repeat(1);
+try c.send(§text);
+=== T0302 another text in a Mutex of literals
+type Two = "a" | "b";
+***
+const m = new Mutex<Two>("a");
+m.lock((ref t) => { t = §"c"; });
+=== ok literals in what goes to a Mutex, at any depth
+interface Box { list: u32[][]; name: string; next: Box | null; }
+type Way = "left" | "right";
+function turn(way: Way): Way { return way === "left" ? "right" : "left"; }
+***
+#ChannelClosed const a: u32[] = [1];
+const old: Box = { list: [a], name: "old", next: null };
+const m = new Mutex<Box>({ list: [copy a, [2, 3], []], name: "new", next: { ...copy old, name: "in" } });
+a.push(9);
+old.list.push([7]);
+print(m.lock((ref b) => `${b.list[0].length} ${b.list[1].length} ${b.next!.name} ${b.next!.list.length} ${b.next!.list[0].length}`));
+const way = new Mutex<Way>("left");
+way.lock((ref w) => { w = turn(w); });
+const c = new Channel<Way>(1);
+try c.send(way.lock((ref w) => w));
+const got = try c.receive();
+switch (got) { case "left": print("l"); break; case "right": print("r"); break; }
+---
+1 2 in 1 1
+r
+=== ok a task returns new Map(), and an object with null
+interface Item { id: u32; next: Item | null; }
+***
+try scope((ref tasks) => {
+  const t = try tasks.spawn(() => new Map<string, u32>());
+  const u = try tasks.spawn((): Item => ({ id: 4, next: null }));
+  const all = t.join();
+  all.set("a", 1);
+  print(`${all.size} ${u.join().id}`);
+});
+---
+1 4
+=== ok thousands of Mutexes, each with an area of its own
+***
+const all: Mutex<u32[]>[] = [];
+for (let i: u32 = 0; i < 5000; i++) { all.push(new Mutex<u32[]>([i])); }
+let sum: u64 = 0;
+for (const one of all) { sum += one.lock((ref a) => { a.push(1); return u64(a[0] + a[1]); }); }
+print(sum);
+---
+12502500
+=== ok a Mutex in a generic, of a number, a struct and a Map
+struct Dot { x: i32; }
+function hold<T extends Copyable>(value: T, other: T): T { const m = new Mutex<T>(copy value); return m.lock((ref x) => copy x); }
+function put<T extends Copyable>(all: Mutex<Map<string, T>>, key: string, value: T): usize { return all.lock((ref m) => { m.set(key, copy value); return m.size; }); }
+***
+print(hold<u32>(5, 6));
+const dot: Dot = { x: 3 };
+print(hold(dot, dot).x);
+print(hold<u32[]>([1, 2], []).length);
+print(hold("a", "b"));
+const all = new Mutex<Map<string, u32[]>>(new Map());
+const list: u32[] = [1];
+put(all, "a", list);
+list.push(2);
+print(`${put(all, "b", list)} ${all.lock((ref m) => m.get("a")!.length)}`);
+---
+5
+3
+2
+a
+2 1
+=== ok what lock uses from the Shared that has the Mutex does not keep it
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  app.read().rows.lock((ref m) => { if (!app.read().other.isBroken()) { m.set("x", { name: "y", n: 1 }); } });
+  app.read().other.lock((ref o) => { if (!app.read().rows.isBroken()) { o.push("z"); } });
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 200; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a text of the Shared that stays in its Mutex does not keep it, and is still right
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  app.read().rows.lock((ref m) => { for (const name of app.read().names) { m.set(name, { name, n: 7 }); } });
+  app.read().other.lock((ref o) => { o.push(app.read().names[0]); });
+  collectMemory();
+  const second = app.read().names[1];
+  const back = app.read().rows.lock((ref m) => m.get(second)!.name + `${m.get(app.read().names[0])!.n} ${m.size}`);
+  const other = app.read().other.lock((ref o) => { o.push(o[0]); return `${o.length}${o[1]}`; });
+  if (back !== "b".repeat(60) + "7 2" || other !== "2" + "a".repeat(50)) { print("wrong"); }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 200; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a large region does not keep what it used, in a Channel of that
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  const large = region((): u32[] => {
+    const all: u32[] = [];
+    for (let i: u32 = 0; i < 300_000; i++) { all.push(i + u32(app.read().names.length)); }
+    return all;
+  });
+  if (large.read()[299_999] !== 300_001) { print("wrong"); }
+  try { try app.read().lists.send(large); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 60; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a large region with a text of the Shared, in a Channel of that
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<string[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<string[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  const large = region((): string[] => {
+    const all: string[] = [];
+    for (let i: u32 = 0; i < 100_000; i++) { all.push(app.read().names[i % 2]); }
+    return all;
+  });
+  if (large.read()[99_999] !== "b".repeat(60)) { print("wrong"); }
+  try { try app.read().lists.send(large); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 60; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a Mutex that lock uses, itself or another, is freed
+import { collectMemory, memoryStats } from "std/memory";
+function once(): void {
+  const m = new Mutex<u32[]>([1]);
+  const n = new Mutex<u32[]>([1]);
+  m.lock((ref all) => { if (!m.isBroken() && !n.isBroken()) { all.push(2); } });
+  n.lock((ref all) => { if (!m.isBroken()) { all.push(2); } });
+  if (m.lock((ref all) => all.length) + n.lock((ref all) => all.length) !== 4) { print("wrong"); }
+}
+***
+const before = memoryStats().processBytes;
+for (let i: u32 = 0; i < 2000; i++) { once(); }
+collectMemory();
+print(memoryStats().processBytes > before + 20_000_000);
+---
+false
+=== T0514 runProgram in a lock
+function use(all: Mutex<u32[]>, program: own u8[]): void throws RunFailed uses process.run { try all.lock((ref list) => { try §runProgram(program); }); free(program); }
+***
+=== T0514 readInput in a lock
+function use(all: Mutex<u32[]>): void throws OutOfMemory | ReadFailed | InputTooLong uses io.in { try all.lock((ref list) => { const bytes: own u8[] = try alloc<u8>(2); list.push(u32(try §readInput(ref bytes))); free(bytes); }); }
+***
+=== T0514 readInputPart in a function that a lock calls
+function part(): usize throws OutOfMemory | ReadFailed uses io.in { const bytes: own u8[] = try alloc<u8>(2); const size = try readInputPart(ref bytes); free(bytes); return size; }
+function use(all: Mutex<usize[]>): void throws OutOfMemory | ReadFailed uses io.in { try all.lock((ref list) => { list.push(try §part()); }); }
+***
+=== ok who waits in receive ends when the task that failed closes the Channel
+import { sleep } from "std/time";
+class Bad extends Error {}
+function fill(c: Channel<u32>): void throws Bad uses time.sleep { sleep(50); throw new Bad(); }
+function go(c: Channel<u32>): void throws ThreadFailed | Bad uses thread.start, io.out, time.sleep {
+  try scope((ref tasks) => {
+    try tasks.spawn(() => { try { try fill(c); } catch (e) { switch (e.kind) { case "Bad": c.close(); throw e; } } c.close(); });
+    try tasks.spawn(() => {
+      let more: boolean = true;
+      while (more) { try { print(try c.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": more = false; break; } } }
+    });
+  });
+}
+***
+try { try go(new Channel<u32>(1)); } catch (e) { switch (e.kind) { case "Bad": print("Bad"); break; case "ThreadFailed": break; } }
+---
+Bad
+=== ok what lock uses from the Shared that has the Mutex does not keep it, with a part of split
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App[]> throws OutOfMemory {
+  const app = region((): App[] => [{
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }]).split(1)[0].split(1)[0];
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read()[0].bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  app.read()[0].rows.lock((ref m) => { if (!app.read()[0].other.isBroken()) { m.set("x", { name: "y", n: 1 }); } });
+  app.read()[0].other.lock((ref o) => { if (!app.read()[0].rows.isBroken()) { o.push("z"); } });
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 200; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a text of the Shared that stays in its Mutex does not keep it, and is still right, with a part of split
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App[]> throws OutOfMemory {
+  const app = region((): App[] => [{
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }]).split(1)[0].split(1)[0];
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read()[0].bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  app.read()[0].rows.lock((ref m) => { for (const name of app.read()[0].names) { m.set(name, { name, n: 7 }); } });
+  app.read()[0].other.lock((ref o) => { o.push(app.read()[0].names[0]); });
+  collectMemory();
+  const second = app.read()[0].names[1];
+  const back = app.read()[0].rows.lock((ref m) => m.get(second)!.name + `${m.get(app.read()[0].names[0])!.n} ${m.size}`);
+  const other = app.read()[0].other.lock((ref o) => { o.push(o[0]); return `${o.length}${o[1]}`; });
+  if (back !== "b".repeat(60) + "7 2" || other !== "2" + "a".repeat(50)) { print("wrong"); }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 200; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a large region does not keep what it used, in a Channel of that, with a part of split
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App[]> throws OutOfMemory {
+  const app = region((): App[] => [{
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }]).split(1)[0].split(1)[0];
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read()[0].bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  const large = region((): u32[] => {
+    const all: u32[] = [];
+    for (let i: u32 = 0; i < 300_000; i++) { all.push(i + u32(app.read()[0].names.length)); }
+    return all;
+  });
+  if (large.read()[299_999] !== 300_001) { print("wrong"); }
+  try { try app.read()[0].lists.send(large); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 60; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a large region with a text of the Shared, in a Channel of that, with a part of split
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<string[]>>; }
+function open(): Shared<App[]> throws OutOfMemory {
+  const app = region((): App[] => [{
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<string[]>>(1),
+  }]).split(1)[0].split(1)[0];
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read()[0].bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  const large = region((): string[] => {
+    const all: string[] = [];
+    for (let i: u32 = 0; i < 100_000; i++) { all.push(app.read()[0].names[i % 2]); }
+    return all;
+  });
+  if (large.read()[99_999] !== "b".repeat(60)) { print("wrong"); }
+  try { try app.read()[0].lists.send(large); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 60; i++) { try once(); }
+print(leftOver());
+---
+false

@@ -112,6 +112,7 @@ import {
   made,
   moved,
   noteCall,
+  noteNamed,
 } from "./members.ty";
 import {
   LIMIT_INSTANCES,
@@ -310,7 +311,7 @@ export function checkGeneric(
   call.detail = null;
   call.mark = 0;
   call.target = callee;
-  const entry = try noteCall(ref m, callee);
+  const entry = try noteNamed(ref m, call, callee, name);
   call.detail = entry;
   entry.maps = true;
   try checkPassed(ref m, call, generic, callee, ref list, name, ref entry);

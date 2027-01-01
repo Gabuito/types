@@ -1,6 +1,20 @@
 import { openTo, resourceNamed } from "./types.ty";
-import { addParameter, enterCapture } from "./lambda.ty";
-import { checkAs, checkExpression, isNumber, newLocal, rejectCount } from "./check.ty";
+import {
+  MARK_BOXED,
+  addParameter,
+  enterCapture,
+  joinedFunction,
+  noteUse,
+  typeOfValue,
+} from "./lambda.ty";
+import {
+  checkArgument,
+  checkAs,
+  checkExpression,
+  isNumber,
+  newLocal,
+  rejectCount,
+} from "./check.ty";
 import {
   elementOf,
   functionOf,
@@ -14,6 +28,7 @@ import {
   isNullable,
   isParameter,
   isResource,
+  isSameType,
   isWhole,
   limitOf,
   readAs,
@@ -22,14 +37,15 @@ import {
 } from "./compound.ty";
 import { canCopy, canShare } from "./copy.ty";
 import {
+  CONST_PARAMETER,
   E_ARRAY,
   E_BOOLEAN,
   E_CALL,
   E_CHOOSE,
-  E_COLLECTION,
   E_COPY,
   E_FIELD,
   E_HOLE,
+  E_INT,
   E_KNOWN,
   E_LAMBDA,
   E_LET,
@@ -44,18 +60,32 @@ import {
   L_CHECK_CORES,
   L_CHECK_NONE,
   L_CHECK_PRIORITY,
+  L_CLOSE_CHANNEL,
   L_GIVEN,
+  L_IS_BROKEN,
   L_JOIN_NOTHING,
   L_JOIN_TAKEN,
   L_JOIN_TAKEN_WITHIN,
   L_JOIN_TASK,
   L_JOIN_WITHIN,
+  L_LOCK,
+  L_LOCK_NOTHING,
   L_NEW_ATOMIC,
+  L_NEW_CHANNEL,
+  L_NEW_MAP,
+  L_NEW_MUTEX,
+  L_NEW_MUTEX_CELL,
+  L_NEW_MUTEX_OWNED,
+  L_NEW_MUTEX_WHOLE,
   L_NEW_SHARED,
   L_OWNED,
   L_READ_ATOMIC,
   L_READ_SHARED,
+  L_RECEIVE,
+  L_RECEIVE_WITHIN,
   L_SCOPE_NOTHING,
+  L_SEND,
+  L_SEND_WITHIN,
   L_SPAWN,
   L_SPAWN_NOTHING,
   L_SPLIT_SHARED,
@@ -72,11 +102,15 @@ import {
   S_GROUP,
   S_LOOP,
   S_TRY,
+  TR_ARRAY,
+  TR_COLLECTION,
   TR_INTERFACE,
+  TR_UNION,
   TY_BOOLEAN,
   TY_FILE_WRITER,
   TY_MODE,
   TY_OWN,
+  TY_REF,
   TY_STRING,
   TY_U32,
   TY_U64,
@@ -84,12 +118,20 @@ import {
   TY_USIZE,
   TY_VOID,
   W_ATOMIC,
+  W_CHANNEL,
+  W_CLOSE,
   W_CORES,
+  W_IS_BROKEN,
   W_JOIN,
+  W_LOCK,
+  W_MUTEX,
   W_PRIORITY,
   W_READ,
+  W_RECEIVE,
   W_REGION,
+  W_REPAIR,
   W_SCOPE,
+  W_SEND,
   W_SHARED,
   W_SPAWN,
   W_SPLIT,
@@ -100,8 +142,8 @@ import {
   W_UPDATE,
   W_WRITE,
 } from "./defs.ty";
-import { checkGeneric, functionNamed, inInstance, keep } from "./generic.ty";
-import { countList, made, madeNumber, noteCall } from "./members.ty";
+import { checkGeneric, functionNamed, inInstance, keep, outerFunction } from "./generic.ty";
+import { countList, made, madeNumber, noteCall, noteNamed } from "./members.ty";
 import {
   Limit,
   Rejected,
@@ -143,6 +185,7 @@ export const BORDER_SPAWN: u64 = 1; // another thread
 export const BORDER_REGION: u64 = 2; // the same thread, in another area
 export const BORDER_UPDATE: u64 = 3; // it can run more than once
 export const BORDER_SCOPE: u64 = 4; // the body of a scope, which is not one, but its tasks are of it
+export const BORDER_LOCK: u64 = 5; // what has a Mutex while it runs, in the area of that one
 
 const CROSSES: u64 = 0;
 const CROSSES_COPIED: u64 = 1;
@@ -168,7 +211,7 @@ export function threadType(m: Compiler, type: u64): u64 {
     return 0;
   }
   const word: u64 = plain(m, record.name);
-  return word === W_ATOMIC || word === W_SHARED || word === W_TASK || word === W_TASKS ? word : 0;
+  return [W_ATOMIC, W_SHARED, W_MUTEX, W_CHANNEL, W_TASK, W_TASKS].includes(word) ? word : 0;
 }
 
 // How a value of this type gets to another area.
@@ -182,7 +225,7 @@ function crossing(m: Compiler, type: u64): u64 {
   }
   const word: u64 = threadType(m, inner);
   if (word !== 0) {
-    return word === W_ATOMIC || word === W_SHARED ? CROSSES : CROSSES_NEVER;
+    return word === W_TASK || word === W_TASKS ? CROSSES_NEVER : CROSSES;
   }
   if (isParameter(m, inner)) {
     const limited: u64 = limitOf(m, inner);
@@ -210,9 +253,11 @@ export function isOfScope(m: Compiler, type: u64): boolean {
     return false;
   }
   const inner: u64 = withoutNull(type);
-  return inner !== TY_STRING && isArray(m, inner)
-    ? isOfScope(m, elementOf(m, inner))
-    : threadType(m, inner) >= W_TASK;
+  if (inner !== TY_STRING && isArray(m, inner)) {
+    return isOfScope(m, elementOf(m, inner));
+  }
+  const word: u64 = threadType(m, inner);
+  return word === W_TASK || word === W_TASKS;
 }
 
 // A Task, or an array of them: a function that gets it can wait for it, and end there.
@@ -264,13 +309,17 @@ export function refuseReturned(ref m: Compiler, value: Node, type: u64): void th
   }
 }
 
-// What an Atomic or a Shared can have, once all types are known.
+// What an Atomic, a Shared, a Mutex or a Channel can have, once all types are known.
 export function checkContent(ref m: Compiler, type: u64, at: u64): void throws Rejected {
   const word: u64 = threadType(m, type);
-  if (word !== W_ATOMIC && word !== W_SHARED) {
+  if (word === 0 || word === W_TASK || word === W_TASKS) {
     return;
   }
   const inner: u64 = typeRecord(m, withoutNull(type)).arguments!.type;
+  if (word === W_MUTEX || word === W_CHANNEL) {
+    try checkHeldContent(ref m, word, inner, at);
+    return;
+  }
   if (word === W_ATOMIC) {
     if (isParameter(m, inner) && !isNullable(inner)) {
       if (limitOf(m, inner) !== LIMITED_NUMERIC) {
@@ -336,6 +385,140 @@ export function checkContent(ref m: Compiler, type: u64, at: u64): void throws R
       0,
     );
   }
+}
+
+// T, in a Mutex<T> or a Channel<T>
+function checkHeldContent(ref m: Compiler, word: u64, type: u64, at: u64): void throws Rejected {
+  const seen = new Set<u64>();
+  const isMutex: boolean = word === W_MUTEX;
+  const inside: u64 = isLinear(type) ? 0 : queueIn(m, type, ref seen);
+  if (inside !== 0) {
+    try reject(
+      ref m,
+      325,
+      m.func !== null && inInstance(m) ? outerFunction(m).arguments!.at : at, // where the generic is used
+      "%1t has %2t, and a `Mutex` or a `Channel` does not go in another one, which could be itself and never be freed: keep both side by side, in an object of a `Shared`",
+      type,
+      inside,
+      0,
+    );
+  }
+  if (type === TY_VOID) {
+    try reject(ref m, 302, at, "there is no value of type %1t to keep here", type, 0, 0);
+  }
+  if (isLinear(type)) {
+    if (isResource(type) && (isMutex || type === (TY_OWN | TY_FILE_WRITER))) {
+      try reject(
+        ref m,
+        323,
+        at,
+        isMutex
+          ? "using %1t can wait, and while a `Mutex` is held nothing can: put it in a `Channel`, from which each task takes it and sends it back"
+          : "nobody would see that writing the rest of %1t failed, so it does not go in a `Channel`: close it where it is made",
+        type,
+        0,
+        0,
+      );
+    }
+    return;
+  }
+  if (m.func !== null && inInstance(m)) {
+    return;
+  }
+  const way: u64 = crossing(m, type);
+  if (isManaged(type) && isParameter(m, withoutNull(type))) {
+    if (isMutex ? !canCopy(m, type) : way !== CROSSES) {
+      try reject(
+        ref m,
+        319,
+        at,
+        isMutex
+          ? "%1t can be something that cannot be copied, so a `Mutex` of it needs the limit `Copyable`"
+          : "%1t can be an object, which does not go in a `Channel`: it needs the limit `Key`, `Ordered` or `Numeric`",
+        type,
+        0,
+        0,
+      );
+    }
+    return;
+  }
+  if (!isMutex) {
+    if (way !== CROSSES) {
+      try reject(
+        ref m,
+        323,
+        at,
+        way === CROSSES_COPIED
+          ? "%1t is of the thread that made it, so it does not go in a `Channel`: use a `Channel<Shared<...>>`, and send `new Shared(copy value)`"
+          : "%1t does not go to another thread, so it does not go in a `Channel`",
+        type,
+        0,
+        0,
+      );
+    }
+    return;
+  }
+  if (!isManaged(type) && type !== TY_STRING && !isWhole(type)) {
+    try reject(
+      ref m,
+      302,
+      at,
+      "a `Mutex` is for what takes more than one step to change, and not for %1t: use an `Atomic`",
+      type,
+      0,
+      0,
+    );
+  }
+  if (way === CROSSES_NEVER || threadType(m, type) === W_ATOMIC) {
+    try reject(
+      ref m,
+      322,
+      at,
+      "%1t has something that cannot be copied, so a `Mutex` cannot have it",
+      type,
+      0,
+      0,
+    );
+  }
+}
+
+// The Mutex or Channel that a value of this type has or leads to, or 0. The types in seen were looked at.
+function queueIn(m: Compiler, type: u64, ref seen: Set<u64>): u64 {
+  if (isLinear(type) || !isManaged(type) || isWhole(withoutNull(type))) {
+    return 0;
+  }
+  const inner: u64 = withoutNull(type);
+  if (inner === TY_STRING || inner === m.hole || seen.has(inner)) {
+    return 0;
+  }
+  seen.add(inner);
+  const word: u64 = threadType(m, inner);
+  if (word === W_MUTEX || word === W_CHANNEL) {
+    return inner;
+  }
+  const record = typeRecord(m, inner);
+  const kind: u64 = record.kind;
+  let found: u64 = 0;
+  if (word !== 0) {
+    found = record.arguments === null ? 0 : queueIn(m, record.arguments!.type, ref seen);
+  } else if (kind === TR_ARRAY) {
+    found = queueIn(m, record.element, ref seen);
+  } else if (kind === TR_COLLECTION) {
+    found = record.values === 0 ? 0 : queueIn(m, record.values, ref seen);
+  } else if (kind === TR_INTERFACE) {
+    for (
+      let field: Field | null = record.fields;
+      field !== null && found === 0;
+      field = field.next
+    ) {
+      found = queueIn(m, field.type, ref seen);
+    }
+  } else if (kind === TR_UNION) {
+    for (let one = record.cases; one !== null && found === 0; one = one.next) {
+      found = queueIn(m, one.type, ref seen);
+    }
+  }
+  return found;
 }
 
 // The function f, between where the variable is and where it is used, has a border.
@@ -411,6 +594,8 @@ export function checkBorder(
       n,
       border === BORDER_SPAWN
         ? "%1n is of the thread around, so a task cannot change it: return the value, and take it with `join`"
+        : border === BORDER_LOCK
+          ? "%1n is outside of the function that has the `Mutex`, which cannot change it: return the value"
         : "%1n is outside of the `region`, so the function cannot change it: return the value",
       0,
       0,
@@ -422,6 +607,7 @@ export function checkBorder(
       323,
       n,
       border === BORDER_REGION ? "%1n is %2t, which does not go to a `region`"
+        : border === BORDER_LOCK ? "%1n is %2t, which the function that has the `Mutex` cannot use"
         : (type & TY_MODE) !== TY_OWN ? "%1n is lent, so it cannot go to a task"
         : "%1n is %2t and is not of the function that has this `spawn`, so the task cannot take it: declare it in the body of the `scope`",
       type,
@@ -461,7 +647,9 @@ export function checkBorder(
       ref m,
       324,
       n,
-      "%1n is %2t of outside of the `region`: write `copy %1m`, or put the part that it needs in a `const` before",
+      border === BORDER_LOCK
+        ? "%1n is %2t of outside of the function that has the `Mutex`: write `copy %1m`, or put the part that it needs in a `const` before"
+        : "%1n is %2t of outside of the `region`: write `copy %1m`, or put the part that it needs in a `const` before",
       type,
       0,
     );
@@ -487,12 +675,16 @@ export function checkApplied(ref m: Compiler, n: Node): void throws Rejected {
 
 // What the current function returns, if it is a task, gets to who joins it. The copy is made when the task ends, so if all
 // that is written is `copy x`, that one is not made too. In an object it is: another part can change x, or have it too.
+// It is the same for what has a Mutex, if what that one keeps is in another area.
 export function checkTaken(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
-  if (m.func!.border !== BORDER_SPAWN) {
+  const f = m.func!;
+  if (f.border !== BORDER_SPAWN && f.border !== BORDER_LOCK) {
     return;
   }
   try checkLeaving(ref m, ref n);
-  dropCopy(ref m, ref n);
+  if (f.border === BORDER_SPAWN || usesArea(m, f.params!.type)) {
+    dropCopy(ref m, ref n);
+  }
 }
 
 function dropCopy(ref m: Compiler, ref n: Node): void {
@@ -523,7 +715,7 @@ function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limi
     || type === 0
     || type === TY_VOID
     || crossing(m, type) === CROSSES
-    || n.kind === E_NULL
+    || n.kind === E_INT // null
   ) {
     return;
   }
@@ -537,7 +729,7 @@ function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limi
     try checkLeaving(ref m, ref no);
     return;
   }
-  if (n.kind === E_COLLECTION && n.second === null) {
+  if (n.kind === E_CALL && n.value === L_NEW_MAP) { // new Map() or new Set()
     return;
   }
   if (n.kind === E_LET && n.second!.kind === E_OBJECT) { // { ...found }
@@ -569,13 +761,21 @@ function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limi
   if (!never) {
     mendCopy(ref m, n.at);
   }
+  const isLock: boolean = m.func !== null && m.func!.border === BORDER_LOCK;
+  const isTask: boolean = m.func !== null && m.func!.border === BORDER_SPAWN;
   try rejectNode(
     ref m,
     never ? 323 : 324,
     n,
     never
-      ? "this is %2t, which a task cannot return, because it would go to another thread"
-      : "this is %2t, which is of the thread of the task: write `copy` before it, for who joins it to have one",
+      ? isTask
+        ? "this is %2t, which a task cannot return, because it would go to another thread"
+        : "this is %2t, which cannot go to another area"
+      : isTask
+        ? "this is %2t, which is of the thread of the task: write `copy` before it, for who joins it to have one"
+      : isLock
+        ? "this is %2t, and only who has the `Mutex` uses what is in it: write `copy` before it, for who called to have one"
+      : "this is %2t, and only who has the `Mutex` uses what is in it: write `copy` before it, for the `Mutex` to have its own",
     type,
     0,
   );
@@ -601,7 +801,9 @@ function checkSpread(ref m: Compiler, n: Node, spread: Node): void throws Reject
         ref m,
         324,
         spread.at,
-        "%1m is %2t, which is of the thread of the task: write `...copy` for who joins it to have one",
+        m.func!.border === BORDER_SPAWN
+          ? "%1m is %2t, which is of the thread of the task: write `...copy` for who joins it to have one"
+          : "%1m is %2t, which cannot be in the `Mutex` and outside of it: write `...copy` for each to have one",
         value.value,
         value.type,
         0,
@@ -623,7 +825,7 @@ export function threadCall(m: Compiler, name: u64): u64 {
     return 0;
   }
   const word: u64 = plain(m, name);
-  return word === W_SCOPE || word === W_REGION || word === L_NEW_ATOMIC || word === L_NEW_SHARED
+  return [W_SCOPE, W_REGION, L_NEW_ATOMIC, L_NEW_SHARED, L_NEW_MUTEX, L_NEW_CHANNEL].includes(word)
     ? word
     : 0;
 }
@@ -667,7 +869,7 @@ function call(
     return try checkGeneric(ref m, ref n, ref generic, ref list, name, wanted);
   }
   n.target = generic;
-  n.detail = try noteCall(ref m, generic);
+  n.detail = try noteNamed(ref m, n, generic, name);
   try checkGiven(ref m, n, generic, ref list, name);
   return generic.result;
 }
@@ -743,7 +945,7 @@ function borderOn(
       );
     }
   }
-  if (border === BORDER_SPAWN || border === BORDER_REGION || border === BORDER_UPDATE) {
+  if (border !== BORDER_SCOPE) {
     const entry: Border = { func: given!, at: value.at, border, group: null, next: m.borders };
     m.borders = entry;
   }
@@ -781,6 +983,14 @@ export function checkThreadCall(
     return found;
   }
   const count: u64 = countList(m, list);
+  if (word === L_NEW_MUTEX || word === L_NEW_CHANNEL) {
+    if (count !== 1) {
+      try rejectCount(ref m, n, list, 1, 1);
+    }
+    return word === L_NEW_MUTEX
+      ? try newMutex(ref m, ref n, ref list, written, wanted)
+      : try newChannel(ref m, ref n, ref list, written, wanted);
+  }
   if (word === W_REGION) {
     if (count !== 1) {
       try rejectCount(ref m, n, list, 1, 1);
@@ -845,6 +1055,261 @@ export function checkThreadCall(
   n.type = found;
   try giveOwner(ref m, ref n, owned);
   return owned;
+}
+
+// The type argument of a new Mutex or Channel, which is written or comes from what is expected there, or 0.
+function contentOf(m: Compiler, word: u64, written: TypeList | null, wanted: u64): u64 {
+  if (written !== null) {
+    return written.type;
+  }
+  return threadType(m, wanted) === word ? typeRecord(m, withoutNull(wanted)).arguments!.type : 0;
+}
+
+// new Mutex<T>(value)
+function newMutex(
+  ref m: Compiler,
+  ref n: Node,
+  ref list: Node | null,
+  written: TypeList | null,
+  wanted: u64,
+): u64 throws Rejected | Limit {
+  const argument = list!;
+  const value = argument.first!;
+  let type: u64 = contentOf(m, W_MUTEX, written, wanted);
+  if (type !== 0 && isLinear(type)) {
+    try checkArgument(ref m, ref argument, type, W_MUTEX);
+  } else if (type !== 0) {
+    try checkAs(ref m, ref value, type);
+  } else {
+    type = try checkExpression(ref m, ref value, 0);
+    if (isLinear(type)) {
+      try checkArgument(ref m, ref argument, TY_OWN | heldBy(type), W_MUTEX);
+    }
+  }
+  const made = ofThread(m, L_NEW_MUTEX);
+  const like: u64 = try taskOf(ref m, made.result, type, n.at);
+  try checkContent(ref m, like, written === null ? value.at : written.at);
+  let word: u64 = L_NEW_MUTEX;
+  let inside: u64 = type;
+  if (isLinear(type)) {
+    word = L_NEW_MUTEX_OWNED;
+    inside = TY_U64;
+    try giveAway(ref m, ref value);
+    const size = try madeNumber(ref m, n, sizeOf(m, heldBy(type)), TY_U64);
+    argument.next = try link(ref m, n, size, null);
+  } else {
+    try checkLeaving(ref m, ref value);
+    if (!usesArea(m, type)) {
+      word = isWhole(type) ? L_NEW_MUTEX_WHOLE : L_NEW_MUTEX_CELL;
+    }
+    dropCopy(ref m, ref value);
+    try keep(ref m, ref value);
+  }
+  const types: TypeList = { is: "types", next: null, type: inside, at: n.at };
+  const found: u64 = try call(ref m, ref n, word, ref list, types, W_MUTEX, 0);
+  return inside === type ? found : like;
+}
+
+// new Channel<T>(capacity)
+function newChannel(
+  ref m: Compiler,
+  ref n: Node,
+  ref list: Node | null,
+  written: TypeList | null,
+  wanted: u64,
+): u64 throws Rejected | Limit {
+  const type: u64 = contentOf(m, W_CHANNEL, written, wanted);
+  if (type === 0) {
+    try reject(
+      ref m,
+      304,
+      n.at,
+      "nothing here tells what goes in this `Channel`: write it, as in `new Channel<u32>(8)`",
+      0,
+      0,
+      0,
+    );
+  }
+  const like: u64 = try taskOf(ref m, ofThread(m, L_NEW_CHANNEL).result, type, n.at);
+  try checkContent(ref m, like, written === null ? n.at : written.at);
+  const isOwned: boolean = isLinear(type);
+  const kind: u64 = !isOwned ? 0
+    : isResource(type) ? PACK_CLOSES
+    : PACK_FREES | sizeOf(m, heldBy(type)) << 8;
+  list!.next = try link(ref m, n, try madeNumber(ref m, n, kind, TY_U64), null);
+  const inside: u64 = isOwned ? insideOf(m, type) : type;
+  const types: TypeList = { is: "types", next: null, type: inside, at: n.at };
+  const found: u64 = try call(ref m, ref n, L_NEW_CHANNEL, ref list, types, W_CHANNEL, 0);
+  return isOwned ? like : found;
+}
+
+const PACK_CLOSES: u64 = 3; // what goes away with a pack: see runtime/thread.inc
+const PACK_FREES: u64 = 4;
+
+// What a Mutex of this type keeps is in an area of its own. If not, it is a place.
+function usesArea(m: Compiler, type: u64): boolean {
+  if (isLinear(type) || !isManaged(type)) {
+    return false;
+  }
+  const inner: u64 = withoutNull(type);
+  return inner !== TY_STRING
+    && !isWhole(inner)
+    && !isLiterals(m, inner)
+    && threadType(m, inner) === 0;
+}
+
+// m.lock(f) and m.repair(f). The function gets what the Mutex keeps, of this type.
+function checkLock(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+  name: u64,
+  wanted: u64,
+): u64 throws Rejected | Limit {
+  const object = n.first!;
+  const value = n.second!.first!;
+  const isOwned: boolean = isLinear(type);
+  const received: u64 = isOwned ? TY_REF | heldBy(type) : type;
+  const marked: boolean = !isOwned;
+  const named = value.kind === E_NAME ? functionNamed(m, valueName(m, value)) : null;
+  if (named !== null) {
+    const back: u64 = named.result;
+    if (!isLinear(back) && back !== TY_VOID && crossing(m, back) !== CROSSES) {
+      try rejectNode(
+        ref m,
+        crossing(m, back) === CROSSES_COPIED ? 324 : 323,
+        value,
+        "%1n returns %2t, and only who has the `Mutex` uses what is in it: write `(ref value) => copy %1m(ref value)`",
+        back,
+        0,
+      );
+    }
+    try callLater(ref m, ref value, received, marked);
+  }
+  try borderOn(ref m, value, BORDER_LOCK, plain(m, name) === W_LOCK ? "lock" : "repair");
+  const f = calleeOf(value)!;
+  try lendTo(ref m, ref f, received, marked);
+  const result: u64 = try resultOf(ref m, ref value);
+  const owned: u64 = f.owns;
+  const inner = value.first!;
+  inner.type = try hiddenType(ref m, f);
+  value.type = inner.type;
+  object.type = try taskOf(ref m, object.type, TY_U8, n.at); // the same code serves all types
+  object.first!.type = object.type;
+  const repairs = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN);
+  repairs.value = plain(m, name) === W_LOCK ? 0 : 1;
+  let all: Node | null = try link(
+    ref m,
+    n,
+    object,
+    try link(ref m, n, value, try link(ref m, n, repairs, null)),
+  );
+  const word: u64 = result === TY_VOID ? L_LOCK_NOTHING : L_LOCK;
+  const found: u64 = try call(ref m, ref n, word, ref all, null, name, owned === 0 ? wanted : 0);
+  if (owned === 0) {
+    return found;
+  }
+  n.type = found;
+  try giveOwner(ref m, ref n, owned);
+  return owned;
+}
+
+// The parameter of a function given to lock has the type of what it gets, and is a place where that is one.
+function lendTo(
+  ref m: Compiler,
+  ref f: Func,
+  type: u64,
+  marked: boolean,
+): void throws Rejected | Limit {
+  if (f.params === null) {
+    try addParameter(ref m, ref f, 0, type, marked);
+    return;
+  }
+  const parameter = f.params!;
+  if (parameter.next !== null) {
+    try reject(
+      ref m,
+      302,
+      parameter.next!.at,
+      "%1n is one parameter too many: the function expected here takes %2d",
+      parameter.next!.name,
+      1,
+      0,
+    );
+  }
+  if (marked && !parameter.marked) {
+    try reject(
+      ref m,
+      302,
+      parameter.at,
+      "the function expected here has `ref` before this parameter, so %1n needs it too",
+      parameter.name,
+      0,
+      0,
+    );
+  }
+  if (!marked && parameter.marked) {
+    try reject(
+      ref m,
+      302,
+      parameter.at,
+      "%1n is %2t here, which has `ref` in the type: take the one before the name away",
+      parameter.name,
+      type,
+      0,
+    );
+  }
+  if (parameter.type !== 0 && !isSameType(m, parameter.type, type)) {
+    try reject(
+      ref m,
+      302,
+      parameter.at,
+      "%1n is %2t, but the function expected here receives %3t",
+      parameter.name,
+      parameter.type,
+      type,
+    );
+  }
+  parameter.type = type;
+  if (isLinear(type)) {
+    parameter.constant = CONST_PARAMETER;
+  } else if (!usesArea(m, type) && !isWhole(type)) { // it gets a box: see settleProgram
+    parameter.marks = MARK_BOXED;
+    parameter.isCell = true;
+  }
+}
+
+// f becomes (ref value) => f(ref value)
+function callLater(ref m: Compiler, ref n: Node, type: u64, marked: boolean): void throws Limit {
+  const literal = try made(ref m, n, E_LAMBDA, 0);
+  const f = blankFunc();
+  f.kind = FUNCTION_LITERAL;
+  f.at = n.at;
+  f.node = literal;
+  f.short = true;
+  literal.target = f;
+  literal.note = NONE;
+  try addParameter(ref m, ref f, L_LOCK, type, marked);
+  const value = try made(ref m, n, E_NAME, 0);
+  value.value = L_LOCK;
+  const call = try made(ref m, n, E_CALL, 0);
+  call.value = n.value;
+  call.first = try link(ref m, n, value, null);
+  call.first!.flag = 1;
+  f.body = call;
+  become(ref m, ref n, ref literal);
+}
+
+// The type of f for #lock, which only knows the address of what f gets.
+function hiddenType(ref m: Compiler, f: Func): u64 throws Limit {
+  const like = blankFunc();
+  like.result = f.result;
+  const parameter = try addParameter(ref m, ref like, 0, TY_U64, false);
+  like.params = parameter;
+  const joined = try joinedFunction(ref m, like);
+  const use = try noteUse(ref m, ref joined, f);
+  use.at = 1;
+  return try typeOfValue(ref m, ref joined);
 }
 
 // The body of the scope called in n waits for a task of another one. If that task threw, both bodies end.
@@ -914,18 +1379,20 @@ export function giveAway(ref m: Compiler, ref n: Node): void throws Limit {
 export function returnsOwned(ref m: Compiler, value: Node, type: u64): boolean throws Rejected {
   const f = m.func!;
   if (
-    (f.border !== BORDER_SCOPE && f.border !== BORDER_SPAWN)
+    (f.border !== BORDER_SCOPE && f.border !== BORDER_SPAWN && f.border !== BORDER_LOCK)
     || !isLinear(type)
     || (type & TY_MODE) !== TY_OWN
   ) {
     return false;
   }
-  if (type === (TY_OWN | TY_FILE_WRITER) && f.border === BORDER_SPAWN) {
+  if (type === (TY_OWN | TY_FILE_WRITER) && f.border !== BORDER_SCOPE) {
     try rejectNode(
       ref m,
       323,
       value,
-      "a task cannot return %2t, because nobody would see that writing the rest failed: close it in the task",
+      f.border === BORDER_LOCK
+        ? "what has a `Mutex` cannot return %2t, because nobody would see that writing the rest failed: close it there"
+        : "a task cannot return %2t, because nobody would see that writing the rest failed: close it in the task",
       type,
       0,
     );
@@ -1138,6 +1605,8 @@ export function threadMethods(type: u64): u64[] {
   return type === W_ATOMIC ? [W_READ, W_WRITE, W_UPDATE]
     : type === W_SHARED ? [W_READ, W_SPLIT]
     : type === W_TASK ? [W_JOIN]
+    : type === W_MUTEX ? [W_LOCK, W_IS_BROKEN, W_REPAIR]
+    : type === W_CHANNEL ? [W_SEND, W_RECEIVE, W_CLOSE]
     : [W_SPAWN, W_STATS];
 }
 
@@ -1161,10 +1630,10 @@ export function checkThreadMethod(
     suggest(ref m, tokenAt(m, n.at), threadMethods(kind));
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
-  const least: u64 = name === W_WRITE || name === W_UPDATE || name === W_SPLIT || name === W_SPAWN
+  const least: u64 = [W_WRITE, W_UPDATE, W_SPLIT, W_SPAWN, W_LOCK, W_REPAIR, W_SEND].includes(name)
     ? 1
     : 0;
-  const most: u64 = name === W_JOIN ? 1 : least;
+  const most: u64 = [W_JOIN, W_RECEIVE, W_SEND].includes(name) ? least + 1 : least;
   if (count < least || count > most) {
     try rejectCount(ref m, n, list, least, most);
   }
@@ -1174,6 +1643,9 @@ export function checkThreadMethod(
   }
   const group = object.kind === E_NAME ? symbolOf(object) : null;
   try keep(ref m, ref object);
+  if (name === W_LOCK || name === W_REPAIR) {
+    return try checkLock(ref m, ref n, argument, name, wanted);
+  }
   let all: Node | null = try link(ref m, n, object, list);
   const same: TypeList | null = argument === 0
     ? null
@@ -1208,6 +1680,12 @@ export function checkThreadMethod(
     const element: TypeList = { is: "types", next: null, type: elementOf(m, argument), at: n.at };
     return try call(ref m, ref n, L_SPLIT_SHARED, ref all, element, name, wanted);
   }
+  if (kind === W_MUTEX) {
+    return try call(ref m, ref n, L_IS_BROKEN, ref all, same, name, wanted);
+  }
+  if (kind === W_CHANNEL) {
+    return try checkChannel(ref m, ref n, argument, ref all, name, wanted);
+  }
   if (name === W_STATS) {
     return try call(ref m, ref n, L_STATS, ref all, null, name, wanted);
   }
@@ -1223,20 +1701,12 @@ export function checkThreadMethod(
     }
     let word: u64 = owned !== 0 ? L_JOIN_TAKEN : isNothing ? L_JOIN_NOTHING : L_JOIN_TASK;
     if (count !== 0) {
-      const options = list!.first!;
-      try writtenHere(ref m, options);
-      const time = options.first;
-      if (time === null || time.next !== null || plain(m, time.value) !== W_TIMEOUT) {
-        try rejectNode(
-          ref m,
-          302,
-          options,
-          "`join` only has the option `timeout`, in milliseconds: write `join({ timeout: 500 })`",
-          0,
-          0,
-        );
-      }
-      list!.first = time!.first;
+      const options = list!;
+      try takeTimeout(
+        ref m,
+        ref options,
+        "`join` only has the option `timeout`, in milliseconds: write `join({ timeout: 500 })`",
+      );
       word = owned !== 0 ? L_JOIN_TAKEN_WITHIN : L_JOIN_WITHIN;
     }
     const types = isNothing && count === 0 ? null : inside;
@@ -1282,6 +1752,70 @@ export function checkThreadMethod(
   return result === TY_VOID ? try taskOf(ref m, found, TY_VOID, n.at)
     : owned !== 0 ? try taskOf(ref m, found, owned, n.at)
     : found;
+}
+
+// The options in this argument, which become the number that they have.
+function takeTimeout(ref m: Compiler, ref argument: Node, text: string): void throws Rejected {
+  const options = argument.first!;
+  try writtenHere(ref m, options);
+  const time = options.first;
+  if (time === null || time.next !== null || plain(m, time.value) !== W_TIMEOUT) {
+    try rejectNode(ref m, 302, options, text, 0, 0);
+  }
+  argument.first = time!.first;
+}
+
+// The methods of a Channel of this type. The list starts with the object.
+function checkChannel(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+  ref all: Node | null,
+  name: u64,
+  wanted: u64,
+): u64 throws Rejected | Limit {
+  const object = all!.first!;
+  const isOwned: boolean = isLinear(type);
+  const inside: u64 = isOwned ? insideOf(m, type) : type;
+  if (isOwned) { // it has them in another form
+    object.type = try taskOf(ref m, object.type, inside, n.at);
+    object.first!.type = object.type;
+  }
+  const types: TypeList = { is: "types", next: null, type: inside, at: n.at };
+  let last = all!.next;
+  if (name === W_CLOSE) {
+    return try call(ref m, ref n, L_CLOSE_CHANNEL, ref all, types, name, 0);
+  }
+  if (name === W_SEND) {
+    const sent = last!;
+    if (isOwned) {
+      try checkArgument(ref m, ref sent, type, name);
+      const value = sent.first!;
+      try giveAway(ref m, ref value);
+    }
+    last = sent.next;
+  }
+  const waits: boolean = last !== null;
+  if (last !== null) {
+    try takeTimeout(
+      ref m,
+      ref last,
+      name === W_SEND
+        ? "`send` only has the option `timeout`, in milliseconds: write `send(value, { timeout: 500 })`"
+        : "`receive` only has the option `timeout`, in milliseconds: write `receive({ timeout: 500 })`",
+    );
+  }
+  if (name === W_SEND) {
+    return try call(ref m, ref n, waits ? L_SEND_WITHIN : L_SEND, ref all, types, name, 0);
+  }
+  const word: u64 = waits ? L_RECEIVE_WITHIN : L_RECEIVE;
+  const found: u64 = try call(ref m, ref n, word, ref all, types, name, isOwned ? 0 : wanted);
+  if (!isOwned) {
+    return found;
+  }
+  n.type = found;
+  try giveOwner(ref m, ref n, type);
+  return type;
 }
 
 // The scope throws what its tasks do, and no `try` around the `spawn`.

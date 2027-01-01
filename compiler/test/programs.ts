@@ -258,16 +258,16 @@ function used(): void { hidden(() => print("x")); hidden(() => { }); }
     ["deduced", "4:3", "function deduced(own_: own u8[], b: ref readonly u8[], length: f64): own u8[]", ["First", "Last"], ["io.out"], ["throws", "uses"]],
     ["declared", "11:1", "function declared(a: ref u64[]): boolean", ["First", "ReadFailed"], ["cpu.sse42", "fs.read", "io.out"], []],
     ["quiet", "12:1", "function quiet(ref p: P, b: (u8 | null)[]): readonly P[] | null", [], [], []],
-    ["lines", "14:1", "function lines(): string[]", ["ReadFailed"], ["io.in"], ["throws", "uses"]],
+    ["lines", "14:1", "function lines(): string[]", ["ReadFailed"], ["io.in"], ["throws", "uses"], true],
     ["caught", "15:1", "function caught(): void", [], [], []],
     ["main", "16:1", "export function main(): 3 | 0x10", [], ["io.out"], []],
     ["passed", "17:1", "function passed<T extends Ordered, U extends { id: T }, E extends Error, F extends Effect>(ref u: U, f: (t: T) => void throws E uses F): T | null", ["First", "E"], ["io.out", "F"], []],
     ["hidden", "18:1", "function hidden<E extends Error, F extends Effect>(f: () => void throws E uses F): void", ["E"], ["F"], ["throws", "uses"]],
     ["used", "19:1", "function used(): void", [], ["io.out"], ["uses"]],
   ] as const;
-  const full = wanted.map(([name, at, head, throws, uses, deduced]) => ({ function: name, at: `${file}:${at}`,
-    signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));
-  expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}\n`).join("")]);
+  const full = wanted.map(([name, at, head, throws, uses, deduced, waits]) => ({ function: name, at: `${file}:${at}`,
+    signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced, ...(waits ? { waits } : { }) }) as { at: string; signature: string; waits?: true });
+  expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}${f.waits ? " waits" : ""}\n`).join("")]);
   expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
 
   // A string as a type has quotes, which JSON writes with \\.
@@ -368,7 +368,8 @@ export function main(): void { }
     };
     const original = build();
     const signatures = inside("signatures", ...how)[1] as string;
-    for (const [, name, line, signature] of signatures.matchAll(/^(.*?):(\d+):1: (.*)$/gm)) {
+    for (const [, name, line, told] of signatures.matchAll(/^(.*?):(\d+):1: (.*)$/gm)) {
+      const signature = told!.replace(/ waits(?= \/\/|$)/, ""); // it is not written in the language
       const lines = files.get(name!)!;
       const first = Number(line) - 1;
       let last = first;
@@ -376,7 +377,7 @@ export function main(): void { }
       if (!lines[last]!.endsWith("{")) continue; // it would change the column of what comes after
       for (let at = first; at < last; at++) lines[at] = "";
       lines[last] = "{";
-      lines[first] = first === last ? `${signature} {` : signature!; // the name stays on the same line: the executable keeps it
+      lines[first] = first === last ? `${signature} {` : signature; // the name stays on the same line: the executable keeps it
     }
     expect(`${program} (assinaturas)`, [signatures.includes("main(): "), build().equals(original)], [true, true]);
     rmSync(copied, { recursive: true });

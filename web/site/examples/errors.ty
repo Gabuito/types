@@ -1,0 +1,23 @@
+class BadAge extends Error {
+  readonly text: string;
+}
+
+function parseAge(text: string): u8 throws BadAge {
+  const age = parse<u8>(text);
+  if (age === null) throw new BadAge({ text });
+  return age;
+}
+
+export function main(): 0 | 1 uses io.out {
+  try {
+    print(try parseAge("42"));
+    print(try parseAge("300"));
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "BadAge":
+        print(`not an age: ${e.text}`);
+        return 1;
+    }
+  }
+}

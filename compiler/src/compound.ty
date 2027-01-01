@@ -1063,12 +1063,26 @@ export function substitute(
   list: TypeList | null,
   at: u64,
 ): u64 throws Rejected | Limit {
+  const done = new Map<u64, u64>();
+  return try replaceIn(ref m, type, parameters, list, at, ref done);
+}
+
+// Done has what each type of function became: the same one can be in many places of a type, and
+// again inside each of them.
+function replaceIn(
+  ref m: Compiler,
+  type: u64,
+  parameters: TypeList | null,
+  list: TypeList | null,
+  at: u64,
+  ref done: Map<u64, u64>,
+): u64 throws Rejected | Limit {
   if (!isOpen(m, type) && (m.relax === 0 || !cites(m, type))) {
     return type;
   }
   if (isNullable(type)) {
     const base: u64 = withoutNull(type);
-    return withNull(try substitute(ref m, base, parameters, list, at));
+    return withNull(try replaceIn(ref m, base, parameters, list, at, ref done));
   }
   const record = typeRecord(m, type);
   const kind: u64 = record.kind;
@@ -1089,32 +1103,38 @@ export function substitute(
   if (kind === TR_ARRAY) {
     const readable: boolean = record.isReadonly;
     const inner: u64 = record.element;
-    const element: u64 = try substitute(ref m, inner, parameters, list, at);
+    const element: u64 = try replaceIn(ref m, inner, parameters, list, at, ref done);
     return try arrayType(ref m, element, readable);
   }
   if (kind === TR_COLLECTION) {
     const readable: boolean = record.isReadonly;
     const inner: u64 = record.element;
     const second: u64 = record.values;
-    const key: u64 = try substitute(ref m, inner, parameters, list, at);
-    const value: u64 = try substitute(ref m, second, parameters, list, at);
+    const key: u64 = try replaceIn(ref m, inner, parameters, list, at, ref done);
+    const value: u64 = try replaceIn(ref m, second, parameters, list, at, ref done);
     return try collectionType(ref m, key, value, readable);
   }
   if (kind === TR_FUNCTIONAL) {
+    const known = done.get(type);
+    if (known !== null) {
+      return known;
+    }
     const f = record.func!;
     if (f.kind !== FUNCTION_TYPE) {
       return type;
     }
-    const copy = try copySignature(ref m, ref f, parameters, list, at);
+    const copy = try signatureWith(ref m, ref f, parameters, list, at, ref done);
     if (m.relax !== 0 && (f.errors !== null || f.effects !== null)) {
       return try relaxedFunction(ref m, copy, f);
     }
     copy.kind = FUNCTION_TYPE;
     copy.thrown = f.thrown;
-    return try functionType(ref m, ref copy);
+    const made: u64 = try functionType(ref m, ref copy);
+    done.set(type, made);
+    return made;
   }
   if (record.base !== 0) {
-    return try viewOf(ref m, try substitute(ref m, record.base, parameters, list, at));
+    return try viewOf(ref m, try replaceIn(ref m, record.base, parameters, list, at, ref done));
   }
   const generic: u64 = record.template !== 0 ? record.template : type;
   if (typeRecord(m, generic).parameters === null) { // a case written inside a generic union
@@ -1125,7 +1145,7 @@ export function substitute(
   while (mine !== null) {
     const inner: u64 = mine.type;
     const place: u64 = mine.at;
-    const other: u64 = try substitute(ref m, inner, parameters, list, at);
+    const other: u64 = try replaceIn(ref m, inner, parameters, list, at, ref done);
     try appendType(ref m, ref start, other, place);
     mine = mine.next;
   }
@@ -1141,6 +1161,18 @@ export function copySignature(
   list: TypeList | null,
   at: u64,
 ): Func throws Rejected | Limit {
+  const done = new Map<u64, u64>();
+  return try signatureWith(ref m, ref f, parameters, list, at, ref done);
+}
+
+function signatureWith(
+  ref m: Compiler,
+  ref f: Func,
+  parameters: TypeList | null,
+  list: TypeList | null,
+  at: u64,
+  ref done: Map<u64, u64>,
+): Func throws Rejected | Limit {
   const copy = blankFunc();
   const result: u64 = f.result;
   copy.name = f.name;
@@ -1152,11 +1184,13 @@ export function copySignature(
   copy.usesDeclared = f.usesDeclared;
   copy.errors = f.errors;
   copy.effects = f.effects;
-  copy.result = result === TY_EXIT ? result : try substitute(ref m, result, parameters, list, at);
+  copy.result = result === TY_EXIT
+    ? result
+    : try replaceIn(ref m, result, parameters, list, at, ref done);
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     const symbol = blankSymbol();
     const type: u64 = parameter.type;
-    symbol.type = try substitute(ref m, type, parameters, list, at);
+    symbol.type = try replaceIn(ref m, type, parameters, list, at, ref done);
     symbol.name = parameter.name;
     symbol.token = parameter.token;
     symbol.at = parameter.at;

@@ -130,13 +130,32 @@ export function repaired(text: string, most: usize): string {
   return parts.join("");
 }
 
+// How many bytes what starts here has, if it would change the line, command the terminal or change
+// the order of what it shows, or 0: also those of control above 127 and those of direction.
+function hiddenSize(text: string, i: usize): usize {
+  const c = text[i];
+  if (c < 32 || c === 127) {
+    return 1;
+  }
+  const next: u8 = i + 1 < text.length ? text[i + 1] : 0;
+  if ((c === 0xc2 && next >= 0x80 && next < 0xa0) || (c === 0xd8 && next === 0x9c)) {
+    return 2;
+  }
+  const last: u8 = i + 2 < text.length ? text[i + 2] : 0;
+  const turns = (next === 0x80 && ((last >= 0xaa && last <= 0xae) || last === 0x8e || last === 0x8f)) || (next === 0x81 && last >= 0xa6 && last <= 0xa9);
+  return c === 0xe2 && turns ? 3 : 0;
+}
+
 // The text with \ and a letter or number in place of what would change the line, or the terminal.
 export function oneLine(text: string): string {
   let start: usize = 0;
   const parts: string[] = [];
+  let hidden: usize = 0; // bytes left of what starts before
   for (let i: usize = 0; i < text.length; i++) {
     const c = text[i];
-    if (c < 32 || c === 127) {
+    hidden = hidden > 0 ? hidden : c >= 32 && c < 127 ? 0 : hiddenSize(text, i);
+    if (hidden > 0) {
+      hidden--;
       parts.push(text.slice(start, i));
       parts.push(c === 10 ? "\\n" : c === 13 ? "\\r" : c === 9 ? "\\t" : `\\x${"0123456789abcdef".slice(usize(c / 16), usize(c / 16) + 1)}${"0123456789abcdef".slice(usize(c % 16), usize(c % 16) + 1)}`);
       start = i + 1;

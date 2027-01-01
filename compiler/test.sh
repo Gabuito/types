@@ -71,11 +71,14 @@ start 5-montagens mounts.ts
 start 5-memoria memory.ts
 start 5-tarefas threads.ts
 start 5-tarefas-coleta threads.ts --cases --collect
+start 5-esperas waiting.ts
+start 5-travas locks.ts --seed "$seed"
 start 5-opcoes scope.ts
 start 5-testes tests.ts
 start 5-sozinhas alone.ts
 start 5-custos costs.ts
 start 5-auditoria audit.ts
+start 5-de-fora outside.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
 start 5-paginas pages.ts
@@ -148,6 +151,7 @@ start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
 start 8-memoria-wine memory.ts --wine
 start 8-tarefas-wine threads.ts --cases --wine
+start 8-travas-wine locks.ts --real --seed "$seed" --wine
 start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 50 --wine
 start 8-processos-wine process.ts --wine
 start 8-rede-wine net.ts --wine
@@ -159,6 +163,7 @@ start 8-marca-wine mark.ts --wine
 start 8-sozinhas-wine alone.ts --wine
 start 8-custos-wine costs.ts --wine
 start 8-auditoria-wine audit.ts --wine
+start 8-de-fora-wine outside.ts --wine
 start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-paginas-wine pages.ts --wine

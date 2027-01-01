@@ -472,29 +472,40 @@ export function isBroken(m: Compiler, type: u64): boolean {
   if (!m.failed || !hasRecord(type)) {
     return false;
   }
+  const seen = new Set<u64>();
+  return hasBroken(m, type, ref seen);
+}
+
+// Seen has the types that were looked into: each one may have another one in many places.
+function hasBroken(m: Compiler, type: u64, ref seen: Set<u64>): boolean {
+  if (!hasRecord(type) || seen.has(type)) {
+    return false;
+  }
+  seen.add(type);
   const record = typeRecord(m, type);
-  if (record.broken || (record.base !== 0 && isBroken(m, record.base))) {
+  if (record.broken || (record.base !== 0 && hasBroken(m, record.base, ref seen))) {
     return true;
   }
   if (record.kind === TR_FIXED) {
-    return isBroken(m, record.element);
+    return hasBroken(m, record.element, ref seen);
   }
   if (record.kind === TR_ARRAY || record.kind === TR_COLLECTION) {
-    return isBroken(m, record.element) || (record.values !== 0 && isBroken(m, record.values));
+    return hasBroken(m, record.element, ref seen)
+      || (record.values !== 0 && hasBroken(m, record.values, ref seen));
   }
   for (let link: TypeList | null = record.arguments; link !== null; link = link.next) {
-    if (isBroken(m, link.type)) {
+    if (hasBroken(m, link.type, ref seen)) {
       return true;
     }
   }
   const f = record.func;
   if (record.kind === TR_FUNCTIONAL && f !== null) {
     for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
-      if (isBroken(m, parameter.type)) {
+      if (hasBroken(m, parameter.type, ref seen)) {
         return true;
       }
     }
-    return f.result !== NONE && isBroken(m, f.result);
+    return f.result !== NONE && hasBroken(m, f.result, ref seen);
   }
   return false;
 }

@@ -127,7 +127,8 @@ class Session {
 const running = new Set<Session>();
 process.on("exit", () => {
   for (const one of running) one.child.kill("SIGKILL");
-  rmSync(folder, { recursive: true, force: true });
+  // On Windows, the folder of a process that was just killed may still be in use.
+  rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 // ---------------------------------------------------------------- cases

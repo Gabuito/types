@@ -14,7 +14,7 @@ export const LARGEST = 8 * 2 ** 20;
 
 /** The project, or a text that says what is wrong with the folder. */
 export async function readFolder(chosen: Chosen[]): Promise<Project | string> {
-  if (chosen.length === 0) return "This folder is empty, or the browser did not give its files.\n";
+  if (chosen.length === 0) return "No folder came. Choose a folder with a types.json: it cannot be a single file, nor an empty folder.\n";
   const wanted = chosen.filter(({ webkitRelativePath: path }) => {
     const parts = path.split("/").slice(1);
     return !parts.some((part) => part.startsWith(".") || part === "node_modules") && /(^|\/)types\.json$|\.ty$/.test(parts.join("/"));
@@ -62,4 +62,26 @@ function nameOf(manifest: Uint8Array): string | null {
   } catch {
     return null;
   }
+}
+
+/** The files of what was dropped on the page, except for those that readFolder skips anyway. */
+export async function dropped(data: DataTransfer): Promise<Chosen[]> {
+  const chosen: Chosen[] = [];
+  const walk = async (entry: FileSystemEntry): Promise<void> => {
+    if (entry.isFile) {
+      const file = await new Promise<File>((done, failed) => (entry as FileSystemFileEntry).file(done, failed));
+      chosen.push({ webkitRelativePath: entry.fullPath.slice(1), size: file.size, arrayBuffer: () => file.arrayBuffer() });
+      return;
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    while (true) {
+      const some = await new Promise<FileSystemEntry[]>((done, failed) => reader.readEntries(done, failed)); // up to 100
+      if (some.length === 0) return;
+      for (const inside of some) if (!inside.name.startsWith(".") && inside.name !== "node_modules") await walk(inside);
+    }
+  };
+  // The list is emptied as soon as this function waits, so it is read first.
+  const entries = [...data.items].map((item) => item.webkitGetAsEntry()).filter((entry) => entry?.isDirectory);
+  for (const entry of entries) await walk(entry!);
+  return chosen;
 }

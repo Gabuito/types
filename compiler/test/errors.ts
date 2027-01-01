@@ -162,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "com a outra mensagem de um nome": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0, "mostrados por uma correção de sintaxe": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -255,7 +255,22 @@ async function fixAll(file: string, title: string, whole: string): Promise<void>
   // that was already there: one that the fix brought would be a failure.
   const isThrown = left !== undefined && (left.code === "T0501" || left.code === "T0502");
   const line = (one: Report) => one.at.split(":").at(-2);
-  if (isThrown && !before.some((one) => one.code === left.code && one.message === left.message && line(one) === line(left))) return fail(title, whole, `--fix trouxe ${left.code} ${left.at} ${left.message}: ${JSON.stringify(before)}`);
+  const wasThere = (list: Report[]) => list.some((one) => one.code === left!.code && one.message === left!.message && line(one) === line(left!));
+  // Or that only a missing ; hid (section 12 of Types-3): then the syntax corrections show it with no other one.
+  const shown = async () => {
+    const source = Buffer.from(whole, "latin1");
+    const syntaxFixes = before.flatMap((one) => one.code < "T0200" && one.fix !== undefined && !("review" in one.fix) ? [one.fix] : []).sort((a, b) => offset(source, b.at) - offset(source, a.at));
+    let other = whole;
+    for (const fix of syntaxFixes) other = applyFix(Buffer.from(other, "latin1"), fix, file).toString("latin1");
+    writeFileSync(file, other, "latin1");
+    const list = await json(file);
+    writeFileSync(file, text, "latin1");
+    return syntaxFixes.length > 0 && typeof list !== "string" && wasThere(list);
+  };
+  if (isThrown && !wasThere(before)) {
+    if (!(await shown())) return fail(title, whole, `--fix trouxe ${left.code} ${left.at} ${left.message}: ${JSON.stringify(before)}`);
+    totals["mostrados por uma correção de sintaxe"]++;
+  }
   const hides = isThrown && after.length > 1;
   if (left && !hides) { // only one that does not remove the error or brings another
     totals["correções que --fix não aceita"]++;
@@ -273,6 +288,16 @@ const ordered = (list: string[]) => list.every((one, i) => {
   const [a, b] = [place(list[i - 1]!), place(one)];
   return a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && list[i - 1]! < one)));
 });
+
+// `print<u8>(1)` says that `print` is not declared only if the file does nothing but call it. If the other mistake leaves it without
+// its parentheses, as in `b[print 0]`, the same place says that it is not a generic function. This leaves with issue 176.
+function hasOtherMessage(alone: string, both: string, text: string, whole: string): boolean {
+  const [, at, name] = /^\S*?:(\d+:\d+): T0201 unknown_name: `(\w+)` is not declared$/.exec(alone.split("\n")[0]!) ?? [];
+  if (name === undefined) return false;
+  const uncalled = new RegExp(`\\b${name}\\b(?!\\s*[(<])`);
+  return !uncalled.test(text) && uncalled.test(whole)
+    && both.split("\n").some((one) => one.endsWith(`:${at}: T0302 type_mismatch: \`${name}\` is not a generic function, so it takes no types`));
+}
 
 async function test(number: number, worker: number, plan: { base: string; whole: string; alone: string[]; names: string[] }) {
   const file = join(folder, `case-${worker}.ty`);
@@ -367,6 +392,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       continue;
     }
     if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
+    if (hasOtherMessage(first.text, found.text, text, plan.whole)) {
+      totals["com a outra mensagem de um nome"]++;
+      continue;
+    }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }
 }
@@ -447,6 +476,46 @@ for (const [name, whole] of examples) {
   await test(-3, 0, { base, whole: both, alone: [one, two], names: ["go", "main"] });
   if (totals["escondidos pela instrução anterior"] !== 1) fail("caso fixo: a instrução anterior", both, "não contou como escondido por ela");
 }
+{ // from seed 7, case 3960, reduced: the missing `;` hid the T0502, and the `^` hides whether `other` handles it (section 12)
+  const whole = "class Odd extends Error {}\nfunction low(x: usize): usize throws OutOfMemory {\n  if (x === 1) {\n    throw new Odd();\n  }\n  const a = try alloc<u8>(x);\n  free(a);\n  return x\n}\nexport function main(): void {\n  try {\n    const n = try low(1);\n  } catch (e) { switch (e.kind) {\n  case \"Odd\": break;\n  case \"OutOfMemory\": break;\n  } }\n}\nfunction other(): usize throws OutOfMemory {\n  return (try low(1)) + ^;\n}\n";
+  const file = join(folder, "case-0.ty");
+  const errorsIn = async () => (await check(compiler, file)).errors.join();
+  writeFileSync(file, whole);
+  const before = await errorsIn();
+  await fixAll(file, "caso fixo: o `;` que escondia", whole);
+  const after = await errorsIn();
+  if (before !== "9:1 T0102,14:8 T0505,19:25 T0102" || after !== "4:15 T0502,19:25 T0102" || totals["mostrados por uma correção de sintaxe"] !== 1) fail("caso fixo: o `;` que escondia", whole, `${before}; ${after}`);
+}
+{ // and what another correction brings is a failure: the `try` would bring a T0502 that was not there, and the `^` keeps it from being fixed
+  const whole = "class Odd extends Error {}\nfunction low(x: usize): usize throws Odd {\n  if (x === 1) {\n    throw new Odd();\n  }\n  return x;\n}\nfunction mid(x: usize): usize throws OutOfMemory {\n  free(try alloc<u8>(x));\n  return low(x);\n}\nfunction other(): usize throws OutOfMemory {\n  return (try mid(1)) + ^;\n}\nfunction more(): usize {\n  return 1\n}\nexport function main(): void { }\n";
+  const file = join(folder, "case-0.ty");
+  await fixAll(file, "caso fixo: o que o `try` traria", whole);
+  const after = (await check(compiler, file)).errors.join();
+  if (after !== "10:10 T0501,13:25 T0102") fail("caso fixo: o que o `try` traria", whole, after);
+}
+{ // from seed 10633130, case 2076, reduced, and each condition of hasOtherMessage missing, which is still a failure
+  const one = "function make(): void { print<u8>(1); }\nexport function main(): void uses io.out { const b: u32[] = [1]; print(b[0]); }\n";
+  const both = one.replace("b[0]", "b[print 0]");
+  const file = join(folder, "case-0.ty");
+  const textOf = async (text: string) => (writeFileSync(file, text), (await check(compiler, file)).text);
+  const [alone, found] = [await textOf(one), await textOf(both)];
+  const cases: [boolean, string, string, string, string][] = [
+    [true, alone, found, one, both],
+    [false, alone, found.replace(":1:25:", ":1:26:"), one, both], // another column
+    [false, alone, found.replace(":1:25:", ":2:25:"), one, both], // another line
+    [false, alone, found.replace("`print` is not a", "`other` is not a"), one, both], // another name
+    [false, alone, found.replace("T0302", "T0305"), one, both], // another code
+    [false, alone.replace("T0201", "T0302"), found, one, both],
+    [false, alone, found.replace("so it takes no types", "so it takes one"), one, both], // another message
+    [false, alone, found, one, one], // the other mistake does not leave the name without a call
+    [false, alone, found, both, both], // the name was already without a call
+    [false, alone, "", one, both], // the error is gone
+  ];
+  for (const [i, [expected, ...given]] of cases.entries()) if (hasOtherMessage(...given) !== expected) fail("caso fixo: a outra mensagem de um nome", both, `caso ${i}: ${alone}; ${found}`);
+  const count = totals["com a outra mensagem de um nome"];
+  await test(-4, 0, { base: one, whole: both, alone: [one, one], names: ["make", "main"] });
+  if (totals["com a outra mensagem de um nome"] !== count + 2) fail("caso fixo: a outra mensagem de um nome", both, "não contou");
+}
 totals["sem par por um ' solto"] = unpaired;
 if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);
 let next = 0;
@@ -461,6 +530,7 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
 if (totals["escondidos por outro erro"] > Math.ceil(totals.pares / 10) + 5) fail("limite", "", `${totals["escondidos por outro erro"]} erros escondidos pelo outro, em ${totals.pares} pares`);
 // In ten seeds, 3 of 8 thousand pairs. The limit is one in every 200, besides the fixed case.
 if (totals["escondidos pela instrução anterior"] > Math.ceil(totals.pares / 200) + 1) fail("limite", "", `${totals["escondidos pela instrução anterior"]} erros escondidos pela instrução anterior, em ${totals.pares} pares`);
+if (totals["mostrados por uma correção de sintaxe"] > Math.ceil(plans.length / 1000) + 1) fail("limite", "", `${totals["mostrados por uma correção de sintaxe"]} erros mostrados por uma correção de sintaxe`);
 const over = totals["correções que passam de um limite"];
 if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 

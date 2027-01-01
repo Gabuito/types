@@ -1,0 +1,39 @@
+{
+  "commit": "2c4bea08905e23706111dbfa9804fd44b4d05ba5",
+  "tree": "4ad48231e00bbcebce1f23542cb99e744f28092d",
+  "date": "2027-01-01T01:52:26.484Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "37 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 2903018: 0-errors-2904027: FALHOU 2904027-2775: falta /tmp/types-errors-mWjlnq/case-2.ty:22:13: T0302 type_mismatch: found `u16`, expected `u64`\nobtido /tmp/types-errors-mWjlnq/case-2.ty:255:3: T0102 syntax_error: found `:`, expected an expression\n\n  barras a mais, seção 12 de Types-3, mensagens: 23\n  catch sem switch, seção 12 de Types-3, mensagens: 9\n  nome declarado depois, seção 12 de Types-3, mensagens: 6\n  ponteiros só na std, no lugar dele T0302: 12\n  ponteiros só na std, seção 12 de Types-4, `raw` com ponteiros: 12\n  vírgula em throws, seção 12 de Types-3, mensagens: 1\n4000 programas, 1 falhas em relação à 0.6.0: {\"iguais\":3641,\"aceitos\":317,\"com mais de um erro\":1222,\"com uma diferença da lista\":51,\"pares\":837,\"sem par por um ' solto\":2,\"não suportados\":0,\"--fix sem efeito\":3246,\"--fix de tudo\":237,\"--fix de uma parte\":209,\"correções que --fix não aceita\":0,\"correções que passam de um limite\":0,\"escondidos por outro erro\":46,\"depois dos 100 mostrados\":0}, {\"T0101\":180,\"T0102\":3111,\"T02"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -1,0 +1,20 @@
+// Add a case to Shape, and the compiler lists each `switch` that has to change.
+type Shape =
+  | { readonly kind: "circle"; readonly radius: f64 }
+  | { readonly kind: "box"; readonly width: f64; readonly height: f64 };
+
+function areaOf(shape: Shape): f64 {
+  switch (shape.kind) {
+    case "circle":
+      return Math.PI * shape.radius * shape.radius;
+    case "box":
+      return shape.width * shape.height;
+  }
+}
+
+export function main(): void uses io.out {
+  const shapes: Shape[] = [{ kind: "circle", radius: 1.5 }, { kind: "box", width: 2, height: 3.5 }];
+  for (const shape of shapes) {
+    print(`${shape.kind}: ${areaOf(shape).toFixed(2)}`);
+  }
+}

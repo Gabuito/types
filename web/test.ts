@@ -12,7 +12,7 @@ import { type Chosen, LARGEST, type Project, readFolder } from "./folder.ts";
 import { type Files, FOLDER, type Stop, execute } from "./system.ts";
 
 const root = join(import.meta.dirname, "..");
-const page = join(root, "out", "web");
+const page = join(root, "out", "web", "assets");
 const THREADS = 4;
 const { values: options } = parseArgs({ options: { seconds: { type: "string", default: "1.5" } } });
 const RUN = { ms: Number(options.seconds) * 1000, output: 2 ** 22 };
@@ -30,8 +30,8 @@ const cases: Case[] = [
   ...inside("tests/rejected", "good.ty"),
   ...readdirSync(join(root, "examples")).map((name) => ({ name, folder: join(root, "examples", name), main: [] })),
   { name: "project", folder: join(root, "web", "programs", "project"), main: [] },
-  ...readdirSync(join(root, "web", "programs")).filter((name) => name.endsWith(".ty"))
-    .map((name) => ({ name, folder: join(root, "web", "programs"), main: [name] })),
+  ...["web/programs", "web/site/examples"].flatMap((folder) =>
+    readdirSync(join(root, folder)).filter((name) => name.endsWith(".ty")).map((name) => ({ name, folder: join(root, folder), main: [name] }))),
 ].filter(({ folder, main }) => existsSync(join(folder, main[0] ?? "types.json")));
 // The ones that end in another way in the page, because of its limits.
 const ends: Record<string, Stop> = { "deep.ty": "stack", "long.ty": "time" };
@@ -63,7 +63,7 @@ async function checkFolders(): Promise<string[]> {
   expect("no types.json", await open({ "a/main.ty": "x", ...others }), "There is no types.json in a/ but it has 1 .ty file.");
   expect("nothing of Types", await open({ "a/photo.png": 9 }), "no .ty file either");
   expect("too large", await open({ "a/types.json": json, "a/main.ty": LARGEST }), "a/main.ty: 8.0 MB");
-  expect("an empty folder", await open({}), "This folder is empty");
+  expect("an empty folder", await open({}), "No folder came");
   return problems;
 }
 
@@ -101,11 +101,13 @@ function check(emulator: WebAssembly.Module, types: Buffer, binary: string, item
   }
   const program = files.get(`${FOLDER}/a.linux`);
   if (program && item.main.length > 0) {
-    const ours = execute(emulator, program, ["a.linux"], new Map(), RUN);
+    const text = join(item.folder, item.main[0]!.replace(/\.ty$/, ".txt")); // what an example of the playground reads
+    const input = existsSync(text) ? readFileSync(text) : Buffer.alloc(0);
+    const ours = execute(emulator, program, ["a.linux"], new Map(), { ...RUN, ...(input.length > 0 && { input }) });
     if (item.name in ends) differ("run", ours.stop, ends[item.name]);
     else if (ours.stop === "time") problems.push(`long ${item.name}`);
     else {
-      const native = spawnSync(join(folder, "a.linux"), { cwd: folder, encoding: "utf8", input: "", maxBuffer: 2 ** 26 });
+      const native = spawnSync(join(folder, "a.linux"), { cwd: folder, encoding: "utf8", input, maxBuffer: 2 ** 26 });
       differ("run, end", `${ours.stop} ${ours.exit}`, `exit ${native.status}`);
       differ("run, output", ours.out + ours.err, native.stdout + native.stderr);
     }

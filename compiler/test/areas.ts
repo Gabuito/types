@@ -128,7 +128,9 @@ function program(number: number): Program {
   const say = (line: string, what: string) => { lines.push(line); uses[what] = (uses[what] ?? 0) + 1; };
   const all = (): Name[] => { const found: Name[] = []; for (let one: Place | null = place; one; one = one.outer) found.push(...one.names); return found; };
   const some = (kind: Kind, ...others: Kind[]): Name | null => {
-    const found = all().filter((one) => (one.kind === kind || others.includes(one.kind)) && (!one.gone || rnd(12) === 0));
+    // O nome do que uma tarefa pegou é, dentro dela, o que é dela.
+    const left = all().filter((one, _, names) => !one.gone || !names.some((other) => other.text === one.text && !other.gone));
+    const found = left.filter((one) => (one.kind === kind || others.includes(one.kind)) && (!one.gone || rnd(12) === 0));
     const here = found.filter((one) => one.place === place);
     return found.length === 0 ? null : here.length > 0 && rnd(3) > 0 ? pick(here) : pick(found);
   };

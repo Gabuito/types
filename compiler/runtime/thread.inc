@@ -1850,6 +1850,14 @@ stay:
   %define CX_FLAGS 176
 %endif
 fault_there:
+        push    rbx                     ; the system goes on from here, and needs them
+        push    rbp
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        push    r14
+        push    r15
         push    r9
 %if WINDOWS == 0
         call    watch_stack.handler     ; it can happen in another thread before this one ends the process
@@ -1875,6 +1883,14 @@ fault_there:
         mov     [r10+TH_GUARD], rax
 %endif
         mov     eax, 1
+.r:     pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbp
+        pop     rbx
         ret
 .tell:  THREAD  r10
         mov     [r10+TH_RECOVER], rsp   ; stay comes back with it
@@ -1895,7 +1911,7 @@ fault_there:
         add     rsp, 40
         xor     eax, eax
 %endif
-        ret
+        jmp     .r
 
 ; stack_room: if the stack is about to end, it ends here, and not in the middle of what changes an area, or of what has one
 ; of the locks of std. Only what runs in a task calls it: out of it, a defect ends the process, and nobody sees the rest.

@@ -302,6 +302,7 @@ In a project, the paths are those from the folder of `types.json`, with `/` on b
 | `effects` | Yes | Effects that the program can have, without repetition. `[]` is a program without any |
 | `compatibleSince` | No | The oldest version with which this one is compatible, also `X.Y.Z` and not greater than `version` |
 
+- A BOM at the start is ignored, as in a [`.ty` file](types-0.md#1-text-of-the-program).
 - A field that is unknown, repeated or of another type, an effect that does not exist, a value outside of the rules above or a text that is not JSON is `T0801`, at its position in `types.json`. It does not accept comments.
 - **Effects:** if `main` declares an effect that is not in `effects`, it is `T0602`, at the name of the effect in `uses`, with `related` in `types.json`. As `main` must declare everything that the program reaches, nothing escapes this check. An extra effect in `effects` is not an error. Tests do not count, because they are not part of the program.
 - `check`, `build`, `run`, `signatures`, `test`, `query` and `edit` without a file use the `types.json` of the current folder. If there is none, it is an error of use.
@@ -888,6 +889,7 @@ A single possible correction comes in `fix`, in the format of Types-0. The file 
 | `T0102` | The `;` missing at the end of a line or before a `}`, with the [conditions below](#when-the-correction-is-only-a-suggestion). Between two elements of the same line there is no correction, because something else may be missing |
 | `T0102` | Removing the extra `}` at the end of the file, if there is only one, there is no other error and the last declaration has no `if`, `else`, `for`, `while`, `switch` or loose block. If not, the mistake may be a missing `{` |
 | `T0102` | `===` in place of `==`, and `!==` in place of `!=`, if both sides can be compared. If not, it is a suggestion |
+| `T0102` | ` \| ` in place of each `,` between the errors of a function, as in `throws A, B`. In the type of a function there is no correction, because what comes after the comma can be the next parameter |
 | `T0102`, `T0201` | `let` in place of `var` (`const` outside of a function), and `null` in place of `undefined`. They are suggestions |
 | `T0201`, `T0311`, `T0205` | The name, if only one of the possible ones differs from it by one letter or by the order of two |
 | `T0201` | The `import`, if no name is similar and a single module of `std` exports that one. It is a suggestion |
@@ -955,8 +957,9 @@ If not, it is undone, and the others go on. The files are only written after the
 - **`types guide`** prints the manual of the version, with at most 8 thousand tokens in `o200k_base`. `types guide std/fs` prints the signatures of that module, with a line about each one. Both are generated from the files of the repository, and every example in them is compiled and run in the validation.
   - `types guide Numbers` prints only the section with this title. The start of the manual and `types help` list the titles.
   - Other words, as in `types guide T0302` or `types guide sort compare`, print the paragraphs, items, rows and examples that have all of them, under the titles of their sections. After about 4 KiB, it only says how many are left.
+  - The first words of a title are enough if only one section starts with them, as in `types guide Projects`. Quotes and punctuation around a word of the title do not matter. Until 0.7.0, the whole title was needed.
   - Capitals do not matter, and quotes are not needed. If nothing is found, the error output lists the titles, and the code is 2. Until 0.6.0, only the name of a module was accepted.
-- **`types format [file.ty ...] [--check]`** rewrites in the only style, without options: two spaces per level, `LF`, up to 100 columns, one element per line when the list does not fit, with a comma at the end, and at most one empty line in a row. Only spaces, line breaks and the final comma change. `--check` does not write, and exits with 1 if something would change. A file with a syntax error is not touched.
+- **`types format [file.ty ...] [--check]`** rewrites in the only style, without options: two spaces per level, `LF`, up to 100 columns, one element per line when the list does not fit, with a comma at the end, and at most one empty line in a row. Only spaces, line breaks and the final comma change. `--check` does not write, and exits with 1 if something would change. A file with a syntax error is not touched. A BOM at the start goes away, also where `types check --fix` writes the file.
 - **`types pack`** writes to the standard output the form without formatting. Comments and empty lines are kept. For every valid file, `format` of the result of `pack` is equal to `format` of the original, and the three forms generate equal binaries, except for the positions of the defects.
 
 ## 14. `types query` and `types edit`

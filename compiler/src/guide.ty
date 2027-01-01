@@ -8,17 +8,18 @@ const LONGEST_ANSWER: usize = 4096;
 // types guide prints the manual of this version, types guide std/fs what one module exports, as its
 // source says it, and types guide with other words one section of the manual, or what has them.
 export function guide(a: ref readonly u8[]): u64 uses io.out, io.err {
-  const words = wordsAfter(a);
-  if (words.some((word) => word.startsWith("-"))) {
+  const given = wordsAfter(a);
+  if (given.some((word) => word.startsWith("-"))) {
     usage();
     return 2;
   }
-  if (words.length === 0) {
+  if (given.length === 0) {
     print(`# Types ${COMPILER_NAME}\n\n${GUIDE.trim()}`);
     return 0;
   }
+  const words = given.length === 1 ? [bareWord(given[0])] : given;
   if (words.length > 1 || !words[0].startsWith("std/")) {
-    const about = words.join(" ");
+    const about = given.join(" ");
     const found = passagesAbout(about);
     if (found === "") {
       writeError(`types: the guide has nothing about ${about}. ${sectionsLine()}\n`);
@@ -89,17 +90,50 @@ function passagesOf(text: string): string[] {
   return passages;
 }
 
+// The word without the quotes and the commas that a shell, or who copies a title, leaves around it.
+function bareWord(word: string): string {
+  let from: usize = 0;
+  let to: usize = word.length;
+  while (from < to && "\"'`,;:".includes(word.slice(from, from + 1))) {
+    from++;
+  }
+  while (from < to && "\"'`,;:.".includes(word.slice(to - 1, to))) {
+    to--;
+  }
+  return word.slice(from, to);
+}
+
+function bareWords(text: string): string[] {
+  return text.toLowerCase().split(" ").map(bareWord).filter((word) => word !== "");
+}
+
+// The section whose title is this, or the only one whose title starts with these words.
+function sectionNamed(all: Section[], about: string): Section | null {
+  const words = bareWords(about);
+  if (words.length === 0) {
+    return null;
+  }
+  const some = all.filter((section) => {
+    const title = bareWords(section.title);
+    return title.length >= words.length && words.every((word, i) => title[i] === word);
+  });
+  const whole = some.filter((section) => bareWords(section.title).length === words.length);
+  return whole.length === 1 ? whole[0] : some.length === 1 ? some[0] : null;
+}
+
 // The section with this title or, if there is none, the passages that have all the words, each one
 // under the title of its section. Capitals do not matter. "" if there is nothing.
 function passagesAbout(about: string): string {
   const all = sections();
-  const wanted = about.trim().toLowerCase();
-  for (const section of all) {
-    if (section.title.toLowerCase() === wanted) {
-      return `## ${section.title}\n\n${section.text}`;
-    }
+  const named = sectionNamed(all, about);
+  if (named !== null) {
+    return `## ${named.title}\n\n${named.text}`;
   }
-  const words = wanted.split(" ").filter((word) => word !== "");
+  const exact = passagesWith(all, about.toLowerCase().split(" ").filter((word) => word !== ""));
+  return exact === "" ? passagesWith(all, bareWords(about)) : exact;
+}
+
+function passagesWith(all: Section[], words: string[]): string {
   if (words.length === 0) {
     return "";
   }

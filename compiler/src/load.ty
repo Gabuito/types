@@ -189,6 +189,10 @@ function readSource(
   return text;
 }
 
+const BYTE_ORDER_MARK: string = "\xef\xbb\xbf";
+
+// The mark that some editors, and PowerShell, write before the text is not part of it: no position
+// counts it.
 export function readProgram(path: string): string throws ReadFailed | Limit uses fs.read {
   let source = "";
   try {
@@ -199,10 +203,25 @@ export function readProgram(path: string): string throws ReadFailed | Limit uses
         throw new ReadFailed();
     }
   }
+  if (source.startsWith(BYTE_ORDER_MARK)) {
+    source = source.slice(BYTE_ORDER_MARK.length, source.length);
+  }
   if (source.length > MAX_SOURCE) {
     throw new Limit();
   }
   return source;
+}
+
+// For who writes the file again, without the mark.
+export function hasByteOrderMark(path: string): boolean uses fs.read {
+  try {
+    return (try readText(path)).startsWith(BYTE_ORDER_MARK);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return false;
+    }
+  }
 }
 
 // The paths after from, each one once, or null if one is not written as it is. This is only a quick

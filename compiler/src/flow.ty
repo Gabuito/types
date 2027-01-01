@@ -930,8 +930,8 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
       }
       if ((left & error) === 0) {
         const repeated: boolean = (errors.errors & error) !== 0;
-        m.silent = !repeated
-          && (m.func!.failed || m.func!.unsure || m.unread.has(plain(m, label.value)));
+        m.silent =
+          !repeated && (m.func!.failed || m.func!.unsure || m.unread.has(plain(m, label.value)));
         if (!repeated) {
           mendOldFile(ref m, label.at, n.second);
         }

@@ -778,3 +778,34 @@ export function main(): void uses io.out {
   const a: u64 = n > 5 ? n > 6 ? 0 : 7 : u64(n);
   print(a);
 }
+=== 0 a lista inteira de erros separados por vírgula, e o resto da função
+//// main.ty
+class A extends Error {}
+class B extends Error {}
+class C extends Error {}
+export function f(a: u32): u32 throws A, B | C, A uses io.out {
+  if (a === 1) { throw new A(); } else if (a === 2) { throw new B(); } else if (a === 3) { throw new C(); }
+  print(a)
+  return a;
+}
+export function main(): void { }
+//// main.ty depois
+class A extends Error {}
+class B extends Error {}
+class C extends Error {}
+export function f(a: u32): u32 throws A | B | C | A uses io.out {
+  if (a === 1) { throw new A(); } else if (a === 2) { throw new B(); } else if (a === 3) { throw new C(); }
+  print(a);
+  return a;
+}
+export function main(): void { }
+=== 1 depois da vírgula não vem só erros
+//// main.ty
+class A extends Error {}
+function f(a: u32): u32 throws A, io.out { return a; }
+function g(a: u32): u32 throws A, { return a; }
+function h(a: () => void throws A, B): void { }
+export function main(): void { }
+--- main.ty:2:33 T0102
+--- main.ty:3:33 T0102
+--- main.ty:4:37 T0102

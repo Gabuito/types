@@ -162,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "depois dos 100 mostrados": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -341,8 +341,17 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         size = unknown.size;
         for (const [, variable, value] of text.matchAll(/\b(?:const|let) (\w+)\b([^;{}]*)/g)) if (has(value!)) unknown.add(variable!);
       }
-      return has(instruction);
+      if (has(instruction)) return true;
+      // Uma instrução anterior da mesma função, com um nome desses, também deixa sem certeza as variáveis dela, que
+      // podem ter mudado ali: `p += f(k ? a.length : 5); a[0] = x;`, sem `k`. Só conta a que o erro muda.
+      const body = text.split("\n").slice(0, line - 1).join("\n").split(/^(?=(?:export |raw )?function\b)/m).at(-1)!;
+      const target = /^\s*(\w+)/.exec(instruction)?.[1];
+      const isHidden = target !== undefined && new RegExp(`\\b(?:const|let) ${target}\\b`).test(body)
+        && body.split(/[;{}]/).some((part) => has(part) && new RegExp(`\\b${target}\\b`).test(part));
+      throughAnother ||= isHidden;
+      return isHidden;
     };
+    let throughAnother = false;
     // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
     // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
     const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
@@ -354,6 +363,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     const skipped = [...later.split(/^(?=(?:export|function|class|interface|raw|type|import)\b)/m)[0]!.matchAll(/^const (\w+)/gm)].some((m) => uses(m[1]));
     if (broken || skipped || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
       totals["escondidos por outro erro"]++;
+      if (throughAnother) totals["escondidos pela instrução anterior"]++;
       continue;
     }
     if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
@@ -422,6 +432,21 @@ for (const [name, whole] of examples) {
   await test(-2, 0, { base, whole: one.replace("a.length", "a.print"), alone: [one, two], names: ["pick", "main"] });
   if (totals["escondidos por outro erro"] !== 2) throw new Error("a conferência do caso fixo errou");
 }
+{ // da semente 2904027, caso 2775, reduzido: a chave que falta leva `k`, e a instrução que o usa deixa `a` sem certeza (seção 12)
+  const base = "function go(p: i64): u8 throws OutOfMemory {\n  const a = try alloc<u64>(7);\n  let q = p;\n  q += wrap<i64>(k ? a.length : 5);\n  a[0] = 6;\n  return 7;\n}\nexport function main(): void {\n  try {\n    try go(1);\n  } catch (e) { switch (e.kind) {\n  case \"OutOfMemory\": break;\n  } }\n}\nconst k: boolean = false;\n";
+  const one = base.replace("  } }\n}", "  : }\n}");
+  const two = base.replace("a[0] = 6;", "a[0] = u16(6);");
+  const file = join(folder, "case-0.ty");
+  const errorsIn = async (text: string) => {
+    writeFileSync(file, text);
+    return (await check(compiler, file)).errors.join();
+  };
+  const both = one.replace("a[0] = 6;", "a[0] = u16(6);");
+  // O primeiro erro aparece com os dois, e o segundo, assim que ele é corrigido.
+  if (await errorsIn(base) !== "" || await errorsIn(both) !== "13:3 T0102" || await errorsIn(two) !== "5:10 T0302") fail("caso fixo: a instrução anterior", both, `${await errorsIn(both)}; ${await errorsIn(two)}`);
+  await test(-3, 0, { base, whole: both, alone: [one, two], names: ["go", "main"] });
+  if (totals["escondidos pela instrução anterior"] !== 1) fail("caso fixo: a instrução anterior", both, "não contou como escondido por ela");
+}
 totals["sem par por um ' solto"] = unpaired;
 if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);
 let next = 0;
@@ -434,6 +459,8 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
 // No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver.
 // O normal é cerca de um em cada vinte.
 if (totals["escondidos por outro erro"] > Math.ceil(totals.pares / 10) + 5) fail("limite", "", `${totals["escondidos por outro erro"]} erros escondidos pelo outro, em ${totals.pares} pares`);
+// Em dez sementes, 3 de 8 mil pares. O limite é um em cada 200, além do caso fixo.
+if (totals["escondidos pela instrução anterior"] > Math.ceil(totals.pares / 200) + 1) fail("limite", "", `${totals["escondidos pela instrução anterior"]} erros escondidos pela instrução anterior, em ${totals.pares} pares`);
 const over = totals["correções que passam de um limite"];
 if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 

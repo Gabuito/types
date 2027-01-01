@@ -166,6 +166,17 @@ const literals = (body: string): Files => ({ "main.ty": `function f(x: u32, y: u
 
 const cases: Case[] = [
   {
+    name: "BOM que o editor põe no início",
+    files: { "main.ty": `function f(line: string): string {\n  return \`um \${line}\`;\n}\n${loop("f(line)")}` },
+    steps: [
+      ["? a", "um a"],
+      ["function f => \ufefffunction f", "no function changed"],
+      ["um $ => dois $", replaced(1, "f")],
+      ["? a", "dois a"],
+      ["\ufefffunction f => function f", "no function changed"],
+    ],
+  },
+  {
     name: "corpo, comentário e função que volta",
     files: { "main.ty": `function f(line: string): string {\n  return \`um \${line}\`;\n}\n${loop("f(line)")}` },
     steps: [

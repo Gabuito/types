@@ -230,7 +230,7 @@ from 0 to 6
 from 10 to 7
 ```
 
-Use an `interface` for the rest: a `struct` does not go in JSON, in the key of a `Map`, in a union or in `===`. It saves the allocations, and the program is almost as fast as in C: the [notes of 0.6.0](versoes/0.6.0.md#limites-conhecidos) *(in Portuguese)* give the numbers.
+Use an `interface` for the rest: a `struct` does not go in JSON, in the key of a `Map`, in a union or in `===`. It saves the allocations, and the program is almost as fast as in C: the [notes of 0.6.0](versoes/0.6.0.md#known-limits) give the numbers.
 
 ## Running another program
 
@@ -375,5 +375,5 @@ The answer is `{"total":1400}`. The server of 0.7.0 answers one request at a tim
 ## After this
 
 - The [manual](https://github.com/Gabuito/types/blob/v0.7.0/compiler/guide.md) goes through the whole language in a single text. `types guide` prints it, and `types guide std/http` shows one module of the library.
-- The notes of [0.7.0](versoes/0.7.0.md#limites-conhecidos), [0.6.0](versoes/0.6.0.md#limites-conhecidos) and [0.5.0](versoes/0.5.0.md#limites-conhecidos) *(in Portuguese)* say the limits of this version.
+- The notes of [0.7.0](versoes/0.7.0.md#known-limits), [0.6.0](versoes/0.6.0.md#known-limits) and [0.5.0](versoes/0.5.0.md#known-limits) say the limits of this version.
 - The exact rules are in [Types-0](types-0.md), [Types-1](types-1.md), [Types-2](types-2.md) and [Types-3](types-3.md), with the parts of [Types-4](types-4.md) that it lists as being in the compiler.

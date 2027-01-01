@@ -23,10 +23,10 @@ export function cutProject(folder: string, main: string, target: string): void {
   }
   // Only std can import std/internal, and only what is exported appears in what is exported.
   const system = target === "windows-x64" ? "system-windows" : "system-linux";
-  const moved = (source: string) => source.replace(/"std\/internal\/(\w+)"/g, (_, name) => `"./${name === "system" ? system : name}.ty"`);
+  const moved = (source: string) => source.replace(/"std\/internal\/(\w+)"/g, (_, name) => `"./${name === "system" ? system : name === "waits" ? "waits-alone" : name}.ty"`);
   const opened = text.replace(/^(interface|type) /gm, "export $1 ");
   writeFileSync(join(folder, "http.ty"), moved(opened + readFileSync(join(here, "http-cut.ty"), "utf8")));
   writeFileSync(join(folder, "net.ty"), moved(readFileSync(join(here, "http-net.ty"), "utf8")));
-  for (const name of ["address", "bytes", "inside", system]) writeFileSync(join(folder, `${name}.ty`), moved(readFileSync(join(here, "../std/internal", `${name}.ty`), "utf8")));
+  for (const name of ["address", "bytes", "inside", "waits-alone", system]) writeFileSync(join(folder, `${name}.ty`), moved(readFileSync(join(here, "../std/internal", `${name}.ty`), "utf8")));
   copyFileSync(main, join(folder, "main.ty"));
 }

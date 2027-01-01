@@ -713,3 +713,87 @@ try { try scope({ cores: [0] }, (ref tasks) => {
 ---
 true
 true
+=== ok cada forma da linguagem dentro de uma tarefa
+interface Pair { x: u32; y: u32; }
+struct V { a: f64; b: f64; }
+interface Dot { readonly kind: "dot"; n: u32; }
+interface Bar { readonly kind: "bar"; w: string; }
+type Shape = Dot | Bar;
+interface Node { v: u32; next: Node | null; f: (n: u32) => u32; }
+class Odd extends Error { readonly n: u32; }
+function odd(n: u32): u32 throws Odd { if (n % 2 === 1) { throw new Odd({ n }); } return n; }
+function bump(ref n: u32): void { n += 1; }
+function pair(): Pair { return { x: 1, y: 2 }; }
+function most(b: own u8[]): usize { return b.length; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => {
+  const out: string[] = [];
+  const { x, y } = pair();
+  const { x: left, y: right } = { ...pair(), y: 9 };
+  let p: u32 = x;
+  let q: u32 = y;
+  [p, q] = [q, p];
+  const list: u32[] = [3, 1, 2];
+  [list[0], list[2]] = [list[2], list[0]];
+  const point = pair();
+  [point.x, point.y] = [point.y, point.x];
+  out.push(`${x} ${y} ${left} ${right} ${p} ${q} ${list.map((n) => `${n}`).join(",")} ${point.x}${point.y}`);
+  let total: u32 = 0;
+  for (const one of list) { if (one === 1) continue; total += one; }
+  for (const [i, one] of list.entries()) { if (i === 2) break; total += one; }
+  const names = new Map<string, u32>();
+  names.set("a", 1);
+  names.set("b", 2);
+  for (const [key, value] of names) { total += value + u32(key.length); }
+  const six = new Set<u32>();
+  six.add(5);
+  six.add(6);
+  for (const c of six) { total += c; }
+  while (total > 20) { total--; }
+  for (let i: u32 = 0; i < 3; i++) { bump(ref total); }
+  out.push(`${total}`);
+  const v: V = { a: 1.5, b: 2 };
+  let w = v;
+  w.a = 7;
+  const three: [f64; 3] = [1, 2, v.b];
+  out.push(`${v.a + w.a} ${three[2]} ${three.length}`);
+  const shapes: Shape[] = [{ kind: "dot", n: 4 }, { kind: "bar", w: "ww" }];
+  for (const s of shapes) { switch (s.kind) { case "dot": out.push(`${s.n}`); break; case "bar": out.push(s.w); break; } }
+  switch (total) { case 1: case 2: out.push("no"); break; default: out.push("other"); }
+  const node: Node = { v: 1, next: { v: 2, next: null, f: (n) => n * 3 }, f: (n) => n + 1 };
+  const after = node.next?.next?.v ?? 8;
+  out.push(`${after} ${node.next!.f(5)} ${node.next?.v ?? 0} ${(node.next === null ? 1 : node.f(1))}`);
+  if (node.next !== null && !(node.v > 5) || false) { out.push("yes"); } else if (node.v === 3) out.push("three"); else { out.push("no"); }
+  try { total = try odd(4); total = try odd(5); } catch (e) { switch (e.kind) { case "Odd": out.push(`odd ${e.n}`); break; } }
+  try { total = try checked(total - 100); } catch (e) { switch (e.kind) { case "Overflow": out.push("over"); break; } }
+  const bytes = try alloc<u8>(4);
+  bytes[1] = wrap<u8>(u32(bytes[0]) * 99);
+  const kept = copy point;
+  kept.x = 50;
+  const base: u32 = 10;
+  const add = (n: u32) => n + base + point.x;
+  out.push(`${bytes[1]} ${kept.x} ${add(1)} ${list.map((n) => n * 2).filter((n) => n > 2).map((n) => `${n}`).join("-")} ${list.reduce((a: u32, n) => a + n, 0)}`);
+  out.push(`${most(bytes)} ${~base & 0xff} ${-i32(base)} ${parse<u32>("12") ?? 0}`);
+  const t = "é\n" + "x".repeat(2);
+  return `${out.join("|")}|${t.length}`;
+}); print(t.join()); });
+---
+1 2 1 9 2 1 2,1,3 21|23|8.5 2 3|4|ww|other|8 15 2 2|yes|odd 5|over|0 50 13 4-6 6|4 245 -10 12|5
+=== ok desmontar e trocar com um own de fora
+interface Pair { x: u32; y: usize; }
+function pair(): Pair { return { x: 1, y: 2 }; }
+function made(b: ref u8[]): Pair { b[0] = 5; return { x: u32(b[0]), y: b.length }; }
+***
+try scope((ref tasks) => {
+  const big = try alloc<u8>(8);
+  const t = try tasks.spawn(() => { const { x, y } = made(ref big); return usize(x) + y; });
+  const two = try alloc<u32>(2);
+  two[1] = 9;
+  const u = try tasks.spawn(() => { [two[0], two[1]] = [two[1], two[0]]; return two[0] * 10 + two[1]; });
+  const other = try alloc<u8>(3);
+  const w = try tasks.spawn(() => { const { x: other, y } = pair(); return usize(other) + y; });
+  print(t.join() + w.join() + usize(u.join()) + other.length);
+  free(other);
+});
+---
+109

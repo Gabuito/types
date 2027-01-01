@@ -823,15 +823,7 @@ function nullableAt(ref m: Compiler, type: u64, token: u64): u64 throws Rejected
   }
   if (isOfScope(m, type) && !m.inLibrary) {
     const at: u64 = m.tokens[token].at;
-    try reject(
-      ref m,
-      302,
-      at,
-      "%1t is only in a `const` or a parameter, so it is never `null`",
-      type,
-      0,
-      0,
-    );
+    try reject(ref m, 302, at, "%1t is only in a parameter, so it is never `null`", type, 0, 0);
   }
   return withNull(type);
 }

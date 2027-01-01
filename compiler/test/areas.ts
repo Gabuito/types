@@ -186,6 +186,17 @@ function program(number: number): Program {
     } else if (c < 11) { // um campo é lido
       const from = v && rnd(2) ? v : a;
       if (!from) return;
+      if (a && rnd(4) === 0) { // dois campos de uma vez
+        const [one, two] = [`v${++names}`, `v${++names}`];
+        const line = `const { o: ${one}, s: ${two} } = orNew(${a.text});`;
+        if (!canRead(a, place)) return refuse(line);
+        say(line, "fields");
+        place.names.push(
+          { text: one, kind: "view", value: item(a)?.o ?? null, place, changes: false, gone: false },
+          { text: two, kind: "text", value: item(a)?.s ?? null, place, changes: false, gone: false },
+        );
+        return;
+      }
       const field = pick<"o" | "r" | "s" | "h">(["o", "r", "s", "h"]);
       const kind: Kind = field === "s" ? "text" : field === "h" ? "shared" : field === "r" || from.kind === "view" ? "view" : "obj";
       attempt(canRead(from, place), kind, `${kind === "view" && field === "o" ? "view" : "get"}${field.toUpperCase()}(${from.text})`, () => item(from)?.[field] ?? null, "get");
@@ -208,8 +219,16 @@ function program(number: number): Program {
     } else if (c === 16) say("collectMemory();", "collect");
     else if (c === 17) { // uma variável, muitas vezes de fora, muda
       const to = pick([...all().filter((one) => one.changes), null]);
-      const from = to && some(to.kind);
+      const other = to && pick([...all().filter((one) => one.changes && one.kind === to.kind && one !== to), null]);
+      const from = other ?? (to && some(to.kind));
       if (!to || !from || from === to) return;
+      if (from.changes) { // as duas trocam
+        const line = `[${to.text}, ${from.text}] = [${from.text}, ${to.text}];`;
+        if (!canChange(to, place) || !canChange(from, place) || !canRead(to, place) || !canRead(from, place)) return refuse(line);
+        say(line, "exchange");
+        [to.value, from.value] = [from.value, to.value];
+        return;
+      }
       const line = `${to.text} = ${from.text};`;
       if (canChange(to, place) && canRead(from, place)) { say(line, "assign"); to.value = from.value; } else refuse(line);
     } else if (depth < 4) {

@@ -29,6 +29,7 @@ import {
   E_COLLECTION,
   E_COPY,
   E_FIELD,
+  E_HOLE,
   E_KNOWN,
   E_LAMBDA,
   E_LET,
@@ -1022,7 +1023,7 @@ function takeFrom(ref m: Compiler, ref f: Func, n: Node): void throws Limit {
       try takeOne(ref m, ref f, n, symbol);
     }
   }
-  if (n.kind === E_LAMBDA) {
+  if (n.kind === E_LAMBDA || n.kind === E_HOLE) { // a hole leads back to the statement
     return;
   }
   // The variables of a for are of all of it but the array of for...of, and that of a catch, of its cases.

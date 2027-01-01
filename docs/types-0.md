@@ -10,7 +10,8 @@ A summary in Portuguese is in [resumo-types-0.md](resumo-types-0.md).
 
 ## 1. Text of the program
 
-- A program is a single `.ty` file in UTF-8, without BOM. Outside of strings and comments, only ASCII.
+- A program is a single `.ty` file in UTF-8. Outside of strings and comments, only ASCII.
+- A BOM at the start of the file, which PowerShell 5.1 writes, is not part of the text: it is ignored, and positions do not count it. Anywhere else it is refused. Until 0.7.0, it was also refused at the start.
 - Spaces, tabs and line breaks (`LF` or `CRLF`) only separate symbols. The semicolon is required; none is inserted automatically.
 - Comments: `// to the end of the line` and `/* block */`, without nesting.
 - Identifiers: `[A-Za-z_$][A-Za-z0-9_$]*`.

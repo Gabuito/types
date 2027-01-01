@@ -283,6 +283,7 @@ import {
   undeclared,
 } from "./recover.ty";
 import {
+  Piece,
   mend,
   mendBrace,
   mendEquality,
@@ -292,6 +293,7 @@ import {
   suggest,
   suggestDeclared,
   valuesHere,
+  written,
 } from "./repair.ty";
 import {
   Compiler,
@@ -1259,7 +1261,36 @@ export function parseThrows(ref m: Compiler, ref f: Func): void throws Rejected 
     name.next = list;
     list = name;
   }
+  if (peek(m) === P_COMMA && f.kind !== FUNCTION_TYPE) {
+    try rejectCommas(ref m);
+  }
   f.thrown = list;
+}
+
+// A comma between the errors of a declaration, as between effects: one correction serves for the
+// whole list. In the type of a function, what comes after the comma can be something else.
+function rejectCommas(ref m: Compiler): void throws Rejected {
+  const first: u64 = m.token;
+  const pieces: Piece[] = [];
+  let token: u64 = first;
+  while (
+    (m.tokens[token].kind === P_COMMA || m.tokens[token].kind === P_BAR)
+    && m.tokens[token + 1].kind === K_NAME
+  ) {
+    pieces.push(piece(" | ", 0));
+    pieces.push(written(token + 1, token + 1));
+    token += 2;
+  }
+  if (token > first && (m.tokens[token].kind === P_LBRACE || m.tokens[token].kind === KW_USES)) {
+    m.repairRemove = m.tokens[token - 1].pos + m.tokens[token - 1].len - m.tokens[first].pos;
+    mend(ref m, pieces, 0);
+    try rejectToken(
+      ref m,
+      102,
+      "found `,`, expected `|`: a list of errors is written `throws A | B`",
+      0,
+    );
+  }
 }
 
 // One of the effects of the language, as a mask.

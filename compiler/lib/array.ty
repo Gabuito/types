@@ -189,10 +189,14 @@ function #shift<T extends Nullable>(ref list: T[]): T | null {
     return null;
   }
   const first = list[0];
+  const last = list[list.length - 1];
+  list.pop(); // before the others move: the stack can end in a call
   for (let i: usize = 1; i < list.length; i++) {
     list[i - 1] = list[i];
   }
-  list.pop();
+  if (list.length > 0) {
+    list[list.length - 1] = last;
+  }
   return first;
 }
 

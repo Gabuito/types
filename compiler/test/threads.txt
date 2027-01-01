@@ -1726,14 +1726,14 @@ true
 try scope((ref tasks) => { try tasks.spawn(() => { const none: u32[] = []; print(none[0]); }); });
 === D0001 the body of the scope is not contained
 ***
-try scope({ containDefects: true }, (ref tasks) => { const none: u32[] = []; print(none[0]); });
+scope({ containDefects: true }, (ref tasks) => { const none: u32[] = []; print(none[0]); });
 === D0008 join of a task that ended by a defect
 ***
 try scope({ containDefects: true }, (ref tasks) => { const t = try tasks.spawn(() => { const none: u32[] = []; return none[0]; }); print(t.join()); });
 === ok an error in lock breaks nothing, and repair takes the mark out only if it ends normally
 class Bad extends Error { readonly n: u32; }
-function put(m: Mutex<u32[]>, n: u32): void throws Bad { m.lock((ref all) => { all.push(n); if (n === 0) { throw new Bad({ n }); } }); }
-function mend(m: Mutex<u32[]>, n: u32): void throws Bad { m.repair((ref all) => { print(m.isBroken()); if (n === 0) { throw new Bad({ n }); } all.splice(0, all.length); }); }
+function put(m: Mutex<u32[]>, n: u32): void throws Bad { try m.lock((ref all) => { all.push(n); if (n === 0) { throw new Bad({ n }); } }); }
+function mend(m: Mutex<u32[]>, n: u32): void throws Bad { try m.repair((ref all) => { print(m.isBroken()); if (n === 0) { throw new Bad({ n }); } all.splice(0, all.length); }); }
 function half(m: Mutex<u32[]>): void throws ThreadFailed uses thread.start {
   try scope({ containDefects: true }, (ref tasks) => { try tasks.spawn(() => { m.repair((ref all) => { const none: u32[] = []; all.push(9); all.push(none[0]); }); }); });
 }

@@ -19,13 +19,14 @@ function expect(name: string, actual: unknown, wanted: unknown, more = "") {
 }
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-const programs = ["", "--debug-alloc"].map((flag) => {
-  const file = join(folder, `contain${flag}${exe}`);
-  const command = [compiler, "build", ...(flag ? [flag] : []), join(import.meta.dirname, "contain.ty"), "-o", file];
+const build = (name: string) => ["", "--debug-alloc"].map((flag) => {
+  const file = join(folder, `${name}${flag}${exe}`);
+  const command = [compiler, "build", ...(flag ? [flag] : []), join(import.meta.dirname, `${name}.ty`), "-o", file];
   const built = run(wine ? [...wine.prefix, wine.loader, ...command] : command);
   if (built.exit !== 0) throw new Error(built.stderr);
   return { file, debug: flag !== "" };
 });
+const programs = build("contain");
 
 // ---------------------------------------------------------------- with a limit of memory
 const LIMIT = 64 * 1024 * 1024;
@@ -73,6 +74,16 @@ if (limited !== null) for (const kind of [0, 1, 3, 4, 5]) jobs.push(["repair", a
   const ended = await start([programs[0]!.file, "repair", `${kind}`], true).ended;
   expect(`repair ${kind}`, [ended.exit, ended.out], [0, `${kind === 3 ? "0\n" : ""}${kind} true\n`], ended.err);
 }]);
+
+// Each operation of an array, a Map or a Set is whole, in whole.ty.
+for (const { file, debug } of build("whole")) for (const [kind, count] of [["stack", 924], ["memory", 96]] as const) {
+  if (kind === "memory" && limited === null) continue;
+  jobs.push(["whole", async () => {
+    const ended = await start([file, kind, "0", `${count}`], kind === "memory").ended;
+    const [, all, wrong] = /^(\d+) ended, \d+ before the operation, (\d+) wrong\n$/.exec(ended.out)?.map(Number) ?? [];
+    expect(`whole ${kind} ${debug}`, [ended.exit, all! > count * 0.9, wrong, clean(debug, ended.err)], [0, true, 0, true], ended.out.slice(0, 1000) + ended.err.slice(-500));
+  }]);
+}
 
 // ---------------------------------------------------------------- answers
 const over = (port: number) => new Promise<boolean>((done) => {

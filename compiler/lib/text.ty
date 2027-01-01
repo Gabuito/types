@@ -227,26 +227,24 @@ function #radixSort(ref keys: u64[]): u64[] {
   return from;
 }
 
-// Merges runs that are already in order, twice as long each time.
+// Merges runs of a copy, twice as long each time: the end of the stack or of the memory can stop a comparison, and then the
+// array is as it was.
 function #sortTexts(ref a: string[]): string[] {
   const run: usize = 8;
+  let from = [...a];
+  let to = a.length > run ? [...a] : from;
   for (let start: usize = 0; start < a.length; start += run) {
     const end = Math.min(start + run, a.length);
     for (let i = start + 1; i < end; i++) {
-      const text = a[i];
+      const text = from[i];
       let j = i;
-      while (j > start && a[j - 1] > text) {
-        a[j] = a[j - 1];
+      while (j > start && from[j - 1] > text) {
+        from[j] = from[j - 1];
         j--;
       }
-      a[j] = text;
+      from[j] = text;
     }
   }
-  if (a.length <= run) {
-    return a;
-  }
-  let from = a;
-  let to = [...a];
   for (let width = run; width < a.length; width *= 2) {
     for (let start: usize = 0; start < a.length; start += width * 2) {
       const middle = Math.min(start + width, a.length);
@@ -267,10 +265,8 @@ function #sortTexts(ref a: string[]): string[] {
     from = to;
     to = other;
   }
-  if (from !== a) {
-    for (let i: usize = 0; i < a.length; i++) {
-      a[i] = from[i];
-    }
+  for (let i: usize = 0; i < a.length; i++) {
+    a[i] = from[i];
   }
   return a;
 }

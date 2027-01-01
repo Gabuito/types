@@ -305,6 +305,9 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
   mkdirSync(at("pouco"));
   writeFileSync(at("pouco/a"), "velho");
   const me = userInfo().username;
+  // Em algumas máquinas, o que se cria traz uma permissão dos administradores que não é herdada, e ela deixa um deles
+  // apagar o arquivo.
+  for (const one of ["pouco/a", "pouco"]) run(["icacls", at(one), "/remove:g", "*S-1-5-32-544"]);
   run(["icacls", at("pouco/a"), "/inheritance:r", "/grant", `${me}:(RX,W)`]);
   run(["icacls", at("pouco"), "/inheritance:r", "/grant", `${me}:(OI)(CI)M`]);
   check("trocar um que não se pode apagar", "replace::pouco/a::novo", "falhou: denied");

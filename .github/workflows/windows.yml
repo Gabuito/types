@@ -1,0 +1,73 @@
+# The pass on a real Windows, on a virtual machine of GitHub. Only by hand, never on a push nor on a PR.
+# What it is for, and its limits: docs/contrato.md
+name: Windows
+run-name: Windows, ${{ github.ref_name }}, types.exe ${{ inputs.sha256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: SHA-256 of the types.exe that was validated in the cloud
+        required: true
+        type: string
+      details:
+        description: Write the details of a failure in this public log
+        default: false
+        type: boolean
+permissions:
+  contents: read
+env:
+  SHA256: ${{ inputs.sha256 }}
+  DETAILS: ${{ inputs.details }}
+jobs:
+  prepare:
+    name: Build types.exe and compare its sum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends nasm clang mingw-w64-x86-64-dev gcc-mingw-w64-x86-64
+      - run: node tools/windows.ts prepare "$SHA256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prepared
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            build
+            references
+            out/windows
+            !build/chain
+  test:
+    name: ${{ matrix.group }}
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [comparison, compiler, system, generated]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: prepared
+      - run: node tools/windows.ts ${{ matrix.group }} $env:SHA256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.group == 'comparison' }}
+        with:
+          name: results
+          path: out/comparison/results.json

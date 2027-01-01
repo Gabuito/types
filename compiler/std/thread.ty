@@ -3,7 +3,7 @@
 // already. The compiler checks what a function that runs in another thread uses: see src/thread.ty.
 import { IDLE, NOTHING } from "std/internal/bytes";
 import { steady } from "std/internal/system";
-import { coreLimit, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile, wake } from "std/internal/thread";
+import { coreLimit, coresAround, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile, wake } from "std/internal/thread";
 
 // The system did not give another thread.
 export class ThreadFailed extends Error {}
@@ -267,6 +267,20 @@ function rest(group: u64, event: u64, time: u64): void {
   lock(group);
 }
 
+// The same, for a wait that can be long: isLoose says if there is memory to give back after a second of it. Then it is
+// done instead, and who waits looks again at what it waits for.
+function restLong(group: u64, event: u64, start: u64, time: u64, ref isLoose: boolean): void {
+  const spent = isLoose ? steady() - start : 0;
+  if (isLoose && spent >= IDLE * 1_000_000) {
+    unlock(group);
+    #settle();
+    lock(group);
+    isLoose = false;
+    return;
+  }
+  rest(group, event, isLoose ? Math.min(time, IDLE * 1_000_000 - spent) : time);
+}
+
 function tell(group: u64, event: u64): void {
   #count(group + event, 1);
   wake(group + event, true);
@@ -289,6 +303,8 @@ function endTask(task: u64, state: u64): void {
 function serveTasks(record: u64): void {
   const group = word(record + W_GROUP);
   prepare(group);
+  let start = steady();
+  let isLoose = #isLoose();
   lock(group);
   while (true) {
     const task = word(group + G_FIRST);
@@ -305,12 +321,14 @@ function serveTasks(record: u64): void {
         dropWork(word(task + T_WORK));
         endTask(task, LOST);
       }
+      start = steady();
+      isLoose = #isLoose();
       lock(group);
     } else if (word(group + G_CLOSED) !== 0) {
       break;
     } else {
       put(group + G_IDLE, word(group + G_IDLE) + 1);
-      rest(group, G_QUEUED, NOTHING);
+      restLong(group, G_QUEUED, start, NOTHING, ref isLoose);
       put(group + G_IDLE, word(group + G_IDLE) - 1);
     }
   }
@@ -409,7 +427,7 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
   const group = #take(GROUP);
   put(group + G_LIMIT, u64(options.threads ?? 0));
   put(group + G_STACK, u64(options.stackSize ?? STACK));
-  const cores = options.cores;
+  const cores = options.cores ?? coresAround();
   if (cores !== null) {
     const held: #Held<u32[]> = { value: [...cores] };
     put(group + G_CORES, #seal(held));
@@ -479,16 +497,11 @@ export function #checkNone(options: ScopeOptions): void {}
 
 // Waits for the tasks, and ends the threads.
 function finish(group: u64): void {
+  const start = steady();
+  let isLoose = #isLoose();
   lock(group);
-  let time = IDLE * 1_000_000;
   while (word(group + G_WAITING) + word(group + G_RUNNING) !== 0) {
-    rest(group, G_ENDED, time);
-    if (time !== NOTHING && #isLoose()) {
-      unlock(group);
-      #settle();
-      lock(group);
-    }
-    time = NOTHING;
+    restLong(group, G_ENDED, start, NOTHING, ref isLoose);
   }
   put(group + G_CLOSED, 1);
   tell(group, G_QUEUED);
@@ -696,7 +709,8 @@ function waitUntil(task: u64, timeout: u32): void throws TimedOut {
 // False if so many nanoseconds passed before.
 function waitFor(task: u64, time: u64): boolean {
   const group = word(task + T_GROUP);
-  const start = time === NOTHING ? 0 : steady();
+  const start = steady();
+  let isLoose = #isLoose();
   lock(group);
   while (word(task + T_STATE) < FINISHED) {
     const spent = time === NOTHING ? 0 : steady() - start;
@@ -704,7 +718,7 @@ function waitFor(task: u64, time: u64): boolean {
       unlock(group);
       return false;
     }
-    rest(group, G_ENDED, time === NOTHING ? NOTHING : time - spent + 1);
+    restLong(group, G_ENDED, start, time === NOTHING ? NOTHING : time - spent + 1, ref isLoose);
   }
   unlock(group);
   return true;

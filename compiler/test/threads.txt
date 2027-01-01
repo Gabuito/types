@@ -79,9 +79,9 @@ const all = try scope((ref tasks) => §tasks);
 ***
 const all = try scope((ref tasks) => { const list: Task<u32>[] = []; list.push(try tasks.spawn(() => u32(1))); return §list; });
 === T0515 uma função devolve a tarefa
-function open(tasks: Tasks): Task<u32> throws ThreadFailed uses thread.start { return §try tasks.spawn(() => u32(1)); }
+function open(ref tasks: Tasks): Task<u32> throws ThreadFailed uses thread.start { return §try tasks.spawn(() => u32(1)); }
 ***
-try scope((ref tasks) => { print((try open(tasks)).join()); });
+try scope((ref tasks) => { print((try open(ref tasks)).join()); });
 === T0515 um campo com uma tarefa
 interface Kept { task: §Task<u32>; }
 ***
@@ -129,7 +129,7 @@ try scope((ref tasks) => { const t = try tasks.spawn(() => { const u: User = { n
 === T0324 ... sem copy, com um campo que é objeto
 interface User { name: string; tags: string[]; }
 function find(): User { return { name: "a", tags: [] }; }
-function given(tasks: Tasks): void throws ThreadFailed uses thread.start, io.out {
+function given(ref tasks: Tasks): void throws ThreadFailed uses thread.start, io.out {
   const t = try tasks.spawn((): User[] => { const u = find(); return [{ ...§u }]; });
   print(t.join().length);
 }
@@ -566,3 +566,150 @@ print(u32(a.read().length) + b);
 === T0302 scope com o tipo errado
 ***
 const b = try scope<u64>(§(ref tasks) => { const t = try tasks.spawn(() => u32(3)); return t.join(); });
+=== ok a tarefa de fora lança, e um scope de dentro espera por ela
+class Bad extends Error { readonly n: u32; }
+function fail(n: u32): u32 throws Bad { throw new Bad({ n }); }
+function wait(t: Task<u32>): u32 { return scope((ref inner) => t.join()); }
+function start(ref tasks: Tasks<Bad>): u32 throws ThreadFailed uses thread.start { const t = try tasks.spawn(() => try fail(6)); return t.join(); }
+function told(n: u32, run: (n: u32) => void throws Bad | ThreadFailed uses io.out, thread.start): void uses io.out, thread.start {
+  try { try run(n); print("nada"); } catch (e) { switch (e.kind) { case "Bad": print(e.n); break; case "ThreadFailed": break; } }
+}
+***
+told(1, (n) => { try scope((ref tasks) => {
+  const t = try tasks.spawn(() => try fail(n));
+  const list: u32[] = scope((ref inner) => { t.join(); const made: u32[] = [1, 2]; return made; });
+  print(list.length);
+}); });
+told(2, (n) => { try scope((ref tasks) => {
+  const t = try tasks.spawn(() => try fail(n));
+  try { try scope((ref inner) => { const d = try inner.spawn(() => { print("dentro"); }); d.join(); t.join(); }); print("depois"); }
+  catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+  print("depois");
+}); });
+told(3, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); print(wait(t)); }); });
+told(4, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); print(scope((ref a) => scope((ref b) => t.join()))); }); });
+told(5, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); scope((ref inner) => { t.join(); }); print("depois"); }); });
+told(6, (n) => { try scope((ref tasks) => { print(try scope((ref inner) => try start(ref tasks))); }); });
+---
+1
+dentro
+2
+3
+4
+5
+6
+=== T0515 outro nome para as tarefas
+***
+try scope((ref tasks) => { const §same = tasks; try same.spawn(() => { print("x"); }); });
+=== T0515 as tarefas de um scope ou de outro
+***
+try scope((ref tasks) => { try scope((ref inner) => { try (cpuCount() > 1 §? tasks : inner).spawn(() => { print("x"); }); }); });
+=== T0515 uma lista de scopes
+***
+try scope((ref tasks) => { for (const one of §[tasks]) { try one.spawn(() => { print("x"); }); } });
+=== T0302 as tarefas sem ref
+function open(§tasks: Tasks): void throws ThreadFailed uses thread.start { try tasks.spawn(() => u32(1)); }
+***
+try scope((ref tasks) => { try open(tasks); });
+=== T0324 o resultado de um literal curto sem copy
+interface User { name: string; }
+function find(): User { return { name: "a" }; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => §find()); print(t.join().name); });
+=== T0323 um literal curto devolve uma função
+function make(): () => u32 { return () => 7; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => §make()); print(t.join()()); });
+=== T0324 outro campo ao lado de ...copy
+interface User { name: string; tags: string[]; }
+function find(): User { return { name: "a", tags: [] }; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn((): User => { const list: string[] = []; return { ...copy find(), tags: §list }; }); print(t.join().name); });
+=== ok duas cópias do mesmo objeto, e uma de antes de mudar
+interface Two { before: u32[]; after: u32[]; }
+interface Grown { before: u32[]; size: u32; }
+function grow(ref list: u32[]): u32 { list.push(9); return u32(list.length); }
+***
+try scope((ref tasks) => {
+  const a = try tasks.spawn((): Two => { const list: u32[] = [1]; return { before: copy list, after: copy list }; });
+  const two = a.join();
+  two.after.push(2);
+  print(two.before.length);
+  const b = try tasks.spawn((): Grown => { const list: u32[] = [1]; return { before: copy list, size: grow(ref list) }; });
+  print(b.join().before.length);
+  const c = try tasks.spawn(() => { const list: u32[] = [1, 2]; return cpuCount() > 0 ? copy list : copy list; });
+  print(c.join().length);
+});
+---
+1
+1
+2
+=== ok nomes da tarefa iguais aos de um own de fora
+***
+try scope((ref tasks) => {
+  const a = try alloc<u8>(3);
+  const t = try tasks.spawn(() => {
+    let sum: u32 = 0;
+    for (const a of [u32(1), 2]) { sum += a; }
+    for (let a: u32 = 0; a < 3; a++) { sum += a; }
+    if (sum === 6) { const a: u32 = 4; sum += a; }
+    const a: u32 = 10;
+    return sum + a;
+  });
+  print(t.join());
+  print(a.length);
+  const u = try tasks.spawn(() => { if (cpuCount() === 0) { const a: u32 = 4; print(a); } return u32(a.length); });
+  print(u.join());
+});
+---
+20
+3
+3
+=== T0302 read de um Shared de qualquer coisa
+function get<T extends Copyable>(s: Shared<T>): T { return s.§read(); }
+***
+print("x");
+=== ok read de um Shared em um genérico com limite
+function first<T extends Numeric>(s: Shared<T[]>): T { return s.read()[0]; }
+***
+const list: u32[] = [7];
+print(first(new Shared(copy list)));
+---
+7
+=== ok uma pilha maior que os endereços
+***
+try { try scope({ stackSize: 18_446_744_073_709_551_615 }, (ref tasks) => { try tasks.spawn(() => { print("x"); }); }); }
+catch (e) { switch (e.kind) { case "ThreadFailed": print("sem thread"); break; } }
+---
+sem thread
+=== ok quem espera por muito tempo devolve a memória
+import { memoryStats } from "std/memory";
+import { sleep } from "std/time";
+interface P { n: u64; s: string; }
+function peak(): u64 { const all: P[] = []; for (let i: u64 = 0; i < 1_000_000; i++) { all.push({ n: i, s: `n${i}` }); } return all[7].n; }
+function deep(n: u64): u64 { return n === 0 ? peak() : deep(n - 1); } // o que sobra dele na pilha fica fora do alcance
+function mega(): u64 uses memory.read { return memoryStats().processBytes / 1_000_000; }
+***
+print(deep(40));
+try scope((ref tasks) => { const t = try tasks.spawn(() => { sleep(2500); return mega() < 50; }); print(t.join()); });
+try scope((ref tasks) => { const t = try tasks.spawn(() => deep(40)); print(t.join()); const u = try tasks.spawn(() => { sleep(5); }); try tasks.spawn(() => { sleep(2500); print(mega() < 50); }); });
+---
+7
+true
+7
+true
+=== ok os núcleos são os do processo, também em uma tarefa presa
+***
+const all = cpuCount();
+const last = all - 1;
+try { try scope({ cores: [0] }, (ref tasks) => {
+  const t = try tasks.spawn(() => {
+    try { try scope({ cores: [last] }, (ref inner) => { try inner.spawn(() => { print(cpuCount() === all); }); }); }
+    catch (e) { switch (e.kind) { case "ThreadFailed": break; case "InvalidCores": print("recusado"); break; } }
+    return cpuCount() === all;
+  });
+  print(t.join());
+}); } catch (e) { switch (e.kind) { case "ThreadFailed": break; case "InvalidCores": print("sem o 0"); break; } }
+---
+true
+true

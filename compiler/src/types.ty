@@ -1351,7 +1351,7 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
 }
 
 // A type parameter that the type depends on, whose values may have parts that can change. Or 0.
-function openTo(m: Compiler, type: u64): u64 {
+export function openTo(m: Compiler, type: u64): u64 {
   if (!isOpen(m, type)) {
     return 0;
   }

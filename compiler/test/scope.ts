@@ -167,6 +167,18 @@ if (!windows && process.getuid!() === 0) { // sem o direito, a prioridade alta �
   if (refused.error === undefined && !/setpriv/.test(refused.stderr)) expect("alta sem o direito", refused.stdout, "antes\nPermissionDenied\n");
 }
 
+if (!windows) { // em uma tarefa presa, um scope sem a opção volta aos núcleos do processo
+  const program = build("dentro", `import { FileFailed, readText } from "std/fs";
+import { InvalidCores, scope, ThreadFailed } from "std/thread";
+function cores(): string uses fs.read { try { const all = try readText("/proc/thread-self/status"); return all.split("Cpus_allowed_list:")[1].split("\\n")[0].trim(); } catch (e) { switch (e.kind) { case "FileFailed": return "?"; } } }
+function inside(): string throws ThreadFailed uses thread.start, fs.read { return try scope((ref inner) => { const t = try inner.spawn(() => cores()); return t.join(); }); }
+function work(): string throws ThreadFailed | InvalidCores uses thread.start, fs.read { return try scope({ cores: [${last}] }, (ref tasks) => { const t = try tasks.spawn(() => \`\${cores()} \${try inside()} \${cores()}\`); return t.join(); }); }
+export function main(): void uses io.out, thread.start, fs.read { try { print(\`\${try work()} \${cores()}\`); } catch (e) { switch (e.kind) { case "ThreadFailed": print("sem thread"); break; case "InvalidCores": print("sem o núcleo"); break; } } }
+`);
+  const [pinned, inner, again, whole] = spawnSync(program, [], { encoding: "utf8" }).stdout.trim().split(" ");
+  expect("dentro de uma tarefa presa", [pinned, inner, again], [String(last), whole, String(last)]);
+}
+
 // A pilha: a mesma conta cabe em uma grande e não em uma pequena.
 for (const [size, exit] of [[65_536, 101], [1_048_576, 101], [67_108_864, 0]] as const) {
   const program = build(`pilha${size}`, `import { scope, ThreadFailed } from "std/thread";

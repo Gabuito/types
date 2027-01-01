@@ -1166,6 +1166,9 @@ thread_open:
         mov     rax, [rcx+HP_CAREFUL]
         mov     [rbx+HP_CAREFUL], rax
         mov     r13, [rbp+24]
+        mov     rax, r13
+        shr     rax, 47                 ; more than there are addresses, and what is added to it could pass 2^64
+        jnz     .refused
         add     r13, 4095
         and     r13, -4096
 %if WINDOWS
@@ -1521,7 +1524,7 @@ let_output:
 .r:     ret
 
 ; end_alone: this thread is ending the process. If another one is doing it, this one stops here for ever. What another
-; one is writing has a second to end. Preserves every register.
+; one is writing has a tenth of a second to end, or a little more. Preserves every register.
 end_alone:
         push    rax
         push    rcx

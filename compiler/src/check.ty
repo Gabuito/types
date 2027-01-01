@@ -1,17 +1,19 @@
 import {
-  BORDER_SPAWN,
   canJoin,
   checkBorders,
   checkContents,
-  checkLeaving,
+  checkTaken,
   checkThreadCall,
   endsBody,
   giveAway,
   insideOf,
   isOfScope,
+  isOfThread,
   refuseReturned,
+  refuseTasks,
   tellTasks,
   threadCall,
+  threadType,
 } from "./thread.ty";
 import { declaredAfter, mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
@@ -259,6 +261,7 @@ import {
   W_SEND_OUTPUT,
   W_SET_TYPE,
   W_STRING,
+  W_TASKS,
   W_UNDEFINED,
   W_WRAP,
   W_WRITE,
@@ -886,7 +889,8 @@ export function raiseEffects(ref m: Compiler): boolean {
 // functions given to the parameters that cite the same type parameter.
 export function errorsOf(m: Compiler, call: Call): u64 {
   const errors: u64 = allErrorsOf(m, call);
-  return (errors & m.hidden) !== 0 && endsBody(m, call.func!.name) ? errors & ~m.hidden : errors;
+  const ends: boolean = (errors & m.hidden) !== 0 && endsBody(m, call.func!.name);
+  return ends && !call.reaches ? errors & ~m.hidden : errors; // it can be the one around that has to end
 }
 
 function allErrorsOf(m: Compiler, call: Call): u64 {
@@ -1026,6 +1030,18 @@ function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
     }
     if (f.kind === FUNCTION_TYPE && m.hidden !== 0 && canJoin(m, parameter.type)) { // it can wait for a task
       errors = errors | m.hidden;
+    }
+    if (!parameter.marked && threadType(m, parameter.type) === W_TASKS && !isOfThread(m, f.name)) {
+      const type: u64 = parameter.type;
+      try reject(
+        ref m,
+        302,
+        parameter.at,
+        "%2t is lent to a function, which starts tasks there: write `ref %1m: Tasks`",
+        parameter.name,
+        type,
+        0,
+      );
     }
   }
   f.throwsDeclared = errors;
@@ -1667,6 +1683,7 @@ export function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected
       }
     }
   }
+  try refuseTasks(ref m, n, type);
   if (n.flag === 0 && isOfScope(m, type)) {
     try rejectNode(ref m, 302, n, "%1n is %2t, so it must be declared with `const`", type, 0);
   }
@@ -1698,9 +1715,9 @@ export function checkReturn(ref m: Compiler, ref n: Node): void throws Rejected 
   if (n.first !== null) {
     try refuseReturned(ref m, n.first!, m.func!.result);
   }
-  if (m.func!.border === BORDER_SPAWN && n.first !== null) {
+  if (n.first !== null) {
     const value = n.first!;
-    try checkLeaving(ref m, ref value);
+    try checkTaken(ref m, ref value);
   }
 }
 

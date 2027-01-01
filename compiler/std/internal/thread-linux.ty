@@ -7,6 +7,7 @@ const CALL_GET_PRIORITY: u64 = 140;
 const CALL_SET_PRIORITY: u64 = 141;
 const CALL_SET_CORES: u64 = 203; // sched_setaffinity
 const CALL_GET_CORES: u64 = 204; // sched_getaffinity
+const CALL_GET_PROCESS: u64 = 39;
 const WAIT: u64 = 128; // FUTEX_WAIT, only in this process
 const WAKE: u64 = 129; // FUTEX_WAKE
 const MOST_CORES: usize = 1024; // bytes with one bit for each
@@ -42,13 +43,27 @@ function isFailure(result: u64): boolean {
   return result >= LAST_FAILURE;
 }
 
-// The cores where this thread can run.
+// The cores where the process can run. They are those of the first thread, which no scope changes.
 export function coresHere(): u32[] uses memory.raw {
+  // It gets nothing, and the system only answers with a number.
+  raw {
+    return coresOf(#call(CALL_GET_PROCESS, 0, 0, 0, 0, 0, 0));
+  }
+}
+
+// The same, if this thread has other ones, which its own threads would get. Or null.
+export function coresAround(): u32[] | null {
+  const all = coresHere();
+  const mine = coresOf(0);
+  return all.length === mine.length && all.every((core, i) => core === mine[i]) ? null : all;
+}
+
+function coresOf(thread: u64): u32[] uses memory.raw {
   const bits = zeros(MOST_CORES);
   const cores: u32[] = [];
   // The system writes to an array that is alive, with the size that it gets.
   raw {
-    const size: u64 = #call(CALL_GET_CORES, 0, u64(MOST_CORES), addressOf(bits), 0, 0, 0);
+    const size: u64 = #call(CALL_GET_CORES, thread, u64(MOST_CORES), addressOf(bits), 0, 0, 0);
     if (isFailure(size)) {
       return cores;
     }

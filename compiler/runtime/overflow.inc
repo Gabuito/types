@@ -113,6 +113,21 @@ on_fault:
         pop     rcx
         pop     rax
 .alone: call    overflowed
+        cmp     byte [D(D_THREADED)], 0
+        je      .r
+        sub     rsp, 40                 ; the handler is there again: take it away, for the signal to end the process
+        xor     eax, eax
+        mov     [rsp], rax              ; SIG_DFL
+        mov     [rsp+8], rax
+        mov     [rsp+16], rax
+        mov     [rsp+24], rax
+        mov     edi, 11
+        mov     rsi, rsp
+        xor     edx, edx
+        mov     r10d, 8
+        mov     eax, 13                 ; rt_sigaction
+        syscall
+        add     rsp, 40
 .r:     ret
 .sent:  mov     eax, 39                 ; getpid
         syscall

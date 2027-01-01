@@ -451,7 +451,7 @@ function countRunning(ref m: Compiler, c: ref u8[], f: Func, operation: u64): vo
   emit3(ref m, ref c, 0x48, 0x8b, 0x0d); // mov rcx, [D_ACTIVE]
   const site: u64 = m.pos;
   emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - ACTIVE_AT, 0));
-  emit2(ref m, ref c, 0xff, u8(operation)); // inc or dec dword [rcx + its place]
+  emit3(ref m, ref c, 0xf0, 0xff, u8(operation)); // lock, and inc or dec dword [rcx + its place]
   emit32(ref m, ref c, (f.slot - 1) * 4);
 }
 

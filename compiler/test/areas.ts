@@ -2,14 +2,16 @@
 // diz quais linhas o compilador tem de aceitar e recusar, e o que cada programa aceito escreve. A compilação de depuração
 // ainda acusa, em cada coleta, a referência que sai da sua área.
 // Uso: node compiler/test/areas.ts [--seed N] [--count PROGRAMAS] [--every QUANTOS POR ARQUIVO] [--keep] [--wine]
+// [--compiler ARQUIVO]
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
-import { compiler, exe, wine, workFolder } from "./system.ts";
+import { compiler as built, exe, wine, workFolder } from "./system.ts";
 
 const option = (name: string, other: number) => (process.argv.includes(name) ? Number(process.argv[process.argv.indexOf(name) + 1]) : other);
 const [seed, count, every] = [option("--seed", 1), option("--count", 2000), option("--every", 200)];
+const compiler = process.argv.includes("--compiler") ? process.argv[process.argv.indexOf("--compiler") + 1]! : built;
 const folder = workFolder("areas");
 
 let state = 0;
@@ -57,6 +59,7 @@ function viewOf(id: u32): readonly Item | null { return region(() => { const all
 function kept(h: Shared<Item>): Shared<Item> | null { return h; }
 function read(h: Shared<Item> | null): readonly Item | null { return h === null ? null : h.read(); }
 function textOf(n: u32): string | null { return \`\${n}0\${n}\`; }
+function stamp(ref item: Item | null): string | null { if (item !== null) { item.s = textOf(77); } return textOf(78); }
 function no(): boolean { return cells().length === 0; }
 function cells(): u32[] { return [1]; }
 function textSum(s: string | null): u64 { return s === null ? 5 : (parse<u64>(s) ?? 999_999) % 1_000_003; }
@@ -251,10 +254,19 @@ function program(number: number): Program {
       const end = (from: Place) => [`}); ${caught(number, from)}`];
       enter("scope", () => "try scope((ref tasks) => {", end);
       place.canFail = true;
-      enter("spawn", () => "try tasks.spawn(() => {", () => [lost, "});"]);
+      enter("spawn", () => `const z${number} = try tasks.spawn(() => {`, () => [lost, "});"]);
       fill(1 + rnd(5), depth + 1);
       const thrown = lose();
       leave("});");
+      // Quem espera por ela, também em outro scope, não passa dali, nem com um catch em volta.
+      const after = `add(total, ${1 + rnd(1000)});`;
+      const way = rnd(6);
+      if (way === 1) lines.push(`z${number}.join();`, after);
+      else if (way === 2) lines.push(`scope((ref inner) => { z${number}.join(); ${after} });`, after);
+      else if (way === 3) lines.push(`add(total, sumOf(scope((ref inner) => { z${number}.join(); return made(4); }), 2));`);
+      else if (way === 4) lines.push("try {", `try scope((ref inner) => { try inner.spawn(() => { collectMemory(); }); z${number}.join(); ${after} });`, after, '} catch (e) { switch (e.kind) { case "ThreadFailed": throw e; } }', after);
+      else if (way === 5) lines.push(`scope((ref inner) => scope((ref other) => { z${number}.join(); }));`, after);
+      if (way > 0) uses["late"] = (uses["late"] ?? 0) + 1;
       const scope = leave();
       lines.push(...end(scope));
       uses["spawn"] = (uses["spawn"] ?? 0) + 1;
@@ -264,14 +276,27 @@ function program(number: number): Program {
     enter("scope", () => "try scope((ref tasks) => {", () => ["});"]);
     place.canFail = true;
     const waiting: { text: string; kind: Kind; value: Value }[] = [];
-    const wait = (one: (typeof waiting)[number]) => { waiting.splice(waiting.indexOf(one), 1); declare(one.kind, `${one.text}.join()`, one.value, "join"); };
+    const wait = (one: (typeof waiting)[number]) => { waiting.splice(waiting.indexOf(one), 1); declare(one.kind, rnd(4) ? `${one.text}.join()` : `scope((ref inner) => ${one.text}.join())`, one.value, "join"); };
     for (let left = 1 + rnd(3); left > 0; left--) {
       for (let i = rnd(3); i > 0; i--) step(depth + 1);
       const text = `t${++calls}`;
+      if (rnd(4) === 0) refuse(pick(["try tasks.spawn(() => made(3));", "const same = tasks; try same.spawn(() => {});", "try tasks.spawn((): Item => ({ ...copy made(3), o: made(4) }));"]));
       let result: (typeof waiting)[number] | null = null;
       enter("spawn", () => `const ${text} = try tasks.spawn(()${result ? `: ${types[result.kind]}` : ""} => {`, () => ["});"]);
       fill(1 + rnd(5), depth + 1);
-      const back = some("obj", "view", "text", "shared");
+      const hidden = pick([...place.outer!.names.filter((one) => one.kind === "own"), null]);
+      if (hidden) { say(`{ const ${hidden.text}: u64 = 9; add(total, ${hidden.text}); }`, "hide"); sum += 9; }
+      const twice = some("obj");
+      if (twice && canRead(twice, place) && rnd(4) === 0) { // duas cópias do mesmo, e ele muda entre elas
+        const x = twice.text;
+        refuse(`return { id: 6, o: copy ${x}, r: ${x}, s: null, h: null };`);
+        const o = copyOf(item(twice));
+        if (item(twice)) item(twice)!.s = 77;
+        lines.push(`return { id: 6, o: copy ${x}, s: stamp(ref ${x}), r: copy ${x}, h: null };`);
+        result = { text, kind: "obj", value: { id: 6, o, r: copyOf(item(twice)), s: 78, h: null } };
+        uses["twice"] = (uses["twice"] ?? 0) + 1;
+      }
+      const back = result ? null : some("obj", "view", "text", "shared");
       if (back && rnd(4) > 0) {
         const isManaged = back.kind === "obj" || back.kind === "view";
         if (!canRead(back, place)) refuse(`return ${isManaged ? "copy " : ""}${back.text};`);

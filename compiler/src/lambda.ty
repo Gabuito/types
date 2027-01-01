@@ -1,8 +1,10 @@
 import {
+  BORDER_SCOPE,
   BORDER_SPAWN,
   beginTaken,
   checkApplied,
   checkBorder,
+  checkTaken,
   giveAway,
   givenBy,
   insideOf,
@@ -343,7 +345,8 @@ export function capture(
   }
   const type: u64 = symbol.type;
   for (let inner: Func | null = f; inner !== owner; inner = inner!.parent) {
-    try checkBorder(ref m, inner!, n, symbol, altered);
+    const between = inner!;
+    try checkBorder(ref m, ref between, n, symbol, altered);
   }
   if (isLinear(type) || (symbol.marked && isStored(type))) {
     relate(ref m, symbol);
@@ -353,6 +356,8 @@ export function capture(
       n,
       isLent(type) || symbol.marked
         ? "%1n is lent by `ref`, so a function kept as a value cannot use it"
+        : f!.border === BORDER_SCOPE && f!.parent === owner
+          ? "%1n is %2t of outside of this `scope`, and its body cannot use it: declare it in the body"
         : "%1n is %2t, and this function could be called after it is freed, so it cannot use it",
       type,
       0,
@@ -670,6 +675,7 @@ function checkShort(ref m: Compiler, ref f: Func): void throws Rejected | Limit 
     const type: u64 = try checkExpression(ref m, ref value, context);
     try deduceResult(ref m, value, type);
     try refuseReturned(ref m, value, type);
+    try checkTaken(ref m, ref value);
     if (m.func!.owns !== 0) {
       try giveAway(ref m, ref value);
     }

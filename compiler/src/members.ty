@@ -1,4 +1,4 @@
-import { checkThreadMethod, threadType } from "./thread.ty";
+import { checkThreadMethod, refuseTasks, threadType } from "./thread.ty";
 import { mendToString } from "./foreign.ty";
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
 import {
@@ -873,6 +873,7 @@ export function checkArray(ref m: Compiler, ref n: Node, wanted: u64): u64 throw
     }
   }
   const made: u64 = try arrayType(ref m, element, false);
+  try refuseTasks(ref m, n, made);
   if (spreads) {
     try joinArrays(ref m, ref n, element, made);
   }

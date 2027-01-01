@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { compiler, exe, wine, workFolder } from "./system.ts";
 
 const option = (name: string) => process.argv.indexOf(name);
+const collects = option("--collect") >= 0; // uma coleta em cada alocação
 const only = option("--only") < 0 ? 0 : Number(process.argv[option("--only") + 1]);
 const names = ["Atomic", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "cpuCount", "region", "scope"];
 const errors = ["ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low"];
@@ -37,7 +38,7 @@ function casesOf(file: string): Case[] {
     // o que main pode lançar
     const thrown = errors.filter((name) =>
       name === "ThreadFailed" || (name === "OutOfMemory" && all.includes("alloc<")) || (name === "FileFailed" && files) || body.includes(`#${name}`));
-    const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
+    const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
     const marked = `${declared.filter(isImport).join("\n")}
 import { ${used.join(", ")} } from "std/thread";
 ${helpers}
@@ -55,7 +56,7 @@ export function main(): void uses ${effects} {
 }
 const run = (file: string, given: string[]) => new Promise<{ exit: number | null; stdout: string; stderr: string }>((done) => {
   const [first, ...others] = [...(wine ? [...wine.prefix, wine.loader] : []), file, ...given];
-  const child = spawn(first!, others, { timeout: 60_000, cwd: folder });
+  const child = spawn(first!, others, { timeout: 120_000, cwd: folder, env: collects && file !== compiler ? { ...process.env, TYPES_GC_STRESS: "1" } : process.env });
   let [stdout, stderr] = ["", ""];
   child.stdout.on("data", (text) => (stdout += text));
   child.stderr.on("data", (text) => (stderr += text));
@@ -94,7 +95,7 @@ async function check(item: Case, file: string): Promise<void> {
 const races = process.argv.includes("--cases") ? [] : casesOf("races.txt");
 const cases = process.argv.includes("--races") ? [] : casesOf("threads.txt");
 const waiting = [...races.map((item) => ({ item, file: join(folder, `race${item.number}`) })), ...cases.map((item) => ({ item, file: join(folder, `case${item.number}`) }))]
-  .filter(({ item }) => only === 0 || item.number === only);
+  .filter(({ item }) => (only === 0 || item.number === only) && !(collects && /um milhão|muito tempo/.test(item.name)));
 await Promise.all([0, 1, 2, 3].map(async () => {
   for (let one = waiting.shift(); one; one = waiting.shift()) await check(one.item, one.file);
 }));

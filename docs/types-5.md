@@ -139,7 +139,7 @@ const users = new Shared(copy list);                  // from something that alr
 print(config.read().port);
 ```
 
-- `read(): R`, with `R` what `T` [is read as](types-4.md#7-readonly-objects) through a `readonly`. Nothing in it can be changed, by any name.
+- `read(): R`, with `R` what `T` [is read as](types-4.md#7-readonly-objects) through a `readonly`. Nothing in it can be changed, by any name. In a generic, `T` needs the limit `Key`, `Ordered` or `Numeric`, also inside another type, as in [`readonly Pair<T>`](types-4.md#7-readonly-objects); if not, `T0302` at `read`.
 - `region<T, E, F>(build: () => T throws E uses F): Shared<T> throws E uses F`. The whole area is frozen, with its cycles. What `build` created and does not return also stays in it, until the last one lets it go: a `region` is for building, not for long calculations.
 - `new Shared(copy x)` is the only form of `new Shared`. Another argument is `T0324`.
 - What `read` returns can be stored in an object of the thread, in a field with that `readonly` type. While the area of the thread points to a frozen one, that one stays. Each area keeps the list of the `Shared` that it received, checked at each collection.
@@ -261,19 +261,19 @@ function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFaile
 | `containDefects: boolean` | `false` | [A defect ends only the task](#a-defect-in-a-task) |
 
 - **`tasks.spawn(f): Task<T>`** runs `f` in another thread of the system. Requires `thread.start` and throws `ThreadFailed`. A thread that ended a task can be used by another of the same `scope`.
-- **An `own` that a task takes is created in the body of the `scope`.** One from outside cannot be taken, `T0323`, because the body is a common literal, which [only uses what it does not own](types-3.md#6-resources).
+- **An `own` that a task takes is created in the body of the `scope`.** One from outside cannot be taken, `T0323`, because the body is a common literal, which [only uses what it does not own](types-3.md#6-resources). So an `own` parameter does not go to a task yet: [issue 155](https://github.com/Gabuito/types/issues/155).
 - **`tasks.spawn(async () => { ... })`** runs in the thread of the `scope`, and changes with its siblings only at an `await`. It throws nothing by itself, has no effect of its own and does not count in `threads`. The body of the `scope` has to be `async`; if not, `T0302`, because nothing in it would show where the task runs.
 - **`task.join(): T`** waits and gives the result. `task.join({ timeout: 500 })` also throws `TimedOut`, and the task goes on. Joining again gives the same result; a result `own` is given only once, and the second `join` is `D0008`.
 - **`task.cancel()`, `tasks.cancel()`**: [cancellation](#cancellation).
 - **`tasks.stats(): TaskStats`**, with `threads`, `running`, `waiting` and `finished`, all `u32`.
 - **`cpuCount(): u32`** is how many cores the process can use, also counting the limit of a container. **`coreGroups(): CoreGroup[] | null`** has the cores that share an L3 cache, with `cores: u32[]` and `cacheBytes: u64`, or `null` when the system does not say. Both have `uses thread.read`.
-- `Task<T>` and `Tasks` can only be in a `const`, a parameter and, for `Task<T>`, an array of the body of the `scope`. Returning, storing in an object, or capturing one of them is `T0515`. The exception is a literal written as an argument of `scope` or `serve`, inside the body: it can use a `Task`, but not an array of them.
+- `Tasks` can only be a parameter, always with `ref`: a `const` with it, an array of it or `big ? a : b` is `T0515`, because the `scope` of a task is that of the name before `.spawn`. `Task<T>` can also be in a `const` and in an array of the body of the `scope`. Returning, storing in an object, or capturing one of them is `T0515`. The exception is a literal written as an argument of `scope` or `serve`, inside the body: it can use a `Task`, but not an array of them.
 
 ### An error in a task
 
 - The first error of a task cancels the siblings and the body. When all ended, `scope` throws it. The errors that come after the first are not thrown.
 - `scope` throws what the body and the literals of its `spawn`s throw. A function that receives `tasks` says it in the type: `ref tasks: Tasks<NetFailed>`. `Tasks` alone is for tasks that throw nothing. Only a parameter of a function of the program has this form, with the errors written one by one.
-- `join` does not throw the error of the task: the body has already been cancelled. **A task whose error must not bring down the others handles it inside its own literal,** and its result says what happened. So a group that lasts as long as the server is a `scope` whose tasks throw nothing.
+- `join` does not throw the error of the task: the body has already been cancelled. **A task whose error must not bring down the others handles it inside its own literal,** and its result says what happened. The `join` of a task that threw does not return: the body ends there, and no `catch` of it runs. If that body is of a `scope` inside the one of the task, both end there, and the outer one throws the error. So a group that lasts as long as the server is a `scope` whose tasks throw nothing.
 
 ### Cancellation
 

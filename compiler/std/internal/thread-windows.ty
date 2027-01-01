@@ -69,6 +69,11 @@ export function coresHere(): u32[] {
   return coresIn(masks().process);
 }
 
+// A thread of the system starts with those of the process, and not with those of the one that opens it.
+export function coresAround(): u32[] | null {
+  return null;
+}
+
 // This thread only runs in these cores from here on.
 export function stayIn(cores: readonly u32[]): boolean uses memory.raw {
   let mask: u64 = 0;

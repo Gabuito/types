@@ -94,7 +94,7 @@ start 5-structs-coleta structs.ts --collect --seed "$((seed + 100))" --count 400
 wait
 start 5-genericos generics.ts
 wait
-start 5-areas areas.ts --seed "$seed" --count 20000 --every 100
+start 5-areas areas.ts --seed "$seed" --count 20000 --every 50
 wait
 start 5-colisoes collisions.ts
 wait
@@ -147,7 +147,7 @@ start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
 start 8-memoria-wine memory.ts --wine
 start 8-tarefas-wine threads.ts --cases --wine
-start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 100 --wine
+start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 50 --wine
 start 8-processos-wine process.ts --wine
 start 8-rede-wine net.ts --wine
 start 8-http-wine http.ts --wine --count 3000

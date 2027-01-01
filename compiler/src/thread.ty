@@ -1,4 +1,4 @@
-import { resourceNamed } from "./types.ty";
+import { openTo, resourceNamed } from "./types.ty";
 import { addParameter, enterCapture } from "./lambda.ty";
 import { checkAs, checkExpression, isNumber, newLocal, rejectCount } from "./check.ty";
 import {
@@ -66,7 +66,11 @@ import {
   SY_FUNCTION,
   S_BLOCK,
   S_DECLARE,
+  S_EACH,
   S_EXPRESSION,
+  S_GROUP,
+  S_LOOP,
+  S_TRY,
   TR_INTERFACE,
   TY_BOOLEAN,
   TY_FILE_WRITER,
@@ -120,6 +124,7 @@ import {
   blankCall,
   blankFunc,
   blankNode,
+  callOf,
   calleeOf,
   symbolOf,
 } from "./shapes.ty";
@@ -143,7 +148,7 @@ const CROSSES_COPIED: u64 = 1;
 const CROSSES_NEVER: u64 = 2;
 
 // The name is one that std/thread declares.
-function isOfThread(m: Compiler, name: u64): boolean {
+export function isOfThread(m: Compiler, name: u64): boolean {
   const module: u64 = m.names[name].module;
   return module === m.threadModule && module !== 0;
 }
@@ -212,6 +217,24 @@ export function isOfScope(m: Compiler, type: u64): boolean {
 // A Task, or an array of them: a function that gets it can wait for it, and end there.
 export function canJoin(m: Compiler, type: u64): boolean {
   return isOfScope(m, type) && threadType(m, type) !== W_TASKS;
+}
+
+// Another name for a Tasks, in a const or in an expression. A task that throws is of the scope of its name.
+export function refuseTasks(ref m: Compiler, n: Node, type: u64): void throws Rejected {
+  let inner: u64 = type;
+  while (isOfScope(m, inner) && threadType(m, inner) === 0) {
+    inner = elementOf(m, withoutNull(inner));
+  }
+  if (threadType(m, inner) === W_TASKS && (m.func === null || !isInside(m, m.func!))) {
+    try rejectNode(
+      ref m,
+      515,
+      n,
+      "%2t is only the parameter that `scope` gives, or one of a function that receives it with `ref`: use that name here",
+      type,
+      0,
+    );
+  }
 }
 
 // It would go to where the scope does not reach. What is at the token at: a field, a type argument or a result.
@@ -317,7 +340,7 @@ export function checkContent(ref m: Compiler, type: u64, at: u64): void throws R
 // The function f, between where the variable is and where it is used, has a border.
 export function checkBorder(
   ref m: Compiler,
-  f: Func,
+  ref f: Func,
   n: Node,
   symbol: Symbol,
   altered: boolean,
@@ -339,6 +362,7 @@ export function checkBorder(
         0,
       );
     }
+    f.reaches = f.reaches || isOfScope(m, type);
     return;
   }
   if (isOfScope(m, type)) {
@@ -460,9 +484,33 @@ export function checkApplied(ref m: Compiler, n: Node): void throws Rejected {
   }
 }
 
-// What a task returns gets to who joins it: a value that crosses, `copy x`, or an object or array written there, in which
-// each part follows the same rule. The copy is made when the task ends, so the one that is written is not made too.
-export function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+// What the current function returns, if it is a task, gets to who joins it. The copy is made when the task ends, so if all
+// that is written is `copy x`, that one is not made too. In an object it is: another part can change x, or have it too.
+export function checkTaken(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  if (m.func!.border !== BORDER_SPAWN) {
+    return;
+  }
+  try checkLeaving(ref m, ref n);
+  dropCopy(ref m, ref n);
+}
+
+function dropCopy(ref m: Compiler, ref n: Node): void {
+  if (n.kind === E_KNOWN) {
+    const inner = n.first!;
+    dropCopy(ref m, ref inner);
+  } else if (n.kind === E_CHOOSE) {
+    const yes = n.second!;
+    const no = n.third!;
+    dropCopy(ref m, ref yes);
+    dropCopy(ref m, ref no);
+  } else if (n.kind === E_COPY && n.first!.type === n.type) {
+    const inner = n.first!;
+    become(ref m, ref n, ref inner);
+  }
+}
+
+// A value that crosses, `copy x`, or an object or array written there, in which each part follows the same rule.
+function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const type: u64 = n.type;
   if (n.kind === E_KNOWN) {
     const inner = n.first!;
@@ -479,10 +527,6 @@ export function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected
     return;
   }
   if (n.kind === E_COPY) {
-    const inner = n.first!;
-    if (inner.type === type) {
-      become(ref m, ref n, ref inner);
-    }
     return;
   }
   if (n.kind === E_CHOOSE) {
@@ -501,6 +545,13 @@ export function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected
     try checkSpread(ref m, n, spread);
     if (spread.kind !== E_COPY) {
       try checkLeaving(ref m, ref object);
+      return;
+    }
+    for (let part = object.first; part !== null; part = part.next) {
+      const value = part.first;
+      if (value !== null && !isFound(n, value)) {
+        try checkLeaving(ref m, ref value);
+      }
     }
     return;
   }
@@ -529,6 +580,13 @@ export function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected
   );
 }
 
+// The field of an object comes from ...found.
+function isFound(n: Node, value: Node): boolean {
+  return value.kind === E_FIELD
+    && value.first!.kind === E_NAME
+    && symbolOf(value.first!) === symbolOf(n);
+}
+
 // ...found, in an object that a task returns: each field that comes from it has to cross.
 function checkSpread(ref m: Compiler, n: Node, spread: Node): void throws Rejected {
   if (spread.kind === E_COPY) {
@@ -536,11 +594,7 @@ function checkSpread(ref m: Compiler, n: Node, spread: Node): void throws Reject
   }
   for (let part: Node | null = n.second!.first; part !== null; part = part.next) {
     const value = part.first!;
-    const isFound: boolean =
-      value.kind === E_FIELD
-      && value.first!.kind === E_NAME
-      && symbolOf(value.first!) === symbolOf(n);
-    if (isFound && crossing(m, value.type) !== CROSSES) {
+    if (isFound(n, value) && crossing(m, value.type) !== CROSSES) {
       mendCopy(ref m, spread.at);
       try reject(
         ref m,
@@ -768,7 +822,9 @@ export function checkThreadCall(
   const last = try link(ref m, n, checker, null);
   if (result === TY_VOID) {
     body.next = last;
-    return try call(ref m, ref n, L_SCOPE_NOTHING, ref given, written, name, wanted);
+    const type: u64 = try call(ref m, ref n, L_SCOPE_NOTHING, ref given, written, name, wanted);
+    noteReaching(ref m, n, value);
+    return type;
   }
   const owned: u64 = ownedBy(value);
   body.next = try link(ref m, n, try dropper(ref m, n, owned), last);
@@ -781,12 +837,22 @@ export function checkThreadCall(
     name,
     owned === 0 ? wanted : 0,
   );
+  noteReaching(ref m, n, value);
   if (owned === 0) {
     return found;
   }
   n.type = found;
   try giveOwner(ref m, ref n, owned);
   return owned;
+}
+
+// The body of the scope called in n waits for a task of another one. If that task threw, both bodies end.
+function noteReaching(ref m: Compiler, n: Node, value: Node): void {
+  const inner = value.kind === E_KNOWN ? value.first! : value;
+  if (inner.kind === E_LAMBDA) {
+    const entry = callOf(n)!;
+    entry.reaches = calleeOf(inner)!.reaches;
+  }
 }
 
 // What a function given to a scope or a task returns. It is checked now, because the function of std/thread that is
@@ -902,8 +968,48 @@ function dropper(ref m: Compiler, n: Node, type: u64): Node throws Rejected | Li
   return literal;
 }
 
-// The task f uses variables with an owner that are outside: from here on they are its own.
+// The task f uses variables with an owner that are outside: from here on they are its own. N is the first of some
+// statements or expressions. What they declare hides what is outside.
 export function takeOwned(ref m: Compiler, ref f: Func, n: Node): void throws Limit {
+  const hidden: Hidden[] = [];
+  for (let one: Node | null = n; one !== null; one = one.next) {
+    hideDeclared(ref m, one, ref hidden);
+  }
+  for (let one: Node | null = n; one !== null; one = one.next) {
+    try takeFrom(ref m, ref f, one);
+  }
+  showAgain(ref m, hidden);
+}
+
+interface Hidden {
+  readonly name: u64;
+  readonly symbol: Symbol | null;
+}
+
+function hideOne(ref m: Compiler, name: u64, ref hidden: Hidden[]): void {
+  if (name !== 0 && name < u64(m.names.length)) {
+    hidden.push({ name, symbol: m.names[name].local });
+    m.names[name].local = null;
+  }
+}
+
+function showAgain(ref m: Compiler, hidden: Hidden[]): void {
+  for (let i: usize = hidden.length; i > 0; i--) {
+    m.names[hidden[i - 1].name].local = hidden[i - 1].symbol;
+  }
+}
+
+function hideDeclared(ref m: Compiler, n: Node, ref hidden: Hidden[]): void {
+  if (n.kind === S_DECLARE) {
+    hideOne(ref m, n.value, ref hidden);
+  } else if (n.kind === S_GROUP && n.flag === 0) {
+    for (let one = n.first; one !== null; one = one.next) {
+      hideDeclared(ref m, one, ref hidden);
+    }
+  }
+}
+
+function takeFrom(ref m: Compiler, ref f: Func, n: Node): void throws Limit {
   if (n.kind === E_NAME && n.value !== 0) {
     const symbol = m.names[n.value].local;
     if (
@@ -916,16 +1022,30 @@ export function takeOwned(ref m: Compiler, ref f: Func, n: Node): void throws Li
       try takeOne(ref m, ref f, n, symbol);
     }
   }
-  if (n.kind !== E_LAMBDA) {
-    for (const part of [n.first, n.second, n.third, n.body]) {
-      if (part !== null) {
-        try takeOwned(ref m, ref f, part);
-      }
+  if (n.kind === E_LAMBDA) {
+    return;
+  }
+  // The variables of a for are of all of it but the array of for...of, and that of a catch, of its cases.
+  const hidden: Hidden[] = [];
+  const isEach: boolean = n.kind === S_EACH;
+  const isTry: boolean = n.kind === S_TRY;
+  if ((isEach || isTry) && n.first !== null) {
+    try takeOwned(ref m, ref f, n.first!);
+  }
+  if (isEach) {
+    hideOne(ref m, n.value, ref hidden);
+    hideOne(ref m, n.flag !== 0 ? n.mark : 0, ref hidden);
+  } else if (isTry) {
+    hideOne(ref m, n.value, ref hidden);
+  } else if (n.kind === S_LOOP && n.first !== null) {
+    hideDeclared(ref m, n.first!, ref hidden);
+  }
+  for (const part of [isEach || isTry ? null : n.first, n.second, n.third, n.body]) {
+    if (part !== null) {
+      try takeOwned(ref m, ref f, part);
     }
   }
-  if (n.next !== null) {
-    try takeOwned(ref m, ref f, n.next!);
-  }
+  showAgain(ref m, hidden);
 }
 
 function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void throws Limit {
@@ -1048,6 +1168,9 @@ export function checkThreadMethod(
     try rejectCount(ref m, n, list, least, most);
   }
   object.type = type;
+  if (kind === W_TASKS && object.kind !== E_NAME) {
+    try refuseTasks(ref m, object, type);
+  }
   const group = object.kind === E_NAME ? symbolOf(object) : null;
   try keep(ref m, ref object);
   let all: Node | null = try link(ref m, n, object, list);
@@ -1065,6 +1188,17 @@ export function checkThreadMethod(
   }
   if (kind === W_SHARED) {
     if (name === W_READ) {
+      const open: u64 = inInstance(m) ? 0 : openTo(m, argument);
+      if (open !== 0) {
+        try rejectNode(
+          ref m,
+          302,
+          n,
+          "%2t can be anything, so nobody knows what `read` gives, which is `readonly`: it needs a type with the limit `Key`, `Ordered` or `Numeric`, or to be read where the type is known",
+          open,
+          0,
+        );
+      }
       const found: u64 = try call(ref m, ref n, L_READ_SHARED, ref all, same, name, 0);
       return try readAs(ref m, found);
     }

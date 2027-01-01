@@ -298,6 +298,7 @@ async function checkConsole(): Promise<void> {
 }
 
 const part = Math.ceil(count / 2);
+const lost = (out: string) => /^\d+ \d+ \d+$/.test(out);
 await Promise.all([
   check("waits", join(folder, "waits.ty"), [], (out) => out === all),
   check("siblings", join(folder, "siblings.ty"), [], (out) => out === "seen\nBad\ntrue"),
@@ -305,9 +306,10 @@ await Promise.all([
   ...(windows ? [] : [check("refused", join(folder, "refused.ty"), [], (out) => out === "other\n0\n1\n2", ["sh", "-c", 'ulimit -n 40; exec "$0"'])]),
   ...(windows ? [checkImages()] : []),
   ...(windows && wine === null ? [checkConsole()] : []),
-  check("random", join(import.meta.dirname, "cancel.ty"), [String(seed * 1_000_000), String(part)], (out) => /^\d+ \d+ \d+$/.test(out)),
-  check("random-more", join(import.meta.dirname, "cancel.ty"), [String(seed * 1_000_000 + part), String(part)], (out) => /^\d+ \d+ \d+$/.test(out)),
+  ...["random", "random-more"].map((name, k) => check(name, join(import.meta.dirname, "cancel.ty"), [String(seed * 1_000_000 + k * part), String(part)], lost)),
+  // and with defects that the scopes contain: each writes its report to the errors. A collection looks at the whole stack
+  check("defects", join(import.meta.dirname, "cancel.ty"), [String(seed * 1_000_000 + count), String(part), collect ? "128" : "1024"], lost),
 ]);
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
-console.log(`${all.split("\n").length} cancelled waits and ${part * 2} random scopes, ${failures} failures`);
+console.log(`${all.split("\n").length} cancelled waits and ${part * 3} random scopes, ${failures} failures`);
 process.exit(failures === 0 ? 0 : 1);

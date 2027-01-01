@@ -566,6 +566,20 @@ print(u32(a.read().length) + b);
 === T0302 scope com o tipo errado
 ***
 const b = try scope<u64>(§(ref tasks) => { const t = try tasks.spawn(() => u32(3)); return t.join(); });
+=== ok um número que pode ser null, ao lado do que várias threads leem, não é um endereço
+function work(k: u64): u64 uses thread.start {
+  let sum: u64 = 0;
+  for (let i: u64 = 0; i < 3; i++) {
+    const shared = region(() => [k, i]);
+    sum += shared.read()[1];
+    if (i === 1) { scope({ stackSize: 1 << 20 }, (ref tasks) => { }); }
+  }
+  return sum;
+}
+***
+print(work(0));
+---
+3
 === ok a tarefa de fora lança, e um scope de dentro espera por ela
 class Bad extends Error { readonly n: u32; }
 function fail(n: u32): u32 throws Bad { throw new Bad({ n }); }

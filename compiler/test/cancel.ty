@@ -56,10 +56,11 @@ function mend(m: Mutex<Box>): void {
 
 // Each value that goes through the channel is counted by who sent it and by who received it: no wait comes between, so a
 // cancellation cannot either.
-function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>, received: Atomic<u64>, depth: u64, falls: boolean): void throws Bad | ThreadFailed | OutOfMemory | ChannelClosed uses thread.start, time.sleep {
+function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>, received: Atomic<u64>, depth: u64, size: usize): void throws Bad | ThreadFailed | OutOfMemory | ChannelClosed uses thread.start, time.sleep {
   const d: Draw = { state: seed + 1 };
   const mine = try alloc<u64>(40);
   mine[0] = seed;
+  const falls = size !== 0;
   const kinds: u64 = falls ? u64(10) : u64(9);
   for (let i: u64 = 0; i < 40; i++) {
     const what = draw(ref d, kinds);
@@ -93,11 +94,11 @@ function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>
     if (what === 6 && depth < 2) {
       const inner = draw(ref d, 1 << 40);
       const stops = draw(ref d, 3);
-      try scope({ containDefects: falls && inner % 2 === 0 }, (ref tasks) => {
+      try scope({ containDefects: falls && inner % 2 === 0, stackSize: falls ? size : 1 << 20 }, (ref tasks) => {
         const other = try alloc<u64>(5);
         other[0] = 1;
-        const first = try tasks.spawn(() => { try work(inner, c, m, sent, received, depth + 1, falls); });
-        try tasks.spawn(() => { try work(inner + 1, c, m, sent, received, depth + 1, falls); });
+        const first = try tasks.spawn(() => { try work(inner, c, m, sent, received, depth + 1, size); });
+        try tasks.spawn(() => { try work(inner + 1, c, m, sent, received, depth + 1, size); });
         if (stops === 0) { first.cancel(); }
         if (stops === 1) { tasks.cancel(); }
         if (stops === 2) { sleep(1); }
@@ -116,6 +117,7 @@ export function main(): void uses io.out, os.args, time.sleep, thread.start {
   const first = parse<u64>(given[0]) ?? 0;
   const rounds = parse<u64>(given[1]) ?? 0;
   const falls = given.length > 2;
+  const size = 1024 * (falls ? parse<usize>(given[2]) ?? 1024 : 1024); // of each stack, that the third argument gives in KiB
   let all: u64 = 0;
   let errors: u64 = 0;
   let left: u64 = 0;
@@ -131,10 +133,10 @@ export function main(): void uses io.out, os.args, time.sleep, thread.start {
     const spin = draw(ref d, 20_000);
     const seed = draw(ref d, 1 << 40);
     try {
-      try scope({ containDefects: falls }, (ref tasks) => {
+      try scope({ containDefects: falls, stackSize: size }, (ref tasks) => {
         for (let i: u64 = 0; i < count; i++) {
           const one = seed + i * 1001;
-          const t = try tasks.spawn(() => { try work(one, c, m, sent, received, 0, falls); });
+          const t = try tasks.spawn(() => { try work(one, c, m, sent, received, 0, falls ? size : 0); });
           if (how === 0 && i % 2 === 0) { t.cancel(); }
         }
         let n: u64 = 0;

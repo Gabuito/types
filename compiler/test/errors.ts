@@ -162,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0, "mostrados por uma correção de sintaxe": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "com a outra mensagem de um nome": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0, "mostrados por uma correção de sintaxe": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -382,6 +382,14 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       continue;
     }
     if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
+    // `print<u8>(1)` says that the name is not declared only when the whole file does nothing but call it. When the other
+    // mistake leaves it without its parentheses, as in `b[print 0]`, the same place says that it is not a generic function.
+    const called = unknown?.[1]!.split("`")[1];
+    if (called && !new RegExp(`\\b${called}\\b(?!\\s*[(<])`).test(text) && new RegExp(`\\b${called}\\b(?!\\s*[(<])`).test(plan.whole)
+      && found.text.includes(`:${line}:${column}: T0302 type_mismatch: \`${called}\` is not a generic function, so it takes no types`)) {
+      totals["com a outra mensagem de um nome"]++;
+      continue;
+    }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }
 }

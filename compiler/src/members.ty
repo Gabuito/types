@@ -88,6 +88,7 @@ import {
   L_ARGS,
   L_CALL,
   L_CALL_LONG,
+  L_CHANGE,
   L_CLOSE,
   L_COLLECT,
   L_COMPARE,
@@ -99,6 +100,7 @@ import {
   L_COPY,
   L_COS,
   L_COUNT,
+  L_CROSS,
   L_DROP,
   L_ENTER,
   L_ENVIRONMENT,
@@ -128,6 +130,7 @@ import {
   L_INPUT_TAKE,
   L_IS_LOOSE,
   L_JOIN,
+  L_KEEP,
   L_KEYS,
   L_KEY_BITS,
   L_LEAVE,
@@ -407,6 +410,19 @@ export function noteCall(ref m: Compiler, callee: Func | null): Call throws Limi
   entry.block = m.block;
   entry.next = f.calls;
   f.calls = entry;
+  return entry;
+}
+
+// The same, of what the program writes at this node with this name.
+export function noteNamed(
+  ref m: Compiler,
+  n: Node,
+  callee: Func | null,
+  name: u64,
+): Call throws Limit {
+  const entry = try noteCall(ref m, callee);
+  entry.place = n.at;
+  entry.shown = name;
   return entry;
 }
 
@@ -1438,7 +1454,7 @@ function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throw
   n.flag = 1;
   n.target = callee;
   m.managed = true;
-  n.detail = try noteCall(ref m, callee);
+  n.detail = try noteNamed(ref m, n, callee, name);
   const list = n.first;
   try checkArguments(ref m, n, callee!, ref list, name);
   n.value = method;
@@ -1959,10 +1975,14 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_TRY_RUN, word, all);
   try managedFunction(ref m, L_THROWER, all, word);
   try managedFunction(ref m, L_RESULT, all, 0);
+  try managedFunction(ref m, L_CROSS, all, all);
+  try managedFunction(ref m, L_CHANGE, word, word);
+  try managedFunction(ref m, L_KEEP, TY_VOID, all);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;
   fill.throwsMask = 1 << ERROR_READ;
+  fill.rests = true;
 }
 
 function managedFunction(

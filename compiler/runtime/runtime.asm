@@ -298,7 +298,14 @@ run:
         call    flush
         cmp     qword [C(C_DEBUG)], 0
         je      .quit
-        lea     rsi, [s_live]
+        cmp     qword [C(C_SHARE)], 0
+        je      .count
+        THREAD  r10
+        push    rbx
+        mov     rbx, [r10+TH_HEAP]
+        SHARED  31                      ; let_go, for what is `own` in a Mutex or a Channel
+        pop     rbx
+.count: lea     rsi, [s_live]
         call    err_z
         mov     rax, [D(D_LIVE)]
         call    err_u64
@@ -481,6 +488,8 @@ defect_names: db " index_out_of_bounds", 0
               db " invalid_argument", 0
               db " assertion_failed", 0
               db " array_grew", 0
+              db 0                      ; the number 11 was never used
+              db " broken_lock", 0
 s_error:      db "error", 0
 s_at:         db " at ", 0
 s_then:       db ": ", 0

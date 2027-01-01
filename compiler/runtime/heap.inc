@@ -86,7 +86,8 @@
 %define HP_RAW       240                ; Linux: the address that the system gave, before HP_BASE
 %define HP_MARKEND   240                ; Windows: end of what is usable of the mark stack
 %define HP_FOREIGN   248                ; 1 = something here may refer to memory that is not of this heap
-%define HP_PTR       0x100              ; by class: the current run,
+%define HP_KEPT      0x100              ; an object that stays while the heap does, or 0: what a `Mutex` has
+%define HP_PTR       0x110              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
 %define HP_AVAILABLE (HP_CURRENT + CLASSES*8) ; and other blocks with free slots
@@ -906,7 +907,9 @@ gc_collect:
         cmp     qword [rbx+HP_SHARES], 0
         je      .mine
         SHARED  0                       ; share_ranges
-.mine:  mov     rdi, rsp
+.mine:  mov     rax, [rbx+HP_KEPT]
+        call    gc_mark
+        mov     rdi, rsp
 .root:  mov     rax, [rdi]
         mov     rcx, rax
         sub     rcx, r12

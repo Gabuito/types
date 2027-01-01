@@ -118,7 +118,7 @@ import {
 } from "./defs.ty";
 import { giveFact } from "./facts.ty";
 import { appendFunction, inInstance, isUndecided } from "./generic.ty";
-import { library, made, noteCall } from "./members.ty";
+import { library, made, noteCall, noteNamed } from "./members.ty";
 import { Limit, Rejected, become, describe, reject, rejectNode, relate } from "./memory.ty";
 import { append, isCall } from "./parser.ty";
 import { dismiss, keepRejection } from "./recover.ty";
@@ -639,10 +639,11 @@ export function nest(ref m: Compiler, ref f: Func): void throws Limit {
 }
 
 // The current function makes a value of f, without a call.
-function useFunction(ref m: Compiler, ref f: Func): void throws Limit {
+function useFunction(ref m: Compiler, ref f: Func): Call throws Limit {
   f.value = true;
   const entry = try noteCall(ref m, f);
   entry.holds = true;
+  return entry;
 }
 
 // x => expression. Where the context expects nothing, it must be a call, whose result is lost.
@@ -794,7 +795,9 @@ export function checkFunctionName(
     f = try wrapFunction(ref m, n, f!, expected);
   } else {
     const f2 = f!;
-    try useFunction(ref m, ref f2);
+    const entry = try useFunction(ref m, ref f2);
+    entry.place = n.at;
+    entry.shown = name;
   }
   n.target = f;
   const f3 = f!;
@@ -858,7 +861,7 @@ function wrapFunction(
   m.func = f;
   m.block = 0;
   m.inTry = 0; // the literal only passes the errors on
-  call.detail = try noteCall(ref m, callee);
+  call.detail = try noteNamed(ref m, n, callee, n.value);
   m.func = outer;
   m.inTry = inTry;
   m.block = outerBlock;
@@ -1115,7 +1118,10 @@ export function settleProgram(ref m: Compiler): void throws Limit {
           read.target = parameter;
           const declared = try made(ref m, body!, S_DECLARE, 0);
           declared.target = try boxOf(ref m, ref parameter);
-          declared.first = try inBox(ref m, ref parameter, read);
+          declared.first = parameter.isCell ? read : try inBox(ref m, ref parameter, read);
+          if (parameter.isCell) { // the box is what it got
+            read.type = declared.target!.type;
+          }
           declared.next = first;
           first = declared;
         }

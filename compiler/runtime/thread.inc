@@ -18,16 +18,24 @@
 %define SH_SIZE      32
 
 %define PK_COUNT     0                  ; how many have it
-%define PK_AREA      8                  ; 1 = its objects are in what was a heap
+%define PK_KIND      8                  ; what else goes away with it:
+%define PACK_ONLY    0                  ; nothing,
+%define PACK_AREA    1                  ; what was a heap, where its objects are,
+%define PACK_CONTROL 2                  ; what a `Mutex` or a `Channel` has: see CT_...,
+%define PACK_CLOSES  3                  ; a file or a connection, in the first field of its root,
+%define PACK_FREES   4                  ; or there, an array of `alloc`. The bytes of an element are in the bits from 8 on
 %define PK_HANDLES   16                 ; the handles in it
 %define PK_START     24                 ; where its objects are: all zeros if it has none
 %define PK_END       32
-%define PK_NEXT      40                 ; while packs are freed
+%define PK_NEXT      40                 ; while packs are freed, and in the list of a `Mutex` or `Channel`
+%define PK_SEEN      40                 ; of one with handles, the last heap that counted its size: see cross
 %define PK_SIZE      48                 ; bytes of this piece
 %define PK_ROOT      56                 ; the first object
 %define PK_RAW       64                 ; of an area, what goes back to the system
 %define PK_DATA      64
-%define PK_VALUE     64                 ; and of an `Atomic`, its value
+%define PK_VALUE     64                 ; of an `Atomic`, its value, and of a `Mutex` or a `Channel`,
+%define CT_FIRST     (PK_VALUE + 16)    ; a list of packs that nobody else has
+%define CT_AREA      (PK_VALUE + 24)    ; and a heap, or 0. The rest is in std/thread.ty
 
 %define IN_PLACE     0x100000           ; an area with more than this is not copied when it is shared
 
@@ -75,6 +83,10 @@
         ENTRY   try_run
         ENTRY   thrower
         ENTRY   result
+        ENTRY   cross_here
+        ENTRY   area_change
+        ENTRY   area_keep
+        INNER_ENTRY let_go              ; entry 31
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -555,6 +567,15 @@ cross:
         jz      .link
         mov     rax, [rsi+SH_PACK]
         lock inc qword [rax+PK_COUNT]
+        test    r13d, r13d
+        jnz     .listed
+        cmp     [rax+PK_SEEN], rbx      ; a large one that this heap may keep counts for its next collection, once
+        je      .listed
+        mov     [rax+PK_SEEN], rbx
+        mov     rcx, [rax+PK_END]
+        sub     rcx, [rax+PK_START]
+        add     [rbx+HP_SINCE], rcx
+.listed:
         mov     rax, [rbp]
         mov     [rsi+SH_NEXT], rax
         mov     [rbp], rsi
@@ -647,15 +668,48 @@ drop:
         mov     [rcx+PK_NEXT], rbx
         mov     rbx, rcx
         jmp     .handle
-.free:  cmp     qword [rax+PK_AREA], 0
-        je      .spoil
+.free:  mov     rcx, [rax+PK_KIND]
+        test    rcx, rcx
+        jz      .spoil
         push    rax
-        call    area_free
+        cmp     ecx, PACK_CONTROL
+        jb      .area
+        je      .control
+        mov     rax, [rax+PK_ROOT]
+        mov     rax, [rax]
+        cmp     ecx, PACK_CLOSES
+        jne     .array
+        call    close_resource
+        jmp     .emptied
+.array: shr     rcx, 8
+        call    free
+.emptied:
+        pop     rax
+        jmp     .spoil
+.area:  call    area_free
+        pop     rax
+        jmp     .pack
+.control:
+        mov     rcx, [rax+CT_FIRST]
+.owned: test    rcx, rcx
+        jz      .heap
+        mov     rdx, [rcx+PK_NEXT]
+        mov     [rcx+PK_NEXT], rbx
+        mov     rbx, rcx
+        mov     rcx, rdx
+        jmp     .owned
+.heap:  push    rbx
+        mov     rbx, [rax+CT_AREA]
+        test    rbx, rbx
+        jz      .closed
+        call    heap_close              ; no type lets a `Mutex` lead to another, so this does not go deeper
+.closed:
+        pop     rbx
         pop     rax
         jmp     .pack
 .spoil: cmp     qword [C(C_DEBUG)], 0   ; in the debug build, who still looks at it finds no address nor number that it
         je      .pack                   ; could take for the right one
-        cmp     qword [rax+PK_START], 0 ; an `Atomic`
+        cmp     qword [rax+PK_START], 0 ; an `Atomic` or a control
         je      .pack
         lea     rdx, [rax+PK_DATA]
 .word:  cmp     rdx, [rax+PK_END]
@@ -988,6 +1042,39 @@ area_enter:
         ret
         HEAP_FAR rsi, .far, .got
 
+; #change(area): u64. What this thread makes from here on goes to that area, whose lock it has, or back to its own. Returns
+; the one before it. The time of the collections stays with the thread.
+area_change:
+        push    rbx
+        mov     rbx, rax
+        HEAP    r11, .far, .got
+        mov     rax, [r11+HP_STACK]
+        mov     [rbx+HP_STACK], rax
+        xor     ecx, ecx
+        mov     rax, [r11+HP_COUNT]
+        add     [rbx+HP_COUNT], rax
+        mov     [r11+HP_COUNT], rcx
+        mov     rax, [r11+HP_TIME]
+        add     [rbx+HP_TIME], rax
+        mov     [r11+HP_TIME], rcx
+        mov     rax, [r11+HP_LONGEST]
+        mov     [r11+HP_LONGEST], rcx
+        cmp     rax, [rbx+HP_LONGEST]
+        jbe     .set
+        mov     [rbx+HP_LONGEST], rax
+.set:   call    set_heap
+        mov     rax, r11
+        pop     rbx
+        ret
+        HEAP_FAR r11, .far, .got
+
+; #keep(object): void. It stays in the area where this thread is as long as the area does
+area_keep:
+        HEAP    r11, .far, .got
+        mov     [r11+HP_KEPT], rax
+        ret
+        HEAP_FAR r11, .far, .got
+
 ; #leave(area, failed, value): any. Back to the area that #enter returned. If it did not fail, what was made is
 ; frozen, and this is a handle whose root is the value. If it failed, nothing stays, and this is a duplicate of the value.
 area_leave:
@@ -1044,7 +1131,7 @@ area_leave:
 area_freeze:
         push    rsi
         mov     qword [r13+PK_COUNT], 1
-        mov     qword [r13+PK_AREA], 1
+        mov     qword [r13+PK_KIND], PACK_AREA
         mov     qword [r13+PK_SIZE], PK_RAW + 16
         mov     rax, [rbx+HP_SHARES]
         mov     [r13+PK_HANDLES], rax
@@ -1071,19 +1158,24 @@ area_freeze:
         pop     rsi
         jmp     heap_close.record
 
-; heap_close: what the heap rbx has goes back to the system. Nobody uses it any more.
-heap_close:
-        push    rsi
-        push    rdi
+; let_go: the heap rbx has nothing shared from here on. Changes rsi.
+let_go:
         mov     rsi, [rbx+HP_SHARES]
+        mov     qword [rbx+HP_SHARES], 0
 .handle:
         test    rsi, rsi
-        jz      .memory
+        jz      .r
         mov     rax, [rsi+SH_PACK]
         mov     rsi, [rsi+SH_NEXT]
         call    drop
         jmp     .handle
-.memory:
+.r:     ret
+
+; heap_close: what the heap rbx has goes back to the system. Nobody uses it any more.
+heap_close:
+        push    rsi
+        push    rdi
+        call    let_go
         mov     rdx, [rbx+HP_READY]
         sub     rdx, [rbx+HP_GONE]
         shl     rdx, 16

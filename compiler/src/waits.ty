@@ -1,0 +1,137 @@
+import { E_LAMBDA, FUNCTION_LITERAL } from "./defs.ty";
+import { Rejected, reject } from "./memory.ty";
+import { keepRejection } from "./recover.ty";
+import { Call, Compiler, Func } from "./shapes.ty";
+import { BORDER_LOCK } from "./thread.ty";
+
+// ================================================================ what can wait
+// A function can wait if it has #waits(), which only std writes, or if it calls one that can. While a Mutex is held
+// nothing waits, so the function given to lock reaches none of these. It makes no value of one either, because the type
+// of a value does not say it. A value of a function never gets there from outside: it does not cross.
+
+// Finds which functions can wait, and refuses them in each function given to lock or repair. Once every call is known.
+export function checkWaits(ref m: Compiler): void {
+  let needed: boolean = m.tellsWaits;
+  for (let entry = m.borders; entry !== null; entry = entry.next) {
+    needed = needed || entry.border === BORDER_LOCK;
+  }
+  if (!needed) {
+    return;
+  }
+  findWaits(ref m);
+  for (let entry = m.borders; entry !== null; entry = entry.next) {
+    if (entry.border === BORDER_LOCK && !isOfInstance(entry.func)) {
+      try {
+        try checkHeld(ref m, entry.func, entry.at);
+      } catch (e) {
+        switch (e.kind) {
+          case "Rejected":
+            keepRejection(ref m);
+            break;
+        }
+      }
+    }
+  }
+}
+
+// It was told in the generic function.
+function isOfInstance(f: Func): boolean {
+  let around: Func = f;
+  while (around.parent !== null) {
+    around = around.parent!;
+  }
+  return around.template !== null;
+}
+
+function findWaits(ref m: Compiler): void {
+  let order: u64 = 1;
+  for (let f = m.functions; f !== null; f = f.next) {
+    f.waits = f.rests ? 1 : 0;
+    f.makes = 0;
+  }
+  let changed: boolean = true;
+  while (changed) {
+    changed = false;
+    for (let f = m.functions; f !== null; f = f.next) {
+      if (f.waits !== 0 && f.makes !== 0) {
+        continue;
+      }
+      for (let call = f.calls; call !== null; call = call.next) {
+        const callee = call.func!;
+        if (f.waits === 0 && !call.holds && canWait(callee)) {
+          order++;
+          f.waits = order;
+          changed = true;
+        }
+        if (f.makes === 0 && ((call.holds && canWait(callee)) || callee.makes !== 0)) {
+          order++;
+          f.makes = order;
+          changed = true;
+        }
+      }
+    }
+  }
+}
+
+// What is not in the list of functions was not looked at: the functions of the runtime.
+function canWait(f: Func): boolean {
+  return f.waits !== 0 || f.rests;
+}
+
+// The function f runs while a Mutex is held. At is where it was given.
+function checkHeld(ref m: Compiler, f: Func, at: u64): void throws Rejected {
+  let first: Call | null = null; // the lists have the last one first
+  for (let call = f.calls; call !== null; call = call.next) {
+    if (canWait(call.func!) || call.func!.makes !== 0) {
+      first = call;
+    }
+  }
+  if (first === null) {
+    return;
+  }
+  const callee = first.func!;
+  if (first.holds && callee.kind === FUNCTION_LITERAL && callee.node!.kind === E_LAMBDA && first.place === 0) {
+    try checkHeld(ref m, callee, callee.at); // it is written here, so the call is in it
+    return;
+  }
+  const name: u64 = first.shown === 0 ? callee.name : first.shown;
+  m.path = pathFrom(callee, first.holds);
+  try reject(
+    ref m,
+    514,
+    first.place === 0 ? at : first.place,
+    m.path.length === 0
+      ? "%1n can wait, and while a `Mutex` is held nothing can: do it before or after, with what the function returns"
+      : "%1n can wait, by way of %2a, and while a `Mutex` is held nothing can: do it before or after, with what the function returns",
+    name,
+    0,
+    0,
+  );
+}
+
+// The names from this function to what waits. What std does inside is left out.
+function pathFrom(start: Func, held: boolean): u64[] {
+  const names: u64[] = [];
+  let f: Func = start;
+  let making: boolean = f.waits === 0 && !held;
+  while (!f.library && !f.rests) {
+    let next: Call | null = null;
+    for (let call = f.calls; call !== null; call = call.next) {
+      const callee = call.func!;
+      const waits: boolean = canWait(callee) && (callee.rests || f.makes > callee.waits || f.waits > callee.waits);
+      if (making ? (call.holds && waits) || (callee.makes !== 0 && callee.makes < f.makes)
+        : !call.holds && canWait(callee) && (callee.rests || callee.waits < f.waits)) {
+        next = call;
+      }
+    }
+    if (next === null) {
+      break;
+    }
+    making = making && !next.holds;
+    f = next.func!;
+    if (f.parent === null) {
+      names.push(next.shown === 0 ? f.name : next.shown);
+    }
+  }
+  return names;
+}

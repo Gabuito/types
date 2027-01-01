@@ -1169,6 +1169,13 @@ function sayArgument(
       }
     }
     say(ref m, ref r, "`");
+  } else if (kind === 97) { // a, the names of functions that lead to one another
+    say(ref m, ref r, "`");
+    for (let i: usize = 0; i < m.path.length; i++) {
+      say(ref m, ref r, i === 0 ? "" : " → ");
+      sayPlain(ref m, ref r, s, m.path[i], json);
+    }
+    say(ref m, ref r, "`");
   } else if (kind === 101) { // e
     sayErrors(ref m, ref r, s, value, json);
   } else if (kind === 117) { // u

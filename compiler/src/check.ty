@@ -15,6 +15,7 @@ import {
   threadCall,
   threadType,
 } from "./thread.ty";
+import { checkWaits } from "./waits.ty";
 import { declaredAfter, mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkRoom, checkWalk } from "./collections.ty";
@@ -348,6 +349,7 @@ import {
   madeNumber,
   moved,
   noteCall,
+  noteNamed,
   predefined,
 } from "./members.ty";
 import {
@@ -703,6 +705,7 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   }
   checkDemands(ref m);
   checkBorders(ref m);
+  checkWaits(ref m);
   if (m.testing) {
     findStart(ref m);
   }
@@ -2121,7 +2124,7 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   if (kind !== SY_LOCAL) {
     try rejectNode(ref m, 302, place, "%1n is not a variable", 0, 0);
   }
-  if (symbol!.marked && !isStored(symbol!.type)) { // it would only change what the name means here
+  if (symbol!.marked && !isStored(symbol!.type) && !symbol!.isCell) { // it would only change what the name means here
     if (n.op === NONE) { // an error in the value is told first, as in any other assignment
       const given = n.second!;
       try checkAs(ref m, ref given, symbol!.type);
@@ -3997,7 +4000,7 @@ export function checkUserCall(
     try rejectNode(ref m, 302, call, "%1n is not generic, so it takes no types", 0, 0);
   }
   call.target = callee;
-  call.detail = try noteCall(ref m, callee);
+  call.detail = try noteNamed(ref m, call, callee, name);
   const list = call.first;
   try checkArguments(ref m, call, callee, ref list, name);
   if (name === W_WRITE_OUTPUT && callee.at === 0 && list!.first!.type === TY_STRING) {

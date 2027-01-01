@@ -17,6 +17,7 @@ export function elapsed(): u64 uses time.read {
 
 // Waits for so many milliseconds, or a little more.
 export function sleep(ms: u32): void uses time.sleep {
+  #waits();
   pause(ms);
 }
 

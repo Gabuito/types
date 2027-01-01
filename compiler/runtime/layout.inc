@@ -22,7 +22,7 @@
 ; library, and then they are the thread variables of the executable, which end where fs points. The first
 ; word there is its own address.
 %define TH_SIZE      0xe0
-%define HP_SIZE      0x580
+%define HP_SIZE      0x590
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
                                         ; ArbitraryUserPointer of the thread: one instruction, and not a search for the

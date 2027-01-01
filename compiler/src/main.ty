@@ -92,11 +92,14 @@ import {
   TY_VALUE,
   TY_VOID,
   USES_ARGS,
+  USES_COLLECT,
   USES_CONNECT,
+  USES_CORES,
   USES_ENV,
   USES_ERR,
   USES_IN,
   USES_LISTEN,
+  USES_MEMORY,
   USES_OUT,
   USES_PASSED,
   USES_RANDOM,
@@ -104,8 +107,7 @@ import {
   USES_RUN,
   USES_SLEEP,
   USES_SSE42,
-  USES_COLLECT,
-  USES_MEMORY,
+  USES_START,
   USES_TIME,
   USES_WRITE,
   WORDS,
@@ -472,7 +474,7 @@ function sayFunctionType(
   sayType(ref m, ref r, s, result, json);
   let between: boolean = false;
   let last: u64 = 0;
-  const errors: u64 = f.throwsMask;
+  const errors: u64 = f.throwsMask & ~m.hidden;
   while (true) {
     const next: u64 = nextError(m, s, errors, last);
     if (next === 0) {
@@ -691,6 +693,15 @@ function errorTitle(code: u64): string {
   }
   if (code === 322) {
     return "not_copyable";
+  }
+  if (code === 323) {
+    return "cannot_cross";
+  }
+  if (code === 324) {
+    return "missing_copy";
+  }
+  if (code === 515) {
+    return "task_escapes";
   }
   if (code === 420) {
     return "unclosed_file";
@@ -992,8 +1003,8 @@ function sayErrors(
 
 // In alphabetical order.
 export const EFFECTS: string =
-  "cpu.sse42 fs.read fs.write io.err io.in io.out memory.collect memory.read net.connect net.listen os.args os.env process.run random.read time.read time.sleep ";
-export const EFFECT_COUNT: u64 = 16;
+  "cpu.sse42 fs.read fs.write io.err io.in io.out memory.collect memory.read net.connect net.listen os.args os.env process.run random.read thread.read thread.start time.read time.sleep ";
+export const EFFECT_COUNT: u64 = 18;
 
 export function effectAt(order: u64): u64 {
   if (order === 0) {
@@ -1038,7 +1049,13 @@ export function effectAt(order: u64): u64 {
   if (order === 13) {
     return USES_RANDOM;
   }
-  return order === 14 ? USES_TIME : USES_SLEEP;
+  if (order === 14) {
+    return USES_CORES;
+  }
+  if (order === 15) {
+    return USES_START;
+  }
+  return order === 16 ? USES_TIME : USES_SLEEP;
 }
 
 function sayEffects(ref m: Compiler, r: ref u8[], effects: u64): void {
@@ -1789,7 +1806,9 @@ function sayPassed(
   json: boolean,
   errors: boolean,
 ): void {
-  let found: boolean = errors ? (f.throwsMask & ~PASSED) !== 0 : (f.usesMask & ~USES_PASSED) !== 0;
+  let found: boolean = errors
+    ? (f.throwsMask & ~m.hidden & ~PASSED) !== 0
+    : (f.usesMask & ~USES_PASSED) !== 0;
   const word: string = errors ? " throws " : " uses ";
   const comma: string = errors ? " | " : ", ";
   let root: Func | null = f;
@@ -1818,7 +1837,7 @@ function sayPassed(
 // Where the type of the result starts, if it is a function type that needs parentheses: without
 // them, the errors and effects of the function would be of that type. Otherwise, 0.
 function bareResult(m: Compiler, f: Func): u64 {
-  const effects: boolean = f.throwsMask !== 0 || f.usesMask !== 0 || f.passes !== 0;
+  const effects: boolean = (f.throwsMask & ~m.hidden) !== 0 || f.usesMask !== 0 || f.passes !== 0;
   return !effects || f.hasThrows || f.hasUses ? 0 : resultInside(m, f);
 }
 
@@ -1860,7 +1879,7 @@ function sayKnown(
   errors: boolean,
 ): void {
   if (errors) {
-    sayThrows(ref m, ref r, s, names, f.throwsMask, false);
+    sayThrows(ref m, ref r, s, names, f.throwsMask & ~m.hidden, false);
   } else {
     sayUses(ref m, ref r, f.usesMask, false);
   }
@@ -1873,7 +1892,7 @@ function sayUnknown(ref m: Compiler, r: ref u8[], f: Func, errors: boolean): voi
   const declared: boolean = errors ? f.hasThrows : f.hasUses;
   if (f.vague || (isDoubtful(m, f) && !declared)) {
     const some: boolean = errors
-      ? f.throwsMask !== 0 || (f.passes & PASSES_ERRORS) !== 0
+      ? (f.throwsMask & ~m.hidden) !== 0 || (f.passes & PASSES_ERRORS) !== 0
       : f.usesMask !== 0 || (f.passes & PASSES_EFFECTS) !== 0;
     say(ref m, ref r, some ? errors ? " | " : ", " : errors ? " throws " : " uses ");
     say(ref m, ref r, "unknown");
@@ -1928,7 +1947,7 @@ function sayDeduced(
   f: Func,
 ): void {
   say(ref m, ref r, "\"throws\":[");
-  const errors: u64 = f.throwsMask;
+  const errors: u64 = f.throwsMask & ~m.hidden;
   sayThrows(ref m, ref r, s, names, errors, true);
   sayPassed(ref m, ref r, s, f, true, true);
   say(ref m, ref r, "],\"uses\":[");
@@ -2243,6 +2262,9 @@ export function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOf
     const end: usize = start + file.source.length;
     putText(ref s, u64(to), file.path);
     putText(ref s, u64(start), file.source);
+    if (file.isStandard && file.path === "std/thread") {
+      m.threadModule = u64(m.modules.length);
+    }
     m.modules.push(
       blankModule(
         u64(to),

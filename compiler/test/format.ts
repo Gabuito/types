@@ -278,6 +278,7 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
     all.fill(0, 0, constants);
     all.fill(0, constants + 0xc40, constants + 0xc44);
     all.fill(0, constants + 0xc10, constants + 0xc14);
+    all.fill(0, constants + 0xc88, constants + 0xc8c); // o tamanho da imagem, que tem a lista
   }
   let done = 0;
   for (let i = 0; i < a.length; i++) {

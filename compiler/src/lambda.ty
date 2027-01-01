@@ -1,4 +1,16 @@
 import {
+  BORDER_SPAWN,
+  beginTaken,
+  checkApplied,
+  checkBorder,
+  giveAway,
+  givenBy,
+  insideOf,
+  refuseReturned,
+  returnsOwned,
+  takeOwned,
+} from "./thread.ty";
+import {
   checkArguments,
   checkExpression,
   checkList,
@@ -330,6 +342,9 @@ export function capture(
     return;
   }
   const type: u64 = symbol.type;
+  for (let inner: Func | null = f; inner !== owner; inner = inner!.parent) {
+    try checkBorder(ref m, inner!, n, symbol, altered);
+  }
   if (isLinear(type) || (symbol.marked && isStored(type))) {
     relate(ref m, symbol);
     try rejectNode(
@@ -344,29 +359,40 @@ export function capture(
     );
   }
   while (f !== owner) {
-    let entry: Capture | null = captureOf(m, f!, symbol);
-    if (entry === null) {
-      entry = blankCapture();
-      entry.next = f!.captures;
-      entry.symbol = symbol;
-      f!.captures = entry;
-    }
-    entry.altered = entry.altered || altered;
-    if (f!.self === null) {
-      const self = blankSymbol();
-      self.reg = NONE;
-      self.type = TY_STRING; // any type of reference
-      self.owner = f;
-      self.next = f!.symbols;
-      f!.symbols = self;
-      f!.self = self;
-    }
-    f!.self!.weight += m.weight;
-    f = f!.parent;
+    const f2 = f!;
+    enterCapture(ref m, ref f2, symbol, altered);
+    f = f2.parent;
   }
 }
 
-function captureOf(m: Compiler, f: Func, symbol: Symbol | null): Capture | null {
+export function enterCapture(
+  ref m: Compiler,
+  ref f: Func,
+  symbol: Symbol,
+  altered: boolean,
+): Capture {
+  let entry: Capture | null = captureOf(m, f, symbol);
+  if (entry === null) {
+    entry = blankCapture();
+    entry.next = f.captures;
+    entry.symbol = symbol;
+    f.captures = entry;
+  }
+  entry.altered = entry.altered || altered;
+  if (f.self === null) {
+    const self = blankSymbol();
+    self.reg = NONE;
+    self.type = TY_STRING; // any type of reference
+    self.owner = f;
+    self.next = f.symbols;
+    f.symbols = self;
+    f.self = self;
+  }
+  f.self!.weight += m.weight;
+  return entry;
+}
+
+export function captureOf(m: Compiler, f: Func, symbol: Symbol | null): Capture | null {
   let entry: Capture | null = f.captures;
   while (entry !== null && entry.symbol !== symbol) {
     entry = entry.next;
@@ -473,7 +499,7 @@ function takeParameters(
   }
 }
 
-function addParameter(
+export function addParameter(
   ref m: Compiler,
   ref f: Func,
   name: u64,
@@ -531,6 +557,9 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
     openName(ref m, ref parameter);
     try giveFact(ref m, ref parameter);
   }
+  if (f.border === BORDER_SPAWN && f.body !== null) {
+    try takeOwned(ref m, ref f, f.body!);
+  }
   if (f.short) {
     try checkShort(ref m, ref f);
   } else {
@@ -542,6 +571,9 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
     if (f.result === NONE) { // no return with a value
       f.result = TY_VOID;
     }
+  }
+  if (f.takes !== null) {
+    try beginTaken(ref m, ref f);
   }
   closeNames(ref m, scope);
   const whole = f.body;
@@ -637,6 +669,10 @@ function checkShort(ref m: Compiler, ref f: Func): void throws Rejected | Limit 
     m.statement = value;
     const type: u64 = try checkExpression(ref m, ref value, context);
     try deduceResult(ref m, value, type);
+    try refuseReturned(ref m, value, type);
+    if (m.func!.owns !== 0) {
+      try giveAway(ref m, ref value);
+    }
     if (type === TY_VOID) {
       statement.kind = S_EXPRESSION;
     }
@@ -653,6 +689,9 @@ export function defaultType(m: Compiler, f: Func, value: Node): u64 {
 
 // The type of the first value that a literal returns is that of its result.
 export function deduceResult(ref m: Compiler, value: Node | null, type: u64): void throws Rejected {
+  if (try returnsOwned(ref m, value!, type)) {
+    return;
+  }
   if (isLinear(type) || type === TY_EXIT) {
     try unexpected(ref m, value, type, "a function kept as a value cannot return %1t");
   }
@@ -837,6 +876,7 @@ export function checkApply(
     try unexpected(ref m, a, type, "found %1t, which is not a function");
   }
   const f = functionOf(m, type)!;
+  try checkApplied(ref m, n);
   n.kind = E_APPLY;
   n.target = f;
   n.detail = try noteCall(ref m, f);
@@ -1156,7 +1196,7 @@ function closureType(ref m: Compiler, ref f: Func): u64 throws Limit {
         const box = (try boxOf(ref m, ref symbol))!;
         field.type = box.type;
       } else {
-        field.type = symbol.type;
+        field.type = entry.taken !== null ? insideOf(m, symbol.type) : symbol.type;
       }
       entry.field = field;
       last!.next = field;
@@ -1484,9 +1524,14 @@ function settleLambda(ref m: Compiler, ref n: Node): void throws Limit {
     const symbol = entry.symbol;
     field = entry.field;
     const held: u64 = field!.type;
-    const value = try made(ref m, n, E_NAME, held);
+    let value = try made(ref m, n, E_NAME, held);
     value.target = symbol;
-    try settleName(ref m, ref value, true);
+    if (entry.taken !== null) {
+      value.type = symbol!.type;
+      value = try givenBy(ref m, value);
+    } else {
+      try settleName(ref m, ref value, true);
+    }
     const part = try made(ref m, n, S_FIELD, 0);
     part.first = value;
     part.target = field;

@@ -36,6 +36,33 @@ os_pages:
         pop     rbp
         ret
 
+%if WINDOWS
+; os_room: addresses for rax bytes, of which the first rdx are usable. Returns 0 if it cannot. The others become so
+; with os_commit.again.
+os_room:
+        push    rbp
+        mov     rbp, rsp
+        push    rsi
+        push    rdi
+        and     rsp, -16
+        sub     rsp, 32
+        mov     rsi, rdx
+        xor     ecx, ecx
+        mov     rdx, rax
+        mov     r8d, 0x2000             ; MEM_RESERVE
+        mov     r9d, 4                  ; PAGE_READWRITE
+        SYSTEM  VirtualAlloc
+        test    rax, rax
+        jz      .r
+        mov     rdx, rsi
+        call    os_commit.again
+.r:     lea     rsp, [rbp-16]
+        pop     rdi
+        pop     rsi
+        pop     rbp
+        ret
+%endif
+
 ; os_unpages: rax = address, rdx = size
 os_unpages:
         push    rbp
@@ -295,8 +322,12 @@ s_first_file:  db "/memory.limit_in_bytes", 0
 
 alloc:                                  ; rax = how many, rcx = the size of each
         push    rbx
-        inc     qword [D(D_COUNT)]
-        mov     rdx, [D(D_COUNT)]
+        mov     edx, 1
+        cmp     byte [D(D_THREADED)], 0
+        jne     .counts
+        add     rdx, [D(D_COUNT)]
+        mov     [D(D_COUNT)], rdx
+.number:
         cmp     rdx, [D(D_FAILAT)]
         je      .fail
         mov     rdx, rax
@@ -306,7 +337,7 @@ alloc:                                  ; rax = how many, rcx = the size of each
         mul     rcx
         mov     r9, rax                 ; bytes of elements
         add     rax, OBJ_DATA
-        cmp     rax, SMALL_MAX
+.sized: cmp     rax, SMALL_MAX          ; block_take comes here, with r8 = -1
         ja      .large
 
         call    size_class
@@ -315,14 +346,21 @@ alloc:                                  ; rax = how many, rcx = the size of each
         THREAD  rbx
         mov     rax, [rbx+rcx*8+TH_FREE]
         test    rax, rax
-        jz      .carve
-        mov     rdx, [rax]
+        jz      .shared
+.got:   mov     rdx, [rax]
         mov     [rbx+rcx*8+TH_FREE], rdx
 .zero:  mov     qword [rax+r11-8], 0    ; a reused block has old contents
         mov     qword [rax+r11-16], 0
         sub     r11, 16
         jnz     .zero
         jmp     .done
+.shared:
+        cmp     byte [D(D_THREADED)], 0
+        je      .carve
+        lea     rdx, [D(D_COMMON)]      ; all that are there, so nobody else has them
+        xchg    rax, [rdx+rcx*8]
+        test    rax, rax
+        jnz     .got
 .carve: mov     rax, [rbx+TH_CHUNK]
         lea     rdx, [rax+r11]
         cmp     rdx, [rbx+TH_CHUNKEND]
@@ -353,7 +391,11 @@ alloc:                                  ; rax = how many, rcx = the size of each
         pop     r8
         test    rax, rax
         jz      .fail
-.done:  mov     [rax+OBJ_LEN], r8
+.done:  test    r8, r8
+        js      .r
+        mov     [rax+OBJ_LEN], r8
+        cmp     byte [D(D_THREADED)], 0
+        jne     .many
         add     r9, [D(D_LIVE)]
         mov     [D(D_LIVE)], r9
         cmp     r9, [D(D_PEAK)]
@@ -361,9 +403,26 @@ alloc:                                  ; rax = how many, rcx = the size of each
         mov     [D(D_PEAK)], r9
 .r:     pop     rbx
         ret
+.many:  mov     r8, rax
+        mov     rdx, r9
+        lock xadd [D(D_LIVE)], rdx
+        add     r9, rdx
+        mov     rax, [D(D_PEAK)]
+.peak:  cmp     r9, rax
+        jbe     .counted
+        lock cmpxchg [D(D_PEAK)], r9
+        jne     .peak
+.counted:
+        mov     rax, r8
+        pop     rbx
+        ret
 .fail:  xor     eax, eax
         pop     rbx
         ret
+.counts:
+        lock xadd [D(D_COUNT)], rdx
+        inc     rdx
+        jmp     .number
 
 ; own_pages: like os_pages, for alloc. If there is no room, what the heap of this thread does not use any
 ; more goes back to the system first.
@@ -406,16 +465,29 @@ free:
         mov     r8, rax
         mov     rax, [r8+OBJ_LEN]
         mul     rcx
+        cmp     byte [D(D_THREADED)], 0
+        jne     .many
         sub     [D(D_LIVE)], rax
-        add     rax, OBJ_DATA
-        cmp     rax, SMALL_MAX
+.taken: add     rax, OBJ_DATA
+.sized: cmp     rax, SMALL_MAX          ; block_give comes here
         ja      .large
         call    size_class
+        cmp     byte [D(D_THREADED)], 0
+        jne     .common
         THREAD  r10
         mov     rdx, [r10+rcx*8+TH_FREE]
         mov     [r8], rdx
         mov     [r10+rcx*8+TH_FREE], r8
 .r:     ret
+.many:  lock sub [D(D_LIVE)], rax
+        jmp     .taken
+.common:
+        lea     r10, [D(D_COMMON)]
+        mov     rax, [r10+rcx*8]
+.try:   mov     [r8], rax
+        lock cmpxchg [r10+rcx*8], r8
+        jne     .try
+        ret
 .large: lea     rdx, [rax+4095]
         and     rdx, -4096
         lock sub [D(D_HELD)], rdx

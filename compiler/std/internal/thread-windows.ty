@@ -1,0 +1,157 @@
+// What std/thread asks to Windows. thread-linux.ty has the same functions.
+import { addressOf, NOTHING, put32, word16, word32, word64, zeros } from "std/internal/bytes";
+
+// Places in the list of src/image.ty.
+const JOB_INFORMATION: u64 = 54; // QueryInformationJobObject
+const WAIT: u64 = 82; // WaitOnAddress
+const WAKE_ONE: u64 = 83; // WakeByAddressSingle
+const WAKE_ALL: u64 = 84; // WakeByAddressAll
+const GET_PRIORITY: u64 = 85; // GetThreadPriority
+const SET_PRIORITY: u64 = 86; // SetThreadPriority
+const SET_CORES: u64 = 87; // SetThreadAffinityMask
+const GET_CORES: u64 = 88; // GetProcessAffinityMask
+const CACHES: u64 = 89; // GetLogicalProcessorInformationEx
+
+const THIS_PROCESS: u64 = 0xffffffffffffffff;
+const THIS_THREAD: u64 = 0xfffffffffffffffe;
+const FOREVER: u64 = 0xffffffff;
+const MOST_CORES: u32 = 64; // those of the group of processors where the process started
+
+// This thread stops while the number of 32 bits at the address is still this one, or until that many nanoseconds passed.
+export function waitWhile(address: u64, value: u64, time: u64): void uses memory.raw {
+  const same = zeros(8);
+  put32(ref same, 0, value);
+  const limit = time === NOTHING ? FOREVER : Math.min(time / 1_000_000 + 1, FOREVER - 1);
+  // The system reads a number that is there while somebody can wait for it, and an array that is alive.
+  raw {
+    #call(#imported(WAIT), address, addressOf(same), 4, limit, 0, 0);
+  }
+}
+
+// Threads that wait for a change there look at it again.
+export function wake(address: u64, all: boolean): void uses memory.raw {
+  // The system uses only the address.
+  raw {
+    if (all) {
+      #call(#imported(WAKE_ALL), address, 0, 0, 0, 0, 0);
+    } else {
+      #call(#imported(WAKE_ONE), address, 0, 0, 0, 0, 0);
+    }
+  }
+}
+
+interface Masks {
+  readonly process: u64;
+  readonly system: u64;
+}
+
+function masks(): Masks uses memory.raw {
+  const found = zeros(16);
+  // The system writes to an array that is alive, with the size that it expects.
+  raw {
+    #call(#imported(GET_CORES), THIS_PROCESS, addressOf(found), addressOf(found) + 8, 0, 0, 0);
+  }
+  return { process: word64(found, 0), system: word64(found, 8) };
+}
+
+function coresIn(mask: u64): u32[] {
+  const cores: u32[] = [];
+  for (let i: u32 = 0; i < MOST_CORES; i++) {
+    if ((mask >> u64(i) & 1) !== 0) {
+      cores.push(i);
+    }
+  }
+  return cores;
+}
+
+// The cores where this process can run.
+export function coresHere(): u32[] {
+  return coresIn(masks().process);
+}
+
+// This thread only runs in these cores from here on.
+export function stayIn(cores: readonly u32[]): boolean uses memory.raw {
+  let mask: u64 = 0;
+  for (const core of cores) {
+    if (core >= MOST_CORES) {
+      return false;
+    }
+    mask = mask | 1 << u64(core);
+  }
+  // The system gets only numbers, and writes nothing in the memory of the program.
+  raw {
+    return #call(#imported(SET_CORES), THIS_THREAD, mask, 0, 0, 0, 0) !== 0;
+  }
+}
+
+// What the system gives to this thread before others. The higher the number is, the more it runs.
+export function priorityHere(): i64 uses memory.raw {
+  // The system gets only numbers, and writes nothing in the memory of the program.
+  raw {
+    return i64(wrap<i32>(#call(#imported(GET_PRIORITY), THIS_THREAD, 0, 0, 0, 0, 0)));
+  }
+}
+
+// This thread runs after the others, or before them, from here on.
+export function setPriority(level: i64): boolean uses memory.raw {
+  // The system gets only numbers, and writes nothing in the memory of the program.
+  raw {
+    return (#call(#imported(SET_PRIORITY), THIS_THREAD, wrap<u64>(level), 0, 0, 0, 0) & 0xffffffff) !== 0;
+  }
+}
+
+// The number for a priority below or above this one.
+export function levelOf(isLow: boolean, now: i64): i64 {
+  return isLow ? Math.max(now - 1, -2) : Math.min(now + 1, 2);
+}
+
+// How many cores the limits of the job, or container, let the process use at the same time, or null.
+export function coreLimit(): u32 | null uses memory.raw {
+  const found = zeros(8); // JOBOBJECT_CPU_RATE_CONTROL_INFORMATION
+  // The system writes to an array that is alive, with the size that it gets.
+  raw {
+    if ((#call(#imported(JOB_INFORMATION), 0, 15, addressOf(found), 8, 0, 0) & 0xffffffff) === 0) {
+      return null;
+    }
+  }
+  const how = word32(found, 0);
+  if ((how & 1) === 0 || (how & 0x14) === 0) { // not in use, or not a limit
+    return null;
+  }
+  const rate = (how & 0x10) !== 0 ? word16(found, 6) : word32(found, 4); // of 10000, for all of the cores
+  const all = u64(coresIn(masks().system).length);
+  return Math.max(1, u32((all * rate + 9999) / 10000));
+}
+
+export interface Group {
+  readonly cores: u32[];
+  readonly bytes: u64;
+}
+
+const ONLY_CACHES: u64 = 2; // RelationCache
+
+// The cores that share the largest cache with this one, and the bytes of that cache.
+export function groupOf(core: u32): Group | null uses memory.raw {
+  const size = zeros(8);
+  // The system writes to an array that is alive, with the size that it expects.
+  raw {
+    #call(#imported(CACHES), ONLY_CACHES, 0, addressOf(size), 0, 0, 0);
+  }
+  const all = zeros(usize(word32(size, 0)));
+  if (all.length === 0) {
+    return null;
+  }
+  // The same, with the size that it asked for.
+  raw {
+    if ((#call(#imported(CACHES), ONLY_CACHES, addressOf(all), addressOf(size), 0, 0, 0) & 0xffffffff) === 0) {
+      return null;
+    }
+  }
+  for (let at: usize = 0; at + 56 <= all.length; at += usize(Math.max(8, word32(all, at + 4)))) {
+    const mask = word64(all, at + 40);
+    if (all[at + 8] === 3 && word16(all, at + 48) === 0 && core < MOST_CORES && (mask >> u64(core) & 1) !== 0) {
+      return { cores: coresIn(mask), bytes: word32(all, at + 12) };
+    }
+  }
+  return null;
+}

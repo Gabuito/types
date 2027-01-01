@@ -132,13 +132,19 @@ function passagesAbout(about: string): string {
 }
 
 // The first comment of the module, and each declaration that it exports with what is written above
-// it. Of a function there is only the signature.
+// it. Of a function there is only the signature. Where who uses it writes another thing than what is
+// declared, as with a method, lines that start with //: say that, and are what there is.
 function guideOf(name: string, lines: string[]): string {
   const parts: string[] = [`# ${name}`];
   let notes: string[] = [];
+  let used: string[] = [];
   let isFirst: boolean = true;
   for (let i: usize = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (line.startsWith("//: ")) {
+      used.push(line.slice(4));
+      continue;
+    }
     if (line.startsWith("//")) {
       notes.push(line.slice(2).trim());
       continue;
@@ -148,19 +154,21 @@ function guideOf(name: string, lines: string[]): string {
       notes = [];
       isFirst = false;
     }
-    if (line.startsWith("export ")) {
+    if (line.startsWith("export ") && !line.split(" ")[2].startsWith("#")) {
       const last: usize = line.startsWith("export function ") ? i : endOfDeclaration(lines, i);
       const methods = line.startsWith("export interface ")
         ? methodsOf(line.slice(17).split(" ")[0], lines)
         : [];
       const written = lines.slice(i, last + 1).join("\n").slice(7);
-      const code = methods.length > 0 ? `${line.slice(7)}\n${methods.join("\n")}\n}`
+      const code = used.length > 0 ? used.join("\n")
+        : methods.length > 0 ? `${line.slice(7)}\n${methods.join("\n")}\n}`
         : last === i && written.endsWith(" {") ? `${written.slice(0, written.length - 2)};`
         : written;
       parts.push(notes.length === 0 ? code : `// ${notes.join(" ")}\n${code}`);
       i = last;
     }
     notes = [];
+    used = [];
   }
   // What the module does without checks is for `types audit`: a program does not declare it.
   return parts.join("\n\n").replaceAll(", memory.raw", "").replaceAll(" uses memory.raw", "");
@@ -174,7 +182,7 @@ function endOfDeclaration(lines: string[], first: usize): usize {
     }
     return last;
   }
-  while (!lines[last].endsWith(";") || lines[last].startsWith("    ")) {
+  while (!(lines[last].endsWith(";") || lines[last].endsWith("{}")) || lines[last].startsWith("    ")) {
     last++;
   }
   return last;

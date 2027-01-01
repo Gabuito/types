@@ -1,3 +1,18 @@
+import {
+  BORDER_SPAWN,
+  canJoin,
+  checkBorders,
+  checkContents,
+  checkLeaving,
+  checkThreadCall,
+  endsBody,
+  giveAway,
+  insideOf,
+  isOfScope,
+  refuseReturned,
+  tellTasks,
+  threadCall,
+} from "./thread.ty";
 import { declaredAfter, mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkRoom, checkWalk } from "./collections.ty";
@@ -93,6 +108,7 @@ import {
   FLOW_DECLARE,
   FLOW_EACH,
   FUNCTION_LITERAL,
+  FUNCTION_TYPE,
   KW_CONST,
   KW_LET,
   KW_READONLY,
@@ -107,7 +123,9 @@ import {
   L_CALL,
   L_CALL_LONG,
   L_COPY,
+  L_ENDED,
   L_FROM_BITS,
+  L_GIVEN,
   L_HASH,
   L_IMPORTED,
   L_INSIDE,
@@ -308,8 +326,10 @@ import { tellNumber, tellOutput } from "./leaving.ty";
 import { singleOf } from "./lexer.ty";
 import { MAX_MESSAGE } from "./main.ty";
 import {
+  addArgument,
   asBits,
   asText,
+  becomeCall,
   checkArray,
   checkField,
   checkFilled,
@@ -631,6 +651,9 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
       }
     }
   }
+  if (m.threadModule !== 0) {
+    m.hidden = 1 << globalSymbol(m, m.modules[m.threadModule].names.get(L_ENDED)!)!.error;
+  }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     try numberPassing(ref m, f);
     checkSignature(ref m, ref f);
@@ -644,6 +667,9 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   }
   m.complete = 1;
   m.func = null;
+  if (m.threadModule !== 0) {
+    checkContents(ref m);
+  }
   try {
     try checkMain(ref m);
   } catch (e) {
@@ -673,6 +699,7 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
     }
   }
   checkDemands(ref m);
+  checkBorders(ref m);
   if (m.testing) {
     findStart(ref m);
   }
@@ -837,7 +864,13 @@ export function raiseEffects(ref m: Compiler): boolean {
         f.passes = passed;
         changed = true;
       }
-      const raised: u64 = f.throwsMask | errorsOf(m, call);
+      const errors: u64 = errorsOf(m, call);
+      const hidden: u64 = f.throwsMask | errors & m.hidden; // no `catch` nor `throws` stops it
+      if (hidden !== f.throwsMask) {
+        f.throwsMask = hidden;
+        changed = true;
+      }
+      const raised: u64 = f.throwsMask | errors;
       const thrown: u64 = f.passes | passes & PASSES_ERRORS;
       if (call.caught === 0 && !f.hasThrows && (raised !== f.throwsMask || thrown !== f.passes)) {
         f.throwsMask = raised;
@@ -852,6 +885,11 @@ export function raiseEffects(ref m: Compiler): boolean {
 // The errors that a call can throw. Those that a generic function only passes on are of the
 // functions given to the parameters that cite the same type parameter.
 export function errorsOf(m: Compiler, call: Call): u64 {
+  const errors: u64 = allErrorsOf(m, call);
+  return (errors & m.hidden) !== 0 && endsBody(m, call.func!.name) ? errors & ~m.hidden : errors;
+}
+
+function allErrorsOf(m: Compiler, call: Call): u64 {
   const source = sourceOf(m, call)!;
   const mine: u64 = source.throwsMask;
   if ((mine & PASSED) === 0 || !call.maps) {
@@ -980,6 +1018,15 @@ function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
   }
   if (sameName(m, errors, errors) !== 0) {
     try checkListed(ref m, f);
+  }
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const told = parameter.tells;
+    if (told !== null) {
+      checkSignature(ref m, ref told);
+    }
+    if (f.kind === FUNCTION_TYPE && m.hidden !== 0 && canJoin(m, parameter.type)) { // it can wait for a task
+      errors = errors | m.hidden;
+    }
   }
   f.throwsDeclared = errors;
   f.throwsMask = errors;
@@ -1620,6 +1667,9 @@ export function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected
       }
     }
   }
+  if (n.flag === 0 && isOfScope(m, type)) {
+    try rejectNode(ref m, 302, n, "%1n is %2t, so it must be declared with `const`", type, 0);
+  }
   const name: u64 = n.value;
   const mark = m.scopeMark;
   const other = name === 0 ? null : m.names[name].local;
@@ -1644,6 +1694,17 @@ export function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected
 }
 
 export function checkReturn(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  try checkReturned(ref m, ref n);
+  if (n.first !== null) {
+    try refuseReturned(ref m, n.first!, m.func!.result);
+  }
+  if (m.func!.border === BORDER_SPAWN && n.first !== null) {
+    const value = n.first!;
+    try checkLeaving(ref m, ref value);
+  }
+}
+
+function checkReturned(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const f = m.func!;
   const type: u64 = f.result;
   const value = n.first;
@@ -1658,6 +1719,14 @@ export function checkReturn(ref m: Compiler, ref n: Node): void throws Rejected 
       try unexpected(ref m, value, found, "found %1t, expected a value");
     }
     try deduceResult(ref m, value, found);
+    if (f.owns !== 0) {
+      try giveAway(ref m, ref value);
+    }
+    return;
+  }
+  if (value !== null && f.owns !== 0) {
+    try checkAs(ref m, ref value, f.owns);
+    try giveAway(ref m, ref value);
     return;
   }
   if (value === null) {
@@ -3691,6 +3760,9 @@ function checkInside(ref m: Compiler, ref call: Node): u64 throws Rejected | Lim
   const argument = (try oneArgument(ref m, call))!;
   const type: u64 = try checkExpression(ref m, ref argument, 0);
   m.managed = true;
+  if (call.value === L_OWNED && call.extra !== 0) { // see thread.ty
+    return call.extra;
+  }
   if (call.value === L_OWNED) {
     return TY_OWN | resourceNamed(m, typeRecord(m, type).name);
   }
@@ -3743,6 +3815,12 @@ export function checkUserCall(
   if (name === L_HASH) {
     return try checkHash(ref m, ref call);
   }
+  if (name === L_GIVEN) {
+    const argument = (try oneArgument(ref m, call))!;
+    const type: u64 = try checkExpression(ref m, ref argument, 0);
+    m.managed = true;
+    return isLinear(type) ? insideOf(m, type) : wanted;
+  }
   if (name === L_INSIDE || name === L_OWNED) {
     return try checkInside(ref m, ref call);
   }
@@ -3791,6 +3869,26 @@ export function checkUserCall(
       0,
       0,
     );
+  }
+  if (name === L_PEEK && wanted !== 0 && call.first!.next === null) { // #peek(address), in a generic: the type is the one that the place wants
+    const address = call.first!.first!;
+    try checkAs(ref m, ref address, TY_U64);
+    try becomeCall(ref m, ref call, L_PEEK);
+    const bits: u64 = wanted === TY_F64 ? TY_U64 : wanted === TY_F32 ? TY_U32 : wanted;
+    const kind = try madeNumber(ref m, call, bits, TY_U64);
+    try addArgument(ref m, ref call, ref kind);
+    call.type = bits;
+    if (bits !== wanted) {
+      const value = try moved(ref m, ref call);
+      const link = try made(ref m, value, S_EXPRESSION, 0);
+      link.first = value;
+      call.kind = E_CALL;
+      call.value = L_FROM_BITS;
+      call.first = link;
+      call.note = wanted === TY_F32 ? TY_F32 : 0;
+      return try checkCall(ref m, ref call, 0);
+    }
+    return wanted;
   }
   const known: u64 = try predefined(ref m, call);
   if (known !== 0) {
@@ -3868,6 +3966,12 @@ export function checkUserCall(
   }
   const callee = symbol!.func!;
   mention(ref m, call.at, false);
+  const special: u64 = callee.parameters === null || m.func!.library
+    ? 0
+    : threadCall(m, callee.name);
+  if (special !== 0) {
+    return try checkThreadCall(ref m, ref call, special, wanted);
+  }
   if (callee.parameters !== null) {
     const list = call.first;
     return try checkGeneric(ref m, ref call, ref callee, ref list, name, wanted);
@@ -3888,7 +3992,7 @@ export function checkUserCall(
     f.imports = i < 64 ? f.imports | 1 << i : f.imports;
     f.network = i < 64 ? f.network : f.network | 1 << i - 64;
   }
-  return callee.result;
+  return callee.result === TY_ANYTHING && wanted !== 0 ? wanted : callee.result;
 }
 
 // The arguments in the list, for the function with this name.
@@ -3906,6 +4010,7 @@ export function checkArguments(
     const type: u64 = parameter.type;
     if (parameter.marked) {
       try checkLent(ref m, ref argument, type, name, false);
+      tellTasks(ref m, argument.first!, parameter.tells);
     } else if (isLinear(type)) {
       try checkArgument(ref m, ref argument, type, name);
     } else {
@@ -3937,7 +4042,10 @@ export function checkLent(
     return;
   }
   const value = argument.first!;
+  const lending = m.lending;
+  m.lending = isObject ? null : value;
   try checkAs(ref m, ref value, type);
+  m.lending = lending;
   if (!isObject) {
     try checkMarked(ref m, argument, callee);
   }

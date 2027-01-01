@@ -1,3 +1,4 @@
+import { threadType } from "./thread.ty";
 import { isInteger, isUnsigned, largest } from "./check.ty";
 import {
   isLinear,
@@ -120,7 +121,7 @@ function withoutJson(m: Compiler, type: u64, way: Inside, ref seen: Set<u64>): I
       : withoutJson(m, record.values, { field: 0, before: way }, ref seen);
   }
   if (kind === TR_INTERFACE) {
-    if (resourceNamed(m, record.name) !== 0) {
+    if (resourceNamed(m, record.name) !== 0 || threadType(m, inner) !== 0) {
       return way;
     }
     for (let field: Field | null = record.fields; field !== null; field = field.next) {

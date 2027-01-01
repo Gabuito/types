@@ -68,6 +68,7 @@ int main(int argc, char **argv) {
   u64 first = enter(HASH_NUMBER, 42), v0 = secret[0];
   if (v0 == 0 || enter(HASH_NUMBER, 42) != first || secret[0] != v0) printf("FALHOU: segredo\n"), failures++;
   secret[0] = 0;
+  *(u64 *)(region + CONST_SIZE + D_DRAWING) = 0; // como se ninguém o tivesse sorteado ainda
   t.length = 3;
   u64 second = enter(HASH_TEXT, (u64)&t);
   if (secret[0] == 0 || secret[0] == v0 || enter(HASH_TEXT, (u64)&t) != second) printf("FALHOU: outro segredo\n"), failures++;

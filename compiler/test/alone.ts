@@ -61,6 +61,10 @@ const calls: Record<string, Call[]> = {
   "test.fail": [[`fail("x")`, "", failed]],
   "test.assertEqual": [[`assertEqual("a", "a")`, ""], [`assertEqual("a", "b")`, "", failed]],
   "test.testDirectory": [[`try testDirectory()`, "fs.write", misused]],
+  "thread.scope": [[`const one = try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); return t.join(); })`, "thread.start"], [`scope({ threads: 0 }, (ref tasks) => u32(1))`, "", misused]],
+  "thread.region": [[`region<u32[]>(() => [1, 2])`, ""]],
+  "thread.cpuCount": [[`cpuCount()`, "thread.read"]],
+  "thread.coreGroups": [[`coreGroups()`, "thread.read"]],
   "time.now": [[`now()`, "time.read"]],
   "time.elapsed": [[`elapsed()`, "time.read"]],
   "time.sleep": [[`sleep(1)`, "time.sleep"]],
@@ -68,7 +72,7 @@ const calls: Record<string, Call[]> = {
   "time.parseTime": [[`parseTime("x")`, ""]],
 };
 const errors: Record<string, string> = {
-  "http.serve": "NetFailed", "http.sendRequest": "NetFailed\": case \"InvalidResponse", "http.header": "InvalidHeader", "http.jsonResponse": "JsonFailed", "http.fileResponse": "FileFailed", net: "NetFailed", fs: "FileFailed", "fs.readFile": "FileFailed\": case \"OutOfMemory", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed",
+  "http.serve": "NetFailed", "http.sendRequest": "NetFailed\": case \"InvalidResponse", "http.header": "InvalidHeader", "http.jsonResponse": "JsonFailed", "http.fileResponse": "FileFailed", net: "NetFailed", fs: "FileFailed", "fs.readFile": "FileFailed\": case \"OutOfMemory", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", "thread.scope": "ThreadFailed", test: "FileFailed",
 };
 
 const folder = workFolder("alone");

@@ -58,6 +58,13 @@ watch_stack:
         xor     esi, esi
         mov     eax, 131                ; sigaltstack
         syscall
+        call    .handler
+        add     rsp, 32
+        pop     rdi
+        pop     rsi
+        ret
+.handler:
+        sub     rsp, 40
         lea     rax, [on_fault]
         mov     [rsp], rax              ; struct sigaction
         mov     eax, 0x8c000004         ; SA_SIGINFO, SA_RESTORER, SA_ONSTACK and SA_RESETHAND
@@ -71,9 +78,7 @@ watch_stack:
         mov     r10d, 8
         mov     eax, 13                 ; rt_sigaction
         syscall
-        add     rsp, 32
-        pop     rdi
-        pop     rsi
+        add     rsp, 40
         ret
 .restore:
         mov     eax, 15                 ; rt_sigreturn
@@ -86,8 +91,8 @@ watch_stack:
 on_fault:
         cmp     dword [rsi+8], 0        ; SI_USER, SI_QUEUE, SI_TKILL
         jle     .sent
-        cmp     dword [rsi+8], 1        ; SEGV_MAPERR
-        jne     .r
+        cmp     dword [rsi+8], 2        ; SEGV_MAPERR, or SEGV_ACCERR where the stack of another thread ends
+        ja      .r
         mov     rax, [rsi+16]
         mov     rcx, [rdx+160]          ; rsp
         sub     rax, rcx
@@ -98,7 +103,16 @@ on_fault:
         mov     r8, rcx
         mov     rcx, [rdx+152]
         mov     rdx, r8
-        call    overflowed
+        cmp     byte [D(D_THREADED)], 0
+        je      .alone
+        push    rax                     ; it can happen in another thread before this one ends the process
+        push    rcx
+        push    rdx
+        call    watch_stack.handler
+        pop     rdx
+        pop     rcx
+        pop     rax
+.alone: call    overflowed
 .r:     ret
 .sent:  mov     eax, 39                 ; getpid
         syscall

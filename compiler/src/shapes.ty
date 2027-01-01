@@ -255,6 +255,9 @@ export interface Func {
   test: u64; // test: its first token, or 0
   after: u64; // and the one after its effects
   listsUses: boolean; // it has uses
+  border: u64; // literal: one of BORDER_... of thread.ty
+  owns: u64; // literal: the type `own` that it returns, as what it has inside
+  takes: Node | null; // literal: the declarations of the variables `own` that it takes from outside
 }
 
 export function blankFunc(): Func {
@@ -347,6 +350,9 @@ export function blankFunc(): Func {
     test: 0,
     after: 0,
     listsUses: false,
+    border: 0,
+    owns: 0,
+    takes: null,
   };
 }
 
@@ -401,6 +407,7 @@ export interface Symbol {
   broken: boolean; // an error hides what it is, so nothing is told about its uses
   origin: Node | null; // the value of its declaration, or the array of which it has the elements
   isElement: boolean;
+  tells: Func | null; // parameter `Tasks<E>`: what the tasks that it gets can throw
   far: boolean; // of a struct: it holds the address of the value, as a parameter does
   home: u64; // the same: where the value that was assigned to it is, or 0
   lent: boolean; // a number, `boolean` or struct that some call receives with ref
@@ -444,6 +451,7 @@ export function blankSymbol(): Symbol {
     broken: false,
     origin: null,
     isElement: false,
+    tells: null,
     far: false,
     home: 0,
     lent: false,
@@ -737,15 +745,30 @@ export function blankFlow(): Flow {
 }
 
 // A variable from outside that a literal uses.
+export interface Content {
+  readonly type: u64;
+  readonly at: u64;
+}
+
+// A function given to something that runs it in another thread or area, or more than once: see thread.ty.
+export interface Border {
+  readonly func: Func;
+  readonly at: u64;
+  readonly border: u64;
+  group: Symbol | null; // the tasks, when it is one
+  readonly next: Border | null;
+}
+
 export interface Capture {
   next: Capture | null;
   symbol: Symbol | null;
   field: Field | null;
   altered: boolean; // the literal changes it, or something reached from it
+  taken: Node | null; // it is `own`, and goes to the literal: its first use there
 }
 
 export function blankCapture(): Capture {
-  return { next: null, symbol: null, field: null, altered: false };
+  return { next: null, symbol: null, field: null, altered: false, taken: null };
 }
 
 // A type argument whose limit is still to be compared.
@@ -1081,6 +1104,14 @@ export interface Compiler {
   factTop: u64; // half of the leaves of a set of facts
   managed: boolean; // the program needs managed memory
   copies: boolean; // it has a copy
+  copied: Node | null; // where what a `copy` copies starts
+  lending: Node | null; // what is being given with `ref`
+  contents: Content[]; // each Atomic<T> and Shared<T> written in the program
+  borders: Border | null; // the functions that run in another thread or area
+  threadModule: u64; // the number of std/thread, or 0
+  open: boolean; // the type arguments that come now are those of a Task
+  telling: Func | null; // the parameter being read can say what its tasks throw, and here it does
+  hidden: u64; // the bit of the error that ends the body of a scope, which nobody sees: see thread.ty
   facts: Facts | null; // variables known not to be null here
   factCount: u64;
   alive: boolean; // the path can be reached, for the checker
@@ -1307,6 +1338,14 @@ export function blankCompiler(): Compiler {
     factTop: 0,
     managed: false,
     copies: false,
+    copied: null,
+    lending: null,
+    contents: [],
+    borders: null,
+    threadModule: 0,
+    open: false,
+    telling: null,
+    hidden: 0,
     facts: null,
     factCount: 0,
     alive: false,

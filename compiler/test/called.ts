@@ -1,9 +1,9 @@
-// Quem chamou, depois de um defeito (types-4.md, seção 9): programas sorteados, com recursão, literais de função, funções
-// guardadas, genéricas e de outro módulo, funções da `std` que chamam as do programa, erros pegos no meio e quadros
-// grandes. O teste executa cada um por conta própria, com a sua pilha, e a saída de erros do programa tem que ser a dela.
-// Uso: node compiler/test/called.ts [--seed N] [--count N] [--compiler ARQUIVO] [--wine] [--work PASTA]
-//      node compiler/test/called.ts --save PASTA, que só escreve os programas, para outro teste
-//      node compiler/test/called.ts --broken, em que a pilha do teste esquece um caso: ele tem que notar
+// Who called, after a defect (types-4.md, section 9): random programs, with recursion, function literals, stored
+// functions, generic ones and ones from another module, `std` functions that call those of the program, errors caught on
+// the way and large frames. The test runs each on its own, with its own stack, and the program's error output has to match.
+// Usage: node compiler/test/called.ts [--seed N] [--count N] [--compiler FILE] [--wine] [--work DIR]
+//      node compiler/test/called.ts --save DIR, which only writes the programs, for another test
+//      node compiler/test/called.ts --broken, where the test's stack forgets one case: it has to notice
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -25,8 +25,8 @@ const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 
 const used: Record<string, number> = {};
 
-// ---------------------------------------------------------------- o que o programa faz
-// Um trecho é o texto, com as marcas dos lugares que podem aparecer na saída, e o que ele faz aqui.
+// ---------------------------------------------------------------- what the program does
+// A fragment is the text, with the marks of the places that can appear in the output, and what it does here.
 interface Mark { file: string; line: number; column: number }
 type Text = (string | Mark)[];
 interface Piece<T> { text: Text; run: (around: Record<string, number>) => T }
@@ -36,17 +36,17 @@ type Action = Piece<void>;
 class Defect extends Error {}
 class Lost extends Error { x: number; constructor(x: number) { super(); this.x = x; } }
 class TooLong extends Error {}
-let left = 0; // quantas vezes ainda passa por um lugar que pode falhar
+let left = 0; // how many times it still goes through a place that can fail
 let steps = 0;
-let first = ""; // o começo da primeira linha, e o seu lugar
+let first = ""; // the start of the first line, and its place
 let place: Mark | null = null;
-let endless = false; // caiu na volta que não termina
+let endless = false; // fell into the recursion that does not end
 let stack: { shown: string; at: Mark }[] = [];
 let ticks = 0;
-const met = new Set<string>(); // o que a execução encontrou
+const met = new Set<string>(); // what the run came across
 
 const mark = (): Mark => ({ file: "", line: 0, column: 0 });
-// Uma chamada, escrita na função `shown`.
+// A call, written in the function `shown`.
 function call<T>(shown: string, at: Mark, body: () => T): T {
   if (++steps > 20000) throw new TooLong();
   stack.push({ shown, at });
@@ -55,9 +55,9 @@ function call<T>(shown: string, at: Mark, body: () => T): T {
   return result;
 }
 
-interface Place { shown: string; names: string[]; depth: number } // de onde se escreve: a função, as variáveis e quantos níveis ainda cabem
+interface Place { shown: string; names: string[]; depth: number } // where it is written from: the function, the variables and how many levels still fit
 interface Callee { form: "plain" | "pair" | "lost" | "deep" | "generic"; name: string; run: (x: number, n: number, f?: (x: number) => number) => number }
-let functions: Callee[] = []; // da última para a primeira, porque cada uma só chama as que já existem
+let functions: Callee[] = []; // from the last to the first, because each one only calls those that already exist
 const space = (): string => (random(6) === 0 ? "\n    " : "");
 
 const plain = (at: Place): Callee | undefined => {
@@ -102,7 +102,7 @@ function value(at: Place): Value {
   return { text: [here, callee.name, "(ref s, ", space(), ...x.text, callee.form === "pair" ? ").a" : ")"], run: (around) => { const given = x.run(around); return call(shown, here, () => callee.run(given, 0)); } };
 }
 
-// Uma função como valor: uma do programa, ou um literal. O que ela tem é o texto e a função daqui.
+// A function as a value: one of the program's, or a literal. It holds the text and the function from here.
 function step(at: Place): Piece<(x: number) => number> {
   const known = plain(at);
   if (known !== undefined && random(3) === 0) return { text: [known.name], run: () => (x) => known.run(x, 0) };
@@ -112,7 +112,7 @@ function step(at: Place): Piece<(x: number) => number> {
 }
 const inside = (shown: string): string => (shown.startsWith("a function in ") ? shown : `a function in ${shown}`);
 
-// Uma função da std que chama uma do programa.
+// A std function that calls one of the program's.
 const LIST = [4, 1, 3];
 function library(at: Place): Value {
   const name = `z${at.depth}`, here = mark(), shown = at.shown;
@@ -128,7 +128,7 @@ function library(at: Place): Value {
   }
 }
 
-// O lugar que pode falhar.
+// The place that can fail.
 function tick(at: Place): Action {
   const where = mark();
   const form = random(40), misuse = form === 5 || form === 6;
@@ -164,7 +164,7 @@ function action(at: Place): Action {
     const name = `i${at.depth}`, a = block({ ...inner, names: [...at.names, name] });
     return { text: [`for (let ${name}: u32 = 0; ${name} < 2; ${name}++) {\n  `, ...a.text, "\n  }"], run: (around) => { for (let i = 0; i < 2; i++) { around[name] = i; a.run(around); } delete around[name]; } };
   }
-  if (form === 4) { // guardada em uma variável, em um objeto ou em um vetor
+  if (form === 4) { // stored in a variable, in an object or in an array
     const f = step(inner), x = value(inner), here = mark(), shown = at.shown;
     const [start, target]: [Text, Text] = pick<[Text, Text]>([[["const k: Step = ", ...f.text, ";"], [here, "k"]], [["const k: Tool = { run: ", ...f.text, " };"], ["k.", here, "run"]], [["const k: Step[] = [", ...f.text, "];"], [here, "k[0]"]]]);
     return { text: ["{ ", ...start, "\n  v = ", ...target, "(ref s, ", ...x.text, "); }"], run: (around) => { const go = f.run(around), given = x.run(around); met.add("guardada"); around["v"] = call(shown, here, () => go(given)); } };
@@ -182,7 +182,7 @@ function action(at: Place): Action {
       }
     } };
   }
-  if (form === 7) { // a ordem dos elementos muda, mas a primeira comparação sempre acontece, e todas fazem o mesmo
+  if (form === 7) { // the order of the elements changes, but the first comparison always happens, and they all do the same
     const here = mark(), shown = at.shown;
     const body = value({ ...inner, shown: inside(at.shown), names: ["u32(1)"] });
     return { text: ["if (s.left < 4) { s.left = 0; const q = copy s.list; q.", here, "sort((o, p) => (", ...body.text, " === 200) || o < p ? -1 : 1); }"], run: (around) => {
@@ -192,7 +192,7 @@ function action(at: Place): Action {
       call(shown, here, () => body.run({ ...around, "u32(1)": 1 }));
     } };
   }
-  if (form === 8) { // um quadro de várias páginas
+  if (form === 8) { // a frame of several pages
     const x = value(inner);
     return { text: ["{ let big: [u32; 3000] = new Array<u32>(3000).fill(1); big[7] = ", ...x.text, "; v = big[7]; }"], run: (around) => { around["v"] = x.run(around); } };
   }
@@ -245,8 +245,8 @@ export class Lost extends Error { readonly x: u32; }
 export type Step = (ref s: State, x: u32) => u32;
 export interface Tool { run: Step; }
 `;
-// A volta que não termina: cada função chama a seguinte, com quadros de tamanhos diferentes.
-// O Wine encerra sem a mensagem quando a pilha acaba em um quadro de várias páginas: ver compiler/README.md.
+// The recursion that does not end: each function calls the next one, with frames of different sizes.
+// Wine ends without the message when the stack runs out in a frame of several pages: see compiler/README.md.
 const loop = (count: number): { text: Text; names: Mark[]; calls: Mark[] } => {
   const names: Mark[] = [], calls: Mark[] = [], text: Text = [];
   for (let i = 0; i < count; i++) {
@@ -275,7 +275,7 @@ const text = (one: Mark): string => `${one.file}:${one.line}:${one.column}`;
 let most = 0;
 for (let at = 0; at < count && failures.length < 5; at++) {
   functions = [];
-  const size = 2 + random(7), split = random(2) === 0 ? size : random(size); // as primeiras ficam no outro módulo
+  const size = 2 + random(7), split = random(2) === 0 ? size : random(size); // the first ones stay in the other module
   const names = [...NAMES].sort(() => random(3) - 1).slice(0, size);
   const parts: Text[] = [];
   for (const name of names) {
@@ -308,7 +308,7 @@ for (let at = 0; at < count && failures.length < 5; at++) {
   const found = made.stderr.replaceAll("\r\n", "\n").replaceAll(join(folder, "/"), "");
   let calls = stack.map((one) => `  called by ${one.shown} at ${text(one.at)}`).reverse();
   let line = `defect ${first} at ${text(place!)}${first.startsWith("D0009") ? ": no" : ""}`;
-  if (endless) { // até onde a pilha vai, quem diz é o programa: a conta tem que levar à função da primeira linha
+  if (endless) { // how far the stack goes, the program says: the count has to lead to the function of the first line
     const more = Number(/^  \.\.\. (\d+) more calls$/m.exec(found)?.[1] ?? 0), inLoop = more + 31 - calls.length, size = rounds.names.length;
     const lines = (from: number, length: number): string[] => Array.from({ length }, (_, i) => { const one = (((inLoop - 1 - from - i) % size) + size) % size; return `  called by endless${one} at ${text(rounds.calls[one]!)}`; });
     line = `defect ${first} at ${text(rounds.names[inLoop % size]!)}`;

@@ -17,10 +17,10 @@ export interface Release {
   commit: string;
 }
 
-/** As versões lançadas, pelas tags do GitHub. */
+/** The released versions, by the GitHub tags. */
 export function releases(): Release[] {
   const found = new Map<string, string>();
-  // Em uma tag anotada, a linha que termina em ^{} vem depois e traz o commit.
+  // For an annotated tag, the line that ends in ^{} comes after and brings the commit.
   for (const [, commit, version] of git("ls-remote", "--tags", "origin").matchAll(/^(\S+)\s+refs\/tags\/v(.+?)(?:\^\{\})?$/gm)) {
     found.set(version!, commit!);
   }
@@ -29,7 +29,7 @@ export function releases(): Release[] {
 
 const hasBranch = () => git("ls-remote", "origin", `refs/heads/${branch}`) !== "";
 
-// Abre a branch historico em uma pasta temporária, só enquanto "use" roda.
+// Opens the historico branch in a temporary directory, only while "use" runs.
 export function withHistory<T>(use: (folder: string) => T): T {
   const folder = join(mkdtempSync(join(tmpdir(), "types-historico-")), "work");
   const temporary = `${branch}-novo-${process.pid}`;
@@ -39,7 +39,7 @@ export function withHistory<T>(use: (folder: string) => T): T {
   } else {
     git("worktree", "add", "-q", "--detach", "--no-checkout", folder, "HEAD");
     git("-C", folder, "checkout", "-q", "--orphan", temporary);
-    // A branch nasce vazia, sem os arquivos do código.
+    // The branch is born empty, without the code files.
     git("-C", folder, "read-tree", "--empty");
     git("-C", folder, "clean", "-ffdxq");
   }
@@ -52,7 +52,7 @@ export function withHistory<T>(use: (folder: string) => T): T {
   }
 }
 
-// Grava no histórico e envia. Se outra sessão enviou antes, refaz sobre o que ela enviou.
+// Writes to the history and pushes. If another session pushed first, redoes it on top of what that one pushed.
 export function updateHistory(message: string, update: (folder: string) => void): void {
   for (let attempt = 1; ; attempt++) {
     const failure = withHistory((folder) => {

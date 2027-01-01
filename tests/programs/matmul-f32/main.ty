@@ -7,7 +7,7 @@ function fillInputs(a: ref f32[], b: ref f32[], n: usize): void {
   }
 }
 
-// Linha por linha de b, que é a ordem em que ela está na memória.
+// Row by row of b, which is the order in which it is in memory.
 function multiply(a: ref readonly f32[], b: ref readonly f32[], c: ref f32[], n: usize): void {
   for (let i: usize = 0; i < n; i++) {
     for (let k: usize = 0; k < n; k++) {
@@ -19,7 +19,7 @@ function multiply(a: ref readonly f32[], b: ref readonly f32[], c: ref f32[], n:
   }
 }
 
-// 3: faltou memória
+// 3: out of memory
 export function main(): 0 | 3 uses io.out {
   const n: usize = 1000;
   try {

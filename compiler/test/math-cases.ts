@@ -1,10 +1,10 @@
-// O programa e os casos de math.ts e math-bounds.ts.
+// The program and the cases of math.ts and math-bounds.ts.
 import { bitsOf, fromBits, type Name } from "./math-reference.ts";
 
 export type Case = readonly [x: number, y: number];
 
-// Lê a função, o tipo (0 f64, 1 f32), o primeiro passo e a quantidade, e depois x e y de cada caso, como os bits de f64.
-// Escreve os bits de cada resultado, também de f64, e no fim quantos cada passo decidiu. Sem casos, faz a lista fixa.
+// Reads the function, the type (0 f64, 1 f32), the first step and the count, and then x and y of each case, as the bits of f64.
+// Writes the bits of each result, also as f64, and at the end how many each step decided. Without cases, does the fixed list.
 export const program = `
 const UNSURE: u64 = 0xffffffffffffffff;
 interface Work { decided: u64[]; }
@@ -97,11 +97,11 @@ export function main(): void uses io.in, io.out {
 }
 `;
 
-// Cada linha da tabela da norma, também com os números ao lado.
+// Each row of the table of the specification, also with the numbers beside it.
 const E = [0, 5e-324, 2.2250738585072014e-308, 1.1754943508222875e-38, 1.401298464324817e-45, 2 ** -54, 2 ** -27, 0.5, 1 - 2 ** -53, 1 - 2 ** -24, 1, 1 + 2 ** -52, 1 + 2 ** -23, 1.5, 2, 3, 4, 10, 63, 64, 1023, 1024, 1074, 1075, 2 ** 31, 2 ** 52 + 1, 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 2, 16777215, 16777217, 1e22, 2 ** 1023, 3.4028234663852886e38, Number.MAX_VALUE, Infinity, NaN];
 const special = [...E, ...E.map((x) => -x)];
 const beside = (x: number): number[] => [-2n, -1n, 0n, 1n, 2n].map((d) => fromBits(bitsOf(x) + d));
-// Os argumentos cujo resultado mais se aproxima do meio de dois números: tabelas 4, 5, 8 e 10 de V. Lefèvre e
+// The arguments whose result comes closest to the midpoint of two numbers: tables 4, 5, 8 and 10 of V. Lefèvre and
 // J.-M. Muller, "Worst Cases for Correct Rounding of the Elementary Functions in Double Precision", 2001.
 const published: Record<Name, readonly (readonly [digits: string, e: number])[]> = {
   exp: [
@@ -125,7 +125,7 @@ const published: Record<Name, readonly (readonly [digits: string, e: number])[]>
     ["1.0010000000000000000000000000000000000000111100110000", -18], ["1.0000011010110101000001010101010100001110011010110010", -9],
     ["1.1001011111001100110100111101001011000100001110001111", -6], ["1.0110101110001010011000100111001111010111110000100001", 0],
   ],
-  pow: [], // a lista publicada, pow.wc, do CORE-MATH, roda inteira à parte, com --file: os casos de hard() são construídos aqui
+  pow: [], // the published list, pow.wc, of CORE-MATH, runs whole separately, with --file: the cases of hard() are built here
 };
 const read = ([digits, e]: readonly [string, number]) => (digits.startsWith("-") ? -1 : 1) * parseInt(digits.replace(/[-.]/g, ""), 2) * 2 ** -52 * 2 ** e;
 
@@ -133,29 +133,29 @@ export function hard(name: Name, single: boolean): Case[] {
   const cases: Case[] = [];
   if (name !== "pow") {
     const list = published[name].map(read);
-    // os limites do infinito, dos subnormais e do zero, e onde o código muda de caminho
+    // the limits of infinity, of the subnormals and of zero, and where the code changes path
     if (name === "exp") list.push(709.782712893384, 709, 710, -708, -708.3964185322641, -744.4400719213812, -745.1332191019411, -746, 88.72283905206835, -87.33654475055310, -103.27892990343185, -103.97207708399179);
     if (name === "log") list.push(0.6875, 1.375, 0.99, 1.01);
     if (name === "sin" || name === "cos") {
       for (let i = 1; i <= 40; i++) list.push(i * Math.PI / 2, i * Math.PI / 128);
       for (const i of [1e5, 262144, 1e6, 1e9, 2 ** 40, 1e15, 1e22, 1e100, 1e300]) list.push(i, Math.round(i) * Math.PI / 2);
-      // muito perto de um múltiplo de π/2: a 2^-60
+      // very close to a multiple of π/2: at 2^-60
       list.push(6381956970095103 * 2 ** 797);
     }
     for (const x of list) for (const near of beside(x)) cases.push([near, 0], [-near, 0]);
     for (const x of special) cases.push([x, 0]);
   } else {
     for (const x of special) for (const y of special) cases.push([x, y]);
-    // resultados exatos, e no meio de dois números, também entre os subnormais
+    // exact results, and at the midpoint of two numbers, also among the subnormals
     for (let x = 2; x < 60; x++) for (let y = 2; y < 42; y++) cases.push([x, y], [-x, y], [x, -y], [x * x, y / 2], [x ** 4, y / 4], [x / 16, y]);
     for (let y = 1000; y < 1080; y++) cases.push([2, -y], [2, y], [0.5, y], [4, -y / 2], [4, y / 2], [3, y / 2], [3, -y / 2]);
     for (let y = 120; y < 155; y++) cases.push([2, -y], [2, y], [0.5, y], [4, -y / 2], [16, y / 4]);
     for (let m = 1; m < 200; m += 2) for (let e = 520; e < 545; e++) cases.push([m * 2 ** -e, 2], [m * m * 2 ** (-2 * e + 20), 0.5]);
     for (let m = 1; m < 200; m += 2) for (let e = 66; e < 78; e++) cases.push([m * 2 ** -e, 2]);
     for (let i = 0; i < 53; i++) for (const y of [2, 3, 0.5, 1.5, -1, 2 ** 20, 2 ** (i + 3)]) cases.push([1 + 2 ** (i - 52), y], [1 - 2 ** (i - 53), y]); // quase exatos
-    for (let m = 0x10000001; m < 0x10000001 + 400; m += 2) cases.push([m, 2]); // 57 algarismos: metade de um f64 não é
-    for (let m = 94906267; m < 94906267 + 400; m += 2) cases.push([m, 2]); // 54 algarismos: no meio de dois f64
-    for (let m = 5793; m < 5793 + 400; m += 2) cases.push([m, 2]); // 25 algarismos: no meio de dois f32
+    for (let m = 0x10000001; m < 0x10000001 + 400; m += 2) cases.push([m, 2]); // 57 digits: half of an f64 is not one
+    for (let m = 94906267; m < 94906267 + 400; m += 2) cases.push([m, 2]); // 54 digits: at the midpoint of two f64
+    for (let m = 5793; m < 5793 + 400; m += 2) cases.push([m, 2]); // 25 digits: at the midpoint of two f32
   }
   return single ? cases.map(([x, y]) => [Math.fround(x), Math.fround(y)]) : cases;
 }
@@ -167,7 +167,7 @@ export const draw = () => { state ^= state << 13n & (1n << 64n) - 1n; state ^= s
 export const part = () => Number(draw() >> 11n) / 2 ** 53;
 const single32 = new DataView(new ArrayBuffer(4));
 const byBits = (single: boolean) => { if (!single) return fromBits(draw()); single32.setUint32(0, Number(draw() >> 32n)); return single32.getFloat32(0); };
-// Um arquivo com um caso por linha, em hexadecimal como no C: `0x1.8p+1,-0x1p-3`, ou só `x`. O que vem depois de # não conta.
+// A file with one case per line, in hexadecimal as in C: `0x1.8p+1,-0x1p-3`, or just `x`. What comes after # does not count.
 export function listed(text: string): Case[] {
   const read = (one: string): number => {
     const found = /^([+-]?)0x([0-9a-f]*)\.?([0-9a-f]*)(?:p([+-]?\d+))?$/i.exec(one.trim());
@@ -178,7 +178,7 @@ export function listed(text: string): Case[] {
     let whole = BigInt(`0x${found[2]}${found[3]}`), e = Number(found[4] ?? 0) - 4 * found[3]!.length;
     while (whole !== 0n && (whole & 1n) === 0n) { whole >>= 1n; e++; }
     if (whole >> 53n !== 0n) throw new Error(`não cabe em um f64: ${one}`);
-    // em duas partes, porque 2 ** e pode não caber
+    // in two parts, because 2 ** e may not fit
     const value = Number(whole) * 2 ** Math.trunc(e / 2) * 2 ** (e - Math.trunc(e / 2));
     return found[1] === "-" ? -value : value;
   };
@@ -193,7 +193,7 @@ export function drawn(name: Name, single: boolean, i: number, kind?: Kind): Case
   if (name === "exp") return [to(single ? part() * 193 - 104 : part() * 1456 - 746), 0];
   if (name === "log") return [to(0.5 + part() * 1.5), 0];
   if (name !== "pow") return [to(part() * 2000 - 1000), 0];
-  for (;;) { // um x qualquer, e y onde o resultado não é zero, nem um, nem infinito
+  for (;;) { // any x, and y where the result is not zero, nor one, nor infinity
     let x = Math.abs(byBits(single));
     if (i % 3 === 0) x = to(2 ** (part() * 20 - 10));
     const log = Math.log(x);

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Compilador falso: cumpre o contrato ou erra de um jeito escolhido por FAKE_MODE.
+// Fake compiler: fulfils the contract or fails in a way chosen by FAKE_MODE.
 import { chmodSync, writeFileSync } from "node:fs";
 
 const mode = process.env["FAKE_MODE"] ?? "correct";

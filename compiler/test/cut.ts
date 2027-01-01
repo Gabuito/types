@@ -1,10 +1,10 @@
-// Textos cortados: o começo de um programa, até qualquer byte, ou um programa sem um pedaço do meio.
-// É o que o compilador recebe enquanto alguém escreve. `check`, também com --json e --fix, precisa
-// terminar com 0, 1 ou 3, sem defeito, e dizer algum erro se recusar.
-// Antes deles, cada programa de mistakes-ts.txt, com o engano e certo, é cortado depois de cada palavra ou sinal,
-// e de novo com o último nome declarado no fim, porque há mensagens que procuram a declaração do nome. Nenhum desses
-// cortes é sorteado, e a resposta de cada um, se não é um programa inteiro, é um erro com código.
-// Uso: node compiler/test/cut.ts [--seed N] [--count N] [--compiler ARQUIVO]
+// Cut texts: the start of a program, up to any byte, or a program without a piece from the middle.
+// It is what the compiler receives while someone is writing. `check`, also with --json and --fix, has
+// to end with 0, 1 or 3, without a defect, and to report some error if it refuses.
+// Before them, each program of mistakes-ts.txt, with the mistake and right, is cut after each word or sign, and
+// again with the last declared name at the end, because some messages look for the declaration of the name. None of
+// these cuts is random, and the answer of each one, if it is not a whole program, is an error with a code.
+// Usage: node compiler/test/cut.ts [--seed N] [--count N] [--compiler FILE]
 import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +34,7 @@ for (const name of readdirSync(import.meta.dirname).filter((one) => /^(programs|
 }
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
 
-// Corta em qualquer byte, ou logo depois de uma palavra ou sinal, onde quem escreve costuma parar.
+// Cuts at any byte, or right after a word or sign, where whoever writes usually stops.
 const place = (text: string) => {
   const at = below(text.length + 1);
   return below(2) ? at : at + (text.slice(at).match(/^\w*\s*\W?/)?.[0].length ?? 0);
@@ -54,7 +54,7 @@ for (const text of readFileSync(join(import.meta.dirname, "mistakes-ts.txt"), "l
 }
 const random = Array.from({ length: Number(options.count) }, () => {
   let text = sources[below(sources.length)]!;
-  if (text.length > 3000) { // só uma parte dos programas grandes, para que o corte caia em mais lugares
+  if (text.length > 3000) { // only a part of the large programs, so that the cut falls in more places
     const from = text.indexOf("\n", below(text.length - 2000)) + 1;
     text = text.slice(from, from + 2000);
   }
@@ -79,7 +79,7 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
     const text = plans[next++]!;
     const file = join(folder, `cut-${worker}.ty`);
     writeFileSync(file, text, "latin1");
-    const isOpen = isCut && !/[;}]$/.test(text); // falta o resto de uma declaração
+    const isOpen = isCut && !/[;}]$/.test(text); // the rest of a declaration is missing
     for (const args of [["check", file, "--json"], ["check", file, "--fix"]]) {
       const got = await start(args);
       const isRight = (got.exit === 0 && !isOpen) || ((got.exit === 1 || got.exit === 3) && /T\d{4}|not supported|limit|too /.test(got.text));

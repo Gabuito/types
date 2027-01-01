@@ -1,7 +1,7 @@
-// O trabalho do compilador cresce com o tamanho do programa, e não com o quadrado dele. Cada forma da linguagem é
-// escrita em 400 e em 1.600 funções. O que se compara é o número de instruções, que não depende da carga da máquina.
-// Com --build, gera também o código, com o otimizador, e mede uma função só que cresce.
-// Uso: node compiler/test/growth.ts [--build] [--compiler ARQUIVO], só no Linux, com o valgrind.
+// The work of the compiler grows with the size of the program, and not with its square. Each form of the language is
+// written in 400 and in 1,600 functions. What is compared is the number of instructions, which does not depend on the load
+// of the machine. With --build, it also generates the code, with the optimizer, and measures a single function that grows.
+// Usage: node compiler/test/growth.ts [--build] [--compiler FILE], only on Linux, with valgrind.
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -30,21 +30,21 @@ function go_${i}(k: u32): u32 { try { return try at_${i}(k); } catch (e) { switc
   "Map": (i) => `function go_${i}(ref m: Map<string, u32>, k: string): u32 { m.set(k, (m.get(k) ?? 0) + 1); return m.get(k)!; }`,
   "textos": (i) => `function go_${i}(p: Point): string { let t = \`\${p.x} \${p.name}\`; t += p.name; return t; }`,
 };
-// Uma função só, com cada vez mais comandos. O otimizador deixa de lado a que passa de 60 mil instruções.
+// A single function, with more and more statements. The optimizer leaves aside one that goes past 60 thousand instructions.
 const bodies: Record<string, (i: number) => string> = {
   "contas": (i) => `s += a[${i % 7}] * (k + ${i}); if (s > ${i}) { s -= ${i % 9}; }`,
   "laços": (i) => `for (let i: usize = 0; i < a.length; i++) { a[i] = a[i] + ${i % 5}; }`,
   "variáveis": (i) => `let v_${i}: u32 = s & ${i}; if (k === ${i}) { v_${i} += ${i > 0 ? `v_${i - 1}` : "k"}; } s ^= v_${i};`,
   "chamadas": (i) => `s = small(s, ${i});`,
 };
-// Uma expressão só, cada vez mais funda. O compilador a recusa, mas só depois de a ler inteira.
+// A single expression, deeper and deeper. The compiler refuses it, but only after reading it whole.
 const depths: Record<string, (times: number) => string> = {
   "parênteses, um dentro do outro": (times) => `${"(".repeat(times)}1${`${" + 1".repeat(40)})`.repeat(times)}`,
   "parênteses que não fecham": (times) => `${"(1 + ".repeat(times)}1`,
 };
 const SMALL = 400;
 const TIMES = 4;
-const LIMIT = 6; // o normal vai até 4, e o quadrado chega a 16
+const LIMIT = 6; // normal goes up to 4, and the square reaches 16
 
 const { values: options } = parseArgs({ options: { compiler: { type: "string", default: compiler }, build: { type: "boolean", default: false } } });
 const folder = workFolder("growth");
@@ -65,7 +65,7 @@ const measure = (...wanted: (number | null)[]): number => {
 };
 const deep = (form: (times: number) => string, times: number): number => {
   writeFileSync(file, `export function main(): void { const sum: u32 = ${form(times)}; }\n`);
-  return measure(1, 3); // recusado, ou fundo demais
+  return measure(1, 3); // refused, or too deep
 };
 let failures = 0;
 const compare = (name: string, small: number, large: number) => {

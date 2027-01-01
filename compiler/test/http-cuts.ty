@@ -1,5 +1,5 @@
-// Responde a cada caso de um arquivo com as leituras cortadas pelo sorteio, para http.ts. Cada caso tem o tamanho,
-// uma quebra de linha e os bytes; os argumentos são o arquivo, a semente e os três limites.
+// Answers each case of a file with the reads cut at random, for http.ts. Each case has the size,
+// a line break and the bytes; the arguments are the file, the seed and the three limits.
 import { openRead } from "std/fs";
 import { cut, findHeader, openCutter, Request, Response, textResponse } from "./http.ty";
 

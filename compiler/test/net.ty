@@ -1,37 +1,37 @@
-// Os dois lados de uma conexão, para net.ts. O primeiro argumento é o que fazer.
+// The two sides of a connection, for net.ts. The first argument is what to do.
 import { connect, Connection, listen, Listener, NetFailed } from "std/net";
 
 export function main(): void uses io.out, io.err, os.args, net.connect, net.listen {
   const a = args();
   try {
     switch (a[0]) {
-      case "call": // máquina, porta, prazo, texto: envia, avisa que terminou e mostra o que volta
+      case "call": // host, port, timeout, text: sends, says that it ended and shows what comes back
         const calling = try connect({ host: a[1], port: portIn(a[2]), timeout: parse<u32>(a[3]) ?? 0 });
         try calling.write(a[4]);
         try calling.finish();
         write(try rest(ref calling));
         print(`|${calling.peer()}`);
         break;
-      case "push": // máquina, porta, prazo, bytes: envia muito, sem ler
+      case "push": // host, port, timeout, bytes: sends a lot, without reading
         const pushing = try connect({ host: a[1], port: portIn(a[2]), timeout: parse<u32>(a[3]) ?? 0 });
         for (let left = parse<u32>(a[4]) ?? 0; left > 0; left -= Math.min(left, 100_000)) {
           try pushing.write("x".repeat(usize(Math.min(left, 100_000))));
         }
         print("enviado");
         break;
-      case "wait": // máquina, porta, prazo: só lê
+      case "wait": // host, port, timeout: only reads
         const waiting = try connect({ host: a[1], port: portIn(a[2]), timeout: parse<u32>(a[3]) ?? 0 });
         print(try waiting.read(10));
         print(try waiting.read(10));
         break;
-      case "echo": // máquina, quantas: devolve em maiúsculas o que cada conexão envia
+      case "echo": // host, how many: returns in upper case what each connection sends
         const listener = try listen({ host: a[1], port: 0, timeout: parse<u32>(a[3]) ?? 0 });
         writeError(`${listener.port()}\n`);
         for (let i: u32 = 0; i < (parse<u32>(a[2]) ?? 0); i++) {
           try answer(ref listener);
         }
         break;
-      case "take": // máquina, porta: só ocupa
+      case "take": // host, port: only occupies it
         const taking = try listen({ host: a[1], port: portIn(a[2]) });
         print(taking.port());
         break;

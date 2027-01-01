@@ -1,4 +1,4 @@
-// Apoio das versões de referência em C.
+// Support for the C reference versions.
 #pragma once
 #include <inttypes.h>
 #include <stdint.h>
@@ -9,7 +9,7 @@
 #include <io.h>
 #endif
 
-// No Windows, impede que "\n" vire "\r\n": as saídas são comparadas byte a byte.
+// On Windows, prevents "\n" from becoming "\r\n": the outputs are compared byte by byte.
 static inline void ref_init(void) {
 #ifdef _WIN32
   _setmode(_fileno(stdin), _O_BINARY);

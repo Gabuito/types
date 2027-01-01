@@ -1,7 +1,7 @@
-# Anda por um programa da Types, uma instrução por vez, e em cada lugar pede ao gdb o caminho de volta até o começo. O que
-# ele responde tem de ser o que as chamadas deixaram: endereço de volta, rsp e registradores, e um nome em cada função.
-# O mesmo que walk.c faz no Windows. Uso, por walk.ts:
-#   gdb -q -batch -ex 'set $entrada="arquivo"' -ex 'set $limite=20000' -ex 'set $programa=0' -ex 'set $fins="0"' -x walk.py programa
+# Walks through a Types program, one instruction at a time, and at each place asks gdb for the way back to the start. What
+# it answers has to be what the calls left: return address, rsp and registers, and a name in each function.
+# The same that walk.c does on Windows. Usage, through walk.ts:
+#   gdb -q -batch -ex 'set $entrada="file"' -ex 'set $limite=20000' -ex 'set $programa=0' -ex 'set $fins="0"' -x walk.py program
 import struct
 
 import gdb
@@ -15,8 +15,8 @@ ends = {int(one) for one in given["fins"].string().split(",")}
 limit, program = int(given["limite"]), int(given["programa"])
 gdb.execute("starti < " + given["entrada"].string() + " > /dev/null 2> /dev/null", to_string=True)
 inferior = gdb.selected_inferior()
-ending = False  # a partir de uma rotina que encerra o processo, os registradores de quem chamou não existem mais
-calls = []  # endereço de volta, onde ele está, registradores e se a função é do programa
+ending = False  # from a routine that ends the process on, the registers of the caller no longer exist
+calls = []  # return address, where it is, registers and whether the function belongs to the program
 steps = frames = bad = 0
 seen = set()
 

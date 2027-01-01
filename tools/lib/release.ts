@@ -1,4 +1,4 @@
-// O que um commit precisa ser para virar uma versão, além de ter um version.json válido.
+// What a commit has to be to become a version, besides having a valid version.json.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Validation } from "./report.ts";
@@ -6,8 +6,8 @@ import { run } from "./process.ts";
 import { previousVersion } from "./version.ts";
 
 /**
- * Uma versão pode sair de uma linha própria, atrás da main, para levar só correções. O commit dela
- * precisa estar contido na main, para que nenhuma correção se perca, e descender da versão anterior.
+ * A version can leave from a line of its own, behind main, to carry only fixes. Its commit has to be
+ * contained in main, so that no fix is lost, and to descend from the previous version.
  */
 export function checkLine(folder: string, commit: string, main: string, version: string, released: string[]): void {
   const contains = (older: string, newer: string): boolean => {
@@ -22,7 +22,7 @@ export function checkLine(folder: string, commit: string, main: string, version:
   }
 }
 
-/** A validação completa e aprovada deste mesmo commit, guardada na branch historico. */
+/** The complete and approved validation of this same commit, kept in the historico branch. */
 export function readApproved(history: string, commit: string): Validation {
   const file = join(history, "commits", commit, "validacao.json");
   if (!existsSync(file)) throw new Error("commit sem validação; rode node tools/validate.ts");

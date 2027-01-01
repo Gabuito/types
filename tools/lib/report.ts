@@ -5,21 +5,21 @@ import { type Comparison, type Entry, type Regression, toEntry } from "./history
 import { type Results, isDevice, typesTotals } from "./model.ts";
 import { context, decimal, headline, measureTable, platformName, summarize } from "./summary.ts";
 
-// Registro de uma validação, guardado em commits/COMMIT/ na branch historico.
+// Record of a validation, kept in commits/COMMIT/ in the historico branch.
 export interface Validation {
   commit: string;
-  // Dois commits com a mesma árvore têm exatamente os mesmos arquivos.
+  // Two commits with the same tree have exactly the same files.
   tree: string;
   date: string;
   approved: boolean;
-  // "ok" é null quando a etapa não rodou.
+  // "ok" is null when the step did not run.
   steps: { name: string; ok: boolean | null; detail: string }[];
   results: Results[];
 }
 
 const skippedTests = (results: Results) => (results.compilerTests ?? []).filter((item) => item.ok === null);
 
-// "Aprovado" só quando toda verificação da Types passou de fato.
+// "Aprovado" only when every check of Types really passed.
 export function verdict({ approved, results }: Validation): string {
   if (!approved) return "Reprovado";
   const totals = results.map((result) => typesTotals(result.checks));
@@ -38,7 +38,7 @@ export function readEntries(folder: string): Entry[] {
   return readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Entry);
 }
 
-// Rodar de novo o mesmo commit substitui a entrada dele.
+// Running the same commit again replaces its entry.
 export function withResults(entries: Entry[], results: Results[]): Entry[] {
   const fresh = results.map(toEntry);
   return entries
@@ -46,7 +46,7 @@ export function withResults(entries: Entry[], results: Results[]): Entry[] {
     .concat(fresh);
 }
 
-// Só aceita resultados do mesmo compilador que a validação testou.
+// Only accepts results of the same compiler that the validation tested.
 export function withDevice(validation: Validation, results: Results[]): Validation {
   const added = results.map((result) => {
     const tested = result.platform === "windows-x64" ? "windows-x64-wine" : "linux-x64";

@@ -1,11 +1,11 @@
-// Objetos `readonly` (types-4.md, seção 7). Cada programa sorteado recebe um `readonly Box` e lê, desmonta, monta, copia,
-// converte e passa a genéricas o que vem dele, e altera tudo o que os tipos deixam. O modelo, escrito a partir da tabela da
-// norma, diz o tipo de cada valor. O compilador tem que aceitar os mesmos programas, e recusar, na linha certa, os que no
-// fim tentam o que o modelo proíbe. Ao rodar, o objeto de que só se deu o `readonly` não pode ter mudado; depois, o dono o
-// altera, e cada valor tem que dar o mesmo que em JavaScript, onde um `struct` é copiado à mão.
-// Uso: node compiler/test/readonly.ts [--seed N] [--count N] [--rule NOME] [--wine] [--work PASTA]
-// --rule estraga uma regra do modelo, para provar que o teste nota: aí ele tem que falhar. Com `todas`, confere cada uma.
-// --part é de cada um dos processos que dividem o trabalho.
+// `readonly` objects (types-4.md, section 7). Each random program receives a `readonly Box` and reads, takes apart, builds,
+// copies, converts and passes to generics what comes from it, and changes all that the types allow. The model, written from the
+// table of the specification, says the type of each value. The compiler has to accept the same programs, and refuse, on the
+// right line, those that at the end try what the model forbids. On running, the object of which only the `readonly` was given
+// cannot have changed; then the owner changes it, and each value has to match JavaScript, where a `struct` is copied by hand.
+// Usage: node compiler/test/readonly.ts [--seed N] [--count N] [--rule NAME] [--wine] [--work DIR]
+// --rule breaks a rule of the model, to prove that the test notices: then it has to fail. With `todas`, it checks each one.
+// --part is for each of the processes that share the work.
 import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -38,7 +38,7 @@ if (options.rule === "todas") {
   process.exit(silent.length === 0 ? 0 : 1);
 }
 type Total = { drawn: number; accepted: number; refused: number; attempts: number; failures: string[]; seen: Record<string, number>; altered: Record<string, number> };
-if (!options.part) { // divide o trabalho entre os processadores
+if (!options.part) { // shares the work among the processors
   const parts = availableParallelism();
   const totals = (await Promise.all(Array.from({ length: parts }, (_, i) => others(Number(options.seed) * 1000 + i, Math.ceil(count / parts), options.rule)))).map(({ text }): Total | null => text.startsWith("{") ? JSON.parse(text) : null);
   const sum = (key: "drawn" | "accepted" | "refused" | "attempts") => totals.reduce((all, one) => all + (one?.[key] ?? 0), 0);
@@ -61,8 +61,8 @@ function random(below: number): number { // mulberry32
 }
 const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 
-// ---------------------------------------------------------------- tipos
-// s: o que é copiado ou nunca muda. o: interface, união ou genérica. a: vetor. m: Map<u32, T>. z: T | null.
+// ---------------------------------------------------------------- types
+// s: what is copied or never changes. o: interface, union or generic. a: array. m: Map<u32, T>. z: T | null.
 type Type = { k: "s"; name: string } | { k: "o"; name: string; of?: Type; ro: boolean } | { k: "a"; t: Type; ro: boolean } | { k: "m"; t: Type; ro: boolean } | { k: "z"; t: Type };
 const S = (name: string): Type => ({ k: "s", name });
 const O = (name: string, of?: Type): Type => ({ k: "o", name, ro: false, ...(of ? { of } : {}) });
@@ -85,8 +85,8 @@ const FIELDS: Record<string, (of: Type) => Record<string, Type>> = {
     top: RO(BOX), all: A(RO(BOX)), free: A(BOX), one: ITEM, view: RO(SHAPE), last: Z(RO(O("Pair", ITEM))), held: O("Pair", RO(ITEM)), by: M(RO(ITEM)), place: BODY,
   }),
 };
-const RARE: Record<string, string[]> = { Box: ["by", "by", "by", "next", "next", "shape", "shape"] }; // sorteados mais vezes, ou apareceriam pouco
-const FIXED: Record<string, string[]> = { Box: ["fix"] }; // campos readonly
+const RARE: Record<string, string[]> = { Box: ["by", "by", "by", "next", "next", "shape", "shape"] }; // drawn more often, or they would appear little
+const FIXED: Record<string, string[]> = { Box: ["fix"] }; // readonly fields
 
 const show = (t: Type): string => {
   if (t.k === "s") return t.name;
@@ -97,14 +97,14 @@ const show = (t: Type): string => {
 };
 const same = (a: Type, b: Type): boolean => show(a) === show(b);
 const outer = (t: Type): Type => (t.k === "s" ? t : t.k === "z" ? Z(outer(t.t)) : { ...t, ro: false });
-// A tabela da norma: como se lê, por um `readonly`, o que foi declarado com este tipo.
+// The table of the specification: how what was declared with this type is read through a `readonly`.
 function read(t: Type): Type {
   if (t.k === "s") return t;
   if (t.k === "z") return broken("nulo") ? t : Z(read(t.t));
   if (t.k === "o") return RO(t);
   return broken("raso") ? t : { ...t, t: read(t.t), ro: true };
 }
-// Um valor do tipo x serve onde se espera y: só se ganha `readonly`, e dentro de um vetor só se ele também é `readonly`.
+// A value of type x serves where y is expected: it can only gain `readonly`, and inside an array only if that is `readonly`.
 function protects(x: Type, y: Type): boolean {
   if (same(x, y)) return true;
   if (x.k === "s" || y.k === "s" || x.k !== y.k) return false;
@@ -123,12 +123,12 @@ const fieldsOf = (t: Type & { k: "o" }): Record<string, Type> => {
   return !t.ro || (broken("generico") && t.name === "Pair") ? all : Object.fromEntries(Object.entries(all).map(([name, type]) => [name, read(type)]));
 };
 
-// ---------------------------------------------------------------- valores
+// ---------------------------------------------------------------- values
 class Body { x = ++next; pos = [++next, ++next]; }
 type Value = number | string | null | Body | Value[] | Map<number, Value> | { [field: string]: Value };
 type Thing = { [field: string]: Value };
 let next = 0;
-function make(t: Type, depth: number): Value { // nada do original
+function make(t: Type, depth: number): Value { // nothing of the original
   if (t.k === "s") return t.name === "u32" ? ++next % 1000 : t.name === "string" ? pick(["a", "bc", "def"]) : t.name === "Mode" ? pick(["on", "off"]) : new Body();
   if (t.k === "z") return depth <= 0 || random(3) === 0 ? null : make(t.t, depth);
   if (t.k === "a") return depth <= 0 ? [] : Array.from({ length: 1 + random(2) }, () => make(t.t, depth - 1));
@@ -165,7 +165,7 @@ function deep(v: Value, seen = new Map<Value, Value>()): Value {
 }
 const shallow = (v: Value): Value => (Array.isArray(v) ? v.map(take) : v instanceof Map ? new Map(v) : Object.fromEntries(Object.entries(v as Thing).map(([k, one]) => [k, take(one)])));
 
-// ---------------------------------------------------------------- o resumo de um valor, nos dois lados
+// ---------------------------------------------------------------- the digest of a value, on both sides
 const mix = (h: number, n: number): number => (h * 31 + n + 1) % 1000003;
 function digest(h: number, v: Value, t: Type, d: number): number {
   if (t.k === "z") return v === null ? mix(h, 0) : digest(mix(h, 1), v, t.t, d);
@@ -179,7 +179,7 @@ function digest(h: number, v: Value, t: Type, d: number): number {
   const fields = FIELDS[(type as { name: string }).name]!((type as { of?: Type }).of!);
   return Object.entries(fields).reduce((all, [field, one]) => digest(all, (v as Thing)[field]!, one, d - 1), h);
 }
-let digests = new Map<string, { name: string; text: string }>(); // por tipo já lido por `readonly`
+let digests = new Map<string, { name: string; text: string }>(); // by type already read through `readonly`
 function digester(type: Type): string {
   const t = type.k === "s" ? type : type.k === "z" ? Z(properRead(type.t)) : properRead(type);
   const key = show(t);
@@ -197,14 +197,14 @@ function digester(type: Type): string {
   one.text = `function ${name}(h: u32, v: ${key}, d: u32): u32 { ${body} }`;
   return name;
 }
-// Sempre a regra certa, também com uma estragada.
+// Always the right rule, also with a broken one.
 function properRead(t: Type): Type {
   if (t.k === "s") return t;
   if (t.k === "z") return Z(properRead(t.t));
   return t.k === "o" ? RO(t) : { ...t, t: properRead(t.t), ro: true };
 }
 
-let limits = new Map<string, string>(); // as genéricas com um limite, por campo e tipo
+let limits = new Map<string, string>(); // the generics with a constraint, by field and type
 function leaker(field: string, type: Type): string {
   const key = `${field}: ${show(type)}`;
   if (!limits.has(key)) limits.set(key, `leak${limits.size}`);
@@ -232,7 +232,7 @@ function poke(ref own: Box): void {
   const shape = own.shape; switch (shape.kind) { case "dot": shape.item.count++; shape.n++; break; case "bar": shape.spot.x++; shape.items.push({ count: 8 }); break; }
 }
 `.trimEnd();
-function poke(own: Thing): void { // o mesmo que a função de cima
+function poke(own: Thing): void { // the same as the function above
   const up = (one: Value) => { (one as Thing).count = ((one as Thing).count as number) + 1; };
   own.size = (own.size as number) + 1; own.name = "changed"; own.mode = own.mode === "on" ? "off" : "on"; up(own.inner!); (own.spot as Body).x++; up((own.pair as Thing).a!);
   for (const list of [own.items, own.seen, (own.pair as Thing).more]) for (const one of list as Value[]) up(one);
@@ -245,7 +245,7 @@ function poke(own: Thing): void { // o mesmo que a função de cima
   if (shape.kind === "dot") { up(shape.item!); shape.n = (shape.n as number) + 1; } else { (shape.spot as Body).x++; (shape.items as Value[]).push({ count: 8 }); }
 }
 
-// ---------------------------------------------------------------- programas
+// ---------------------------------------------------------------- programs
 interface Variable { x: string; t: Type; v: Value; forms: Set<string>; own: boolean }
 interface Program { lines: string[]; output: string; refused: boolean; forms: Set<string>; changed: Set<string> }
 const LINE = (t: Type): string => (t.k === "s" ? "tabela: o mesmo" : t.k === "o" ? "tabela: Item" : t.k === "a" ? "tabela: T[]" : t.k === "m" ? "tabela: Map" : "tabela: T | null");
@@ -318,13 +318,13 @@ function draw(): Program {
     }
     change(random(2) ? vars.at(-1)! : pick(vars));
   }
-  // Altera o valor, se o tipo deixa.
+  // Changes the value, if the type allows.
   function change(g: Variable): void {
     const t = g.t;
     if (t.k === "s" || t.k === "z" || (t.k === "o" && t.name === "Shape")) return;
     const spots = t.k === "o" ? Object.entries(FIELDS[t.name]!(t.of!)).filter(([name, one]) => show(one) === "Body" && !(FIXED[t.name] ?? []).includes(name)).map(([name]) => name)
       : t.k === "a" && show(t.t) === "Body" && (g.v as Value[]).length > 0 ? ["0"] : [];
-    if (spots.length > 0 && random(3) && (!t.ro || broken("guardado"))) { // dentro de um struct guardado ali
+    if (spots.length > 0 && random(3) && (!t.ro || broken("guardado"))) { // inside a struct stored there
       const at = pick(spots), n = ++next, one = (g.v as Thing)[at] as Body, path = `${g.x}${t.k === "o" ? `.${at}` : "[0]"}`;
       if (random(2)) { one.x = n; lines.push(`${path}.x = ${n};`); } else { one.pos.fill(n); lines.push(`${path}.pos.fill(${n});`); }
     } else if (t.ro) return;
@@ -348,7 +348,7 @@ function draw(): Program {
   return { lines, output: String(vars.reduce((all, one) => digest(all, one.v, one.t, 3), 1)), refused: attempt !== null, forms, changed };
 }
 
-// Uma linha que o modelo proíbe, ou null se nenhuma variável serve.
+// A line that the model forbids, or null if no variable serves.
 function forbidden(vars: Variable[]): string | null {
   const able = vars.filter((one) => one.t.k !== "s" && one.t.k !== "z" && one.t.ro);
   if (able.length === 0) return null;
@@ -372,7 +372,7 @@ function forbidden(vars: Variable[]): string | null {
   return pick(ways)();
 }
 
-// ---------------------------------------------------------------- o compilador
+// ---------------------------------------------------------------- the compiler
 const TOGETHER = 60;
 const folder = workFolder("readonly");
 const launch = (command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 60_000 });
@@ -380,7 +380,7 @@ const failures: string[] = [];
 const seen: Record<string, number> = {}, altered: Record<string, number> = {};
 let [accepted, refused, attempts] = [0, 0, 0];
 
-function source(programs: Program[]): string[] { // o resto do programa vem antes, sem mudar de linha as funções
+function source(programs: Program[]): string[] { // the rest of the program comes before, without changing the line of the functions
   const leaks = [...limits].map(([key, name]) => { const type = key.slice(key.indexOf(": ") + 2), field = key.slice(0, key.indexOf(": ")); return `function ${name}<T extends { readonly ${key} }>(x: T): ${type} { const list = [x.${field}]; list.push(x.${field}); return list[1]; }`; });
   return [HEAD, ...[...digests.values()].map((one) => one.text), ...leaks, ...programs.flatMap((one, i) => [`function run${i}(): u32 uses io.out {`, ...one.lines, "}"])];
 }
@@ -390,7 +390,7 @@ function batch(at: number, programs: Program[]): void {
     const text = [...source(list), `export function main(): void uses io.out {`, ...list.map((_, i) => `print(run${i}());`), "}", ""].join("\n");
     writeFileSync(file, text);
     const rows = text.split("\n");
-    return list.map((_, i) => rows.indexOf(`function run${i}(): u32 uses io.out {`) + 2); // a linha da primeira instrução
+    return list.map((_, i) => rows.indexOf(`function run${i}(): u32 uses io.out {`) + 2); // the line of the first statement
   };
   const bad = programs.filter((one) => one.refused);
   if (bad.length > 0) {

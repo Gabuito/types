@@ -12,11 +12,11 @@ const COUNT = 100000;
 const STEPS = 500;
 const STEP = 0.015625;
 const GRAVITY = 9.75;
-const SIDE = 10; // as paredes ficam em 0 e em 10, e o chão, em 0
+const SIDE = 10; // the walls are at 0 and at 10, and the floor, at 0
 const single = Math.fround;
 
 let random = 7;
-function next(): number { // entre 0 e 1
+function next(): number { // between 0 and 1
   random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
   return (random >>> 8) / 16777216;
 }

@@ -28,7 +28,7 @@ function sample(): string {
   return lines.join("\n");
 }
 
-// 1: linha inválida; 2: a entrada não pôde ser lida
+// 1: invalid line; 2: the input could not be read
 export function main(): 0 | 1 | 2 uses io.in, io.out {
   try {
     let text = try readAll();

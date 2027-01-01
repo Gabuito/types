@@ -1,7 +1,7 @@
-// O que uma comparação depois de uma conversão garante, com e sem o otimizador: cada par de tipos inteiros, cada
-// comparação com os limites dos dois, cada conta que ela poderia livrar da conferência, e os valores ao lado de cada
-// limite. Não sorteia nada: são todas as combinações. Exige a mesma saída, o mesmo defeito e a mesma posição. Só no Linux.
-// Uso: node compiler/test/limits.ts [--compiler ARQUIVO] [--work PASTA]
+// What a comparison after a conversion guarantees, with and without the optimizer: each pair of integer types, each
+// comparison with the limits of both, each operation that it could free from the check, and the values beside each
+// limit. Draws nothing at random: these are all the combinations. Demands the same output, defect and position. Linux only.
+// Usage: node compiler/test/limits.ts [--compiler FILE] [--work DIR]
 import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -38,7 +38,7 @@ async function check(type: Type, other: Type): Promise<void> {
   const limits = [...new Set(near)].filter((one) => one <= most(other)).map(String);
   const bodies = ["<", "<=", ">", ">=", "===", "!=="].flatMap((operator) => [...limits, `${other}(m)`].flatMap((limit) =>
     sums.map(([yes, no]) => `if (${other}(n) ${operator} ${limit}) { print(${yes}); } else { print(${no}); }`)));
-  // E a conta no outro tipo, depois de uma comparação neste.
+  // And the operation in the other type, after a comparison in this one.
   const mine = [...new Set(near)].filter((one) => one <= most(type)).map(String);
   bodies.push(...["<", "<=", ">", ">=", "===", "!=="].flatMap((operator) => [...mine, "m"].flatMap((limit) => [["+", "-"], ["-", "+"], ["*", "+"]].map(([yes, no]) =>
     `if (n ${operator} ${limit}) { print(${other}(n) ${yes} ${yes === "*" ? 2 : 1}); } else { print(${other}(n) ${no} 1); }`))));
@@ -68,7 +68,7 @@ ${bodies.map((_, i) => `    case ${i}: go${i}(n, m); break;`).join("\n")}
   const numbers = [...new Set([0n, 1n, most(type), most(type) - 1n, least(type), -1n, most(other), most(other) + 1n])];
   for (const n of numbers.filter((one) => one <= most(type) && one >= least(type))) {
     for (const m of new Set([most(type), n])) {
-      // Um laço do sh começa os programas mais depressa do que o Node.
+      // A loop of sh starts the programs faster than Node.
       const loop = `i=0; while [ $i -lt ${bodies.length} ]; do "$0" ${n} ${m} $i 2>&1; echo "= $?"; i=$((i+1)); done`;
       const [plain, optimized] = (await Promise.all(programs.map((program) => run("/bin/sh", ["-c", loop, program])))).map(({ text }) => text.split(/(?<=^= \d+\n)/m));
       runs += bodies.length;

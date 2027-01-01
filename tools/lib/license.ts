@@ -1,10 +1,10 @@
-// A licença da Types e os créditos de terceiros acompanham toda cópia do compilador.
+// The Types licence and the third-party credits go with every copy of the compiler.
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const licenseFiles = ["LICENSE", "THIRD-PARTY.md"] as const;
 
-/** Copia os dois arquivos para out; falha antes de copiar se um deles faltar ou estiver vazio. */
+/** Copies both files to out; fails before copying if one of them is missing or empty. */
 export function copyLicense(root: string, out: string): void {
   for (const name of licenseFiles) {
     const path = join(root, name);

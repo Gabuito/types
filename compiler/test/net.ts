@@ -1,6 +1,6 @@
-// Confere std/net com net.ty, contra servidores e clientes do Node: a ida e a volta, os prazos, cada motivo de falha,
-// o que sobra aberto e, no Linux, a busca de nomes em um servidor de DNS próprio.
-// Uso: node compiler/test/net.ts [--wine] [--work PASTA] [--partial]
+// Checks std/net with net.ty, against servers and clients of Node: the round trip, the timeouts, each reason of failure,
+// what stays open and, on Linux, the name lookup in a DNS server of its own.
+// Usage: node compiler/test/net.ts [--wine] [--work DIR] [--partial]
 import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,7 +29,7 @@ if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
 type Running = { ended: Promise<{ exit: number | null; stdout: string; stderr: string; ms: number }>; port: Promise<number> };
 function start(args: string[], before: string[] = []): Running {
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, file, ...args] : [...before, file, ...args];
-  const begin = Date.now(); // antes de criar o processo, que pode começar a rodar antes de o spawn voltar
+  const begin = Date.now(); // before creating the process, which can start running before spawn returns
   const child = spawn(command[0]!, command.slice(1), { cwd: folder, stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
   let [stdout, stderr] = ["", ""];
   child.stdout.setEncoding("utf8").on("data", (text) => stdout += text);
@@ -42,7 +42,7 @@ function start(args: string[], before: string[] = []): Running {
   }));
   return { ended, port };
 }
-// O que o programa escreve, sem o que é igual em todos: código 0 e nenhum bloco vivo no fim.
+// What the program writes, without what is equal in all: exit code 0 and no block alive at the end.
 async function said(args: string[], before: string[] = []): Promise<string> {
   const { exit, stdout, stderr } = await start(args, before).ended;
   return exit === 0 && /^alloc live=0 peak=\d+ count=\d+\n$/.test(stderr) ? stdout.slice(0, -1) : `${exit} ${stdout} ${stderr}`;
@@ -65,7 +65,7 @@ async function serving<T>(host: string, handler: (socket: Socket) => void, body:
 const hasSix = await serving("::1", () => {}, async () => true).catch(() => false);
 if (!hasSix) console.log("NÃO RODOU o IPv6: este computador não tem ::1");
 
-// ---------------------------------------------------------------- quem liga
+// ---------------------------------------------------------------- who connects
 
 const upper = (socket: Socket) => socket.on("data", (data) => socket.write(String(data).toUpperCase())).on("end", () => socket.end());
 for (const text of ["a", "linha\noutra", "x".repeat(30_000)]) {
@@ -75,7 +75,7 @@ for (const text of ["a", "linha\noutra", "x".repeat(30_000)]) {
     expect(`${text.length} bytes por localhost`, await said(["call", "localhost", `${port}`, "5000", text]), `${back}|127.0.0.1:${port}`);
   });
 }
-// Quem escreve uma letra por vez, com pausas menores que o prazo, não o esgota.
+// Whoever writes one letter at a time, with pauses shorter than the timeout, does not use it up.
 await serving("127.0.0.1", async (socket) => {
   for (const c of "devagar") {
     await sleep(200);
@@ -91,7 +91,7 @@ await serving("127.0.0.1", (socket) => socket.on("data", (data) => taken += data
   expect("os 20 MB chegaram", taken, 20_000_000);
 });
 
-// Com o número que o sistema deu, ou 0 se o erro não veio dele.
+// With the number that the system gave, or 0 if the error did not come from it.
 const failed = (reason: string, address: string, linux = 0, other = 0) => `falhou: ${reason}/${windows ? other : linux} em ${address}`;
 await serving("127.0.0.1", () => {}, async (port) => {
   const { stdout, ms } = await start(["wait", "127.0.0.1", `${port}`, "700"]).ended;
@@ -126,7 +126,7 @@ await serving("127.0.0.1", () => {}, async (port) => {
   expect("ler zero bytes", [exit, /D0008/.test(stderr)], [101, true]);
 });
 
-// ---------------------------------------------------------------- quem espera
+// ---------------------------------------------------------------- who waits
 
 async function calling(host: string, port: number, parts: string[]): Promise<{ text: string; local: number }> {
   return await new Promise((resolve, reject) => {
@@ -160,7 +160,7 @@ for (const [host, peers] of [["127.0.0.1", ["127.0.0.1"]], ["0.0.0.0", ["127.0.0
 await serving("127.0.0.1", () => {}, async (port) => {
   expect("porta em uso", await said(["take", "127.0.0.1", `${port}`]), failed("addressInUse", `127.0.0.1:${port}`, 98, 10048));
 });
-{ // A porta de um servidor que acabou de atender pode ser usada de novo.
+{ // The port of a server that has just finished serving can be used again.
   const echo = start(["echo", "127.0.0.1", "1", "5000"]);
   const port = await echo.port;
   await calling("127.0.0.1", port, ["x"]);
@@ -169,7 +169,7 @@ await serving("127.0.0.1", () => {}, async (port) => {
 }
 expect("endereço de outra máquina", await said(["take", "203.0.113.7", "0"]), failed("unreachable", "203.0.113.7:0", 99, 10049));
 
-// ---------------------------------------------------------------- nomes, no Linux
+// ---------------------------------------------------------------- names, on Linux
 
 if (!windows) await names();
 async function names() {
@@ -200,7 +200,7 @@ async function names() {
     head[7] = records.length;
     return Buffer.concat([head, question.subarray(12), ...records]);
   };
-  // O nome que cada pergunta traz e o que o servidor responde. null: nada.
+  // The name that each question brings and what the server answers. null: nothing.
   const reply = (question: Buffer, byStream: boolean): Buffer[] => {
     let name = "";
     let at = 12;
@@ -217,17 +217,17 @@ async function names() {
       case "apelido.exemplo.": return [answer(question, 0, isFour ? [record(5, [1, 97, 0]), four(127, 0, 0, 1)] : [record(5, [1, 97, 0])])];
       case "segundo.exemplo.": return [answer(question, 0, isFour ? [four(127, 0, 0, 78), four(127, 0, 0, 1)] : [])];
       case "seis.exemplo.": return [answer(question, 0, isFour ? [] : [six(1)])];
-      case "surdo.exemplo.": return isFour ? [answer(question, 0, [four(127, 0, 0, 1)])] : []; // nada para IPv6
+      case "surdo.exemplo.": return isFour ? [answer(question, 0, [four(127, 0, 0, 1)])] : []; // nothing for IPv6
       case "meio.dentro.exemplo.": return [answer(question, 2, [])];
       case "meio.": return [answer(question, 0, isFour ? [four(127, 0, 0, 1)] : [])];
       case "pior.dentro.exemplo.": return [answer(question, 2, [])];
-      case "recusado.exemplo.": return [answer(question, 0, isFour ? [four(224, 0, 0, 1), four(127, 0, 0, 78)] : [])]; // não se liga a 224.0.0.1
+      case "recusado.exemplo.": return [answer(question, 0, isFour ? [four(224, 0, 0, 1), four(127, 0, 0, 78)] : [])]; // does not connect to 224.0.0.1
       case "longe.exemplo.": return [answer(question, 0, isFour ? [four(224, 0, 0, 1)] : [])];
       case "vazio.exemplo.": return [answer(question, 0, [])];
       case "quebrado.exemplo.": return [answer(question, 2, [])];
       case "cortado.exemplo.": return [answer(question, 0, [four(127, 0, 0, 1)]).subarray(0, question.length + 14)];
       case "mudo.exemplo.": return [];
-      case "falso.exemplo.": { // respostas que não são a esta pergunta vêm antes
+      case "falso.exemplo.": { // answers that are not to this question come first
         const other = answer(question, 0, [four(127, 0, 0, 79)]);
         other[0] = other[0]! ^ 1;
         const wrong = answer(question, 0, [four(127, 0, 0, 79)]);
@@ -276,7 +276,7 @@ async function names() {
     await of("quebrado.exemplo", failed("other", `quebrado.exemplo:${port}`), null);
     await of("nenhum.exemplo", failed("nameNotFound", `nenhum.exemplo:${port}`), ["nenhum.exemplo.1", "nenhum.exemplo.28", "nenhum.exemplo.dentro.exemplo.1", "nenhum.exemplo.dentro.exemplo.28"]);
     await of("mudo.exemplo", failed("timedOut", `mudo.exemplo:${port}`), null, "600");
-    // Um servidor com zona, fe80::1%eth0. O strace diz que há IPv6 e mostra a quem o programa pergunta.
+    // A server with a zone, fe80::1%eth0. strace says that there is IPv6 and shows whom the program asks.
     if (run(["strace", "-V"], "").exit === 0) {
       const other = join(folder, "nomes-zona");
       mkdirSync(other);
@@ -297,7 +297,7 @@ async function names() {
   stream.close();
 }
 
-// ---------------------------------------------------------------- cada chamada ao sistema que falha, no Linux
+// ---------------------------------------------------------------- each system call that fails, on Linux
 
 if (!windows) {
   const log = join(folder, "strace.txt");
@@ -319,7 +319,7 @@ if (!windows) {
         expect(`${call} com ${error}: fecha`, opened.every((one) => lines.includes(`close(${one})`)), true);
       });
     }
-    for (const call of ["poll", "connect", "sendto", "recvfrom"]) { // um sinal interrompe a chamada, e ela é repetida
+    for (const call of ["poll", "connect", "sendto", "recvfrom"]) { // a signal interrupts the call, and it is repeated
       await serving("127.0.0.1", upper, async (port) => {
         expect(`${call} interrompida`, await said(["call", "127.0.0.1", `${port}`, "3000", "a"], ["strace", "-o", log, "-e", `inject=${call}:error=EINTR:when=1`]), `A|127.0.0.1:${port}`);
       });
@@ -327,7 +327,7 @@ if (!windows) {
     for (const [call, error, reason, code] of [["bind", "EACCES", "denied", 13], ["listen", "EADDRINUSE", "addressInUse", 98], ["socket", "EMFILE", "other", 24]] as const) {
       expect(`${call} com ${error}`, await said(["take", "127.0.0.1", "0"], ["strace", "-o", log, "-e", `inject=${call}:error=${error}:when=1`]), failed(reason, "127.0.0.1:0", code));
     }
-    { // o sistema que recusa a espera, sempre: quem espera sem prazo termina com a falha, em vez de pedir sem parar
+    { // the system refuses the wait, always: whoever waits without a timeout ends with the failure, instead of asking forever
       const { exit, stdout } = await start(["echo", "127.0.0.1", "1", "3000"], ["strace", "-o", log, "-e", "inject=poll:error=ENOMEM"]).ended;
       expect("accept com poll que falha", [exit, stdout.startsWith("falhou: other/12 em 127.0.0.1:"), readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("poll(")).length], [0, true, 1]);
     }

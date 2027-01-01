@@ -1,8 +1,8 @@
-// types audit: cada raw de um programa, com o comentário de cima ou no reason, e o de cada módulo da std, que sempre tem
-// motivo; as linhas do runtime; e o que o compilador recusa dentro da std, com a posição: para isso, o texto da std que
-// está dentro de uma cópia do compilador é trocado por outro do mesmo tamanho. No Linux, readText de um arquivo de 100 MB
-// usa no máximo 1,1 vez o tamanho dele (types-4.md, critério 15).
-// Uso: node compiler/test/audit.ts [--wine] [--work PASTA]
+// types audit: each raw of a program, with the comment above it or in the reason, and the one of each std module, which always
+// has a reason; the lines of the runtime; and what the compiler refuses inside std, with the position: for that, the text of
+// std that is inside a copy of the compiler is replaced by another of the same size. On Linux, readText of a 100 MB file
+// uses at most 1.1 times its size (types-4.md, criterion 15).
+// Usage: node compiler/test/audit.ts [--wine] [--work DIR]
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -20,7 +20,7 @@ function expect(name: string, actual: unknown, wanted: unknown): void {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 1500)}\n  obtido:   ${a?.slice(0, 1500)}`);
 }
 
-// ---------------------------------------------------------------- um programa
+// ---------------------------------------------------------------- a program
 
 const runtime = join(root, "compiler/runtime");
 const assembly = readdirSync(runtime).filter((name) => /\.(?:inc|asm)$/.test(name))
@@ -83,9 +83,9 @@ expect("std: cada raw está na lista", told.map((one) => one.at).sort(), written
 expect("std: há bastante", told.length >= 40, true);
 expect("std: cada raw tem o motivo", told.filter((one) => one.reason === null || one.reason.split(" ").length < 5), []);
 
-// ---------------------------------------------------------------- o que a std não pode
+// ---------------------------------------------------------------- what std may not do
 
-// Cada troca precisa existir no texto do compilador e ter o mesmo tamanho.
+// Each replacement has to exist in the text of the compiler and have the same size.
 const text = readFileSync(compiler);
 writeFileSync(file, 'import { readText } from "std/fs";\nexport function main(): void { }\n');
 const place = (module: string, before: string, inside: string) => {
@@ -116,9 +116,9 @@ for (const [name, from, to, code, at] of changes) {
   expect(name, [result.exit, result.stderr.split("\n")[0]!.split(" ").slice(0, 2)], [1, [`${at}:`, code]]);
 }
 
-// ---------------------------------------------------------------- ptr de cada tipo
+// ---------------------------------------------------------------- ptr of each type
 
-// Escreve e lê cada largura no meio de oito bytes, que são conferidos um a um.
+// Writes and reads each width in the middle of eight bytes, which are checked one by one.
 const types = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize"].map((name) => ({ name, signed: name[0] === "i", bits: name === "usize" ? 64 : Number(name.slice(1)) }));
 const bytes = Array.from({ length: 24 }, (_, i) => (i * 37 + 129) % 256);
 const memory = Buffer.from(bytes);
@@ -151,7 +151,7 @@ for (const how of [[], ["--internal-plain"]]) {
   expect(`ptr de cada tipo ${how}`, launch([widths]).stdout.trimEnd().split("\n"), said);
 }
 
-// ---------------------------------------------------------------- readText e 100 MB
+// ---------------------------------------------------------------- readText and 100 MB
 
 if (!windows) {
   const size = 100_000_000;

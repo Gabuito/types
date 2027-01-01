@@ -17,7 +17,7 @@ static char *sample(void) {
   return text;
 }
 
-// O menor texto que, lido de volta, dá o mesmo valor. Basta para os valores daqui, sem expoente.
+// The shortest text that, read back, gives the same value. Enough for the values here, without an exponent.
 static const char *shortest(double x) {
   static char text[2][400];
   static int next;

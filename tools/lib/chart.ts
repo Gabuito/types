@@ -8,8 +8,8 @@ const series = [
   { implementation: "types-run", name: "Runner", color: "orange" },
 ];
 
-// Um painel por programa: tempo da Types em vezes o C -O0, ao longo dos commits.
-// Devolve null enquanto não houver medida da Types.
+// One panel per program: time of Types in multiples of C -O0, along the commits.
+// Returns null while there is no measurement of Types.
 export function timeChart(entries: Entry[]): string | null {
   const shown = entries.slice(-50);
   const programs = [...new Set(shown.flatMap((entry) => entry.measures.map((measure) => measure.program)))]
@@ -48,7 +48,7 @@ export function timeChart(entries: Entry[]): string | null {
     parts.push(`<text x="${panel.left - 6}" y="${y(1) + 4}" text-anchor="end">1x</text>`);
     values.forEach((line, seriesIndex) => {
       const color = series[seriesIndex]!.color;
-      // Uma falha entre duas medidas interrompe a linha, em vez de ser escondida por ela.
+      // A failure between two measurements breaks the line, instead of being hidden by it.
       let path = "";
       let drawing = false;
       line.forEach((value, position) => {

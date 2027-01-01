@@ -1,7 +1,7 @@
-// Compara f32 com o float do clang: cada operação, comparação e conversão, e a escrita e a leitura
-// como texto, em valores sorteados pelos bits e perto dos limites. Os dois programas sorteiam os
-// mesmos valores e dão um resumo por bloco; se um difere, os dois mostram os valores do bloco.
-// Uso: node compiler/test/floats.ts [--seed N] [--count MILHARES] [--wine]
+// Compares f32 with clang's float: each operation, comparison and conversion, and writing and reading
+// as text, in values drawn by their bits and close to the limits. Both programs draw the
+// same values and give a digest per block; if one differs, both show the values of the block.
+// Usage: node compiler/test/floats.ts [--seed N] [--count THOUSANDS] [--wine]
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -14,11 +14,11 @@ const { values: options } = parseArgs({
 const folder = workFolder("floats");
 const launch = (command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 600_000 });
 
-// O texto exato de n * 2^-150, o meio de dois subnormais se n é ímpar, e os de números logo ao lado.
+// The exact text of n * 2^-150, the midpoint of two subnormals if n is odd, and those of numbers right beside it.
 const small = Array.from({ length: 200 }, (_, i) => (BigInt(i < 100 ? i : i * i * 419) * 2n + 1n) * 5n ** 150n).flatMap((digits) =>
   [`${digits}e-150`, `${digits}1e-151`, `${digits - 1n}9e-151`]);
 
-// [nome, em Types, em C]: x e y são f32, d é f64, u e i são inteiros de 64 bits sorteados.
+// [name, in Types, in C]: x and y are f32, d is f64, u and i are random 64-bit integers.
 const both = (name: string, types: string, c = types): [string, string, string] => [name, `same(${types})`, `same(${c})`];
 const yes = (name: string, op: string, c = op): [string, string, string] => [name, `x ${op} y ? 1 : 0`, `x ${c} y ? 1 : 0`];
 const within = (type: string, low: string, high: string): [string, string, string] =>
@@ -279,7 +279,7 @@ const checked = async () => {
     if (lines[0].length !== lines[1].length) throw new Error(`o programa escreveu ${lines[0].length - 1} linhas, e a referência, ${lines[1].length - 1}`);
     return [lines[0].slice(0, -1), lines[1].slice(0, -1)] as const;
   };
-  const failed = new Map<number, number>(); // operação e o primeiro bloco em que difere
+  const failed = new Map<number, number>(); // operation and the first block in which it differs
   const step = 50;
   for (let first = 0; first < blocks; first += step) {
     const [actual, wanted] = given(first, Math.min(blocks, first + step));

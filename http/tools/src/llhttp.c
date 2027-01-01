@@ -1,4 +1,4 @@
-/* Lê um texto com o llhttp e entrega o resumo de cada requisição inteira, igual ao de reader.ty. */
+/* Reads a text with llhttp and gives the digest of each whole request, equal to that of reader.ty. */
 #include "llhttp.h"
 #include <string.h>
 
@@ -8,7 +8,7 @@ typedef unsigned long long u64;
 
 typedef struct {
   llhttp_t parser;
-  u64 *digests; /* de cada requisição */
+  u64 *digests; /* of each request */
   unsigned count;
   u64 url, body, sum, field;
   int trailers;
@@ -40,12 +40,12 @@ static int on_method_end(llhttp_t *p) {
   return 0;
 }
 static int on_url(llhttp_t *p, const char *at, size_t size) {
-  Reader *r = (Reader *)p; /* vem em partes seguidas, porque a entrada é uma só */
+  Reader *r = (Reader *)p; /* comes in consecutive parts, because the input is a single one */
   if (r->url_size == 0) r->url_at = at;
   r->url_size += size;
   return 0;
 }
-/* Só o caminho e a consulta: sem http://servidor, e sem um ? que nada tem depois. */
+/* Only the path and the query: without http://server, and without a ? that has nothing after it. */
 static int on_url_end(llhttp_t *p) {
   Reader *r = (Reader *)p;
   const char *at = r->url_at, *end = at + r->url_size;
@@ -75,7 +75,7 @@ static int on_field_end(llhttp_t *p) {
 }
 static int on_value(llhttp_t *p, const char *at, size_t size) {
   Reader *r = (Reader *)p;
-  /* O llhttp entrega os espaços do fim, que não são do valor. */
+  /* llhttp gives the spaces at the end, which are not part of the value. */
   while (size > 0 && (at[size - 1] == ' ' || at[size - 1] == '\t')) size--;
   r->field = mix(r->field, at, size);
   return 0;
@@ -101,7 +101,7 @@ static int on_end(llhttp_t *p) {
   return 0;
 }
 
-/* Devolve quantas requisições terminaram, e em *error o código do llhttp, ou 0. */
+/* Returns how many requests ended, and in *error the llhttp code, or 0. */
 unsigned read_llhttp(const char *input, size_t size, u64 *digests, int *error) {
   static llhttp_settings_t settings;
   if (settings.on_message_begin == 0) {

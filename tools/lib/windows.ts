@@ -1,13 +1,13 @@
-// Os testes do compilador que também rodam no Windows, fora do host da sessão.
+// The compiler's tests that also run on Windows, outside the session host.
 
-// Os que compare.ts roda na pasta montada por kit.ts.
+// Those that compare.ts runs in the directory built by kit.ts.
 export const compilerTests = [["programs"], ["host", "--partial"], ["fuzz", "--seed", "1", "--count", "300"],
   ["fuzz-managed", "--seed", "1", "--count", "300"], ["numbers"], ["collector"],
   ["images"], ["methods"], ["collections", "--thousands", "100"], ["fuzz-passing", "--seed", "1", "--count", "300"],
   ["docs"], ["unused", "--seed", "1", "--count", "300"],
   ["library"], ["modules"], ["passages"], ["split", "--seed", "1", "--count", "300"]];
 
-// Os grupos da passada no GitHub, um por máquina; "comparison" é compare.ts.
+// The groups of the GitHub run, one per machine; "comparison" is compare.ts.
 export const groups: Record<string, string[][]> = {
   comparison: [],
   compiler: compilerTests,

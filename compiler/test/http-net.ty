@@ -1,5 +1,5 @@
-// A rede de mentira de http-cut.ts: uma só conexão, que recebe um texto e guarda o que foi enviado. O sorteio
-// decide quanto chega e quanto sai de cada vez.
+// The fake network of http-cut.ts: a single connection, which receives a text and keeps what was sent. The random
+// draw decides how much arrives and how much leaves each time.
 import { NOT_YET } from "std/internal/bytes";
 
 export const TO_READ: u64 = 1;
@@ -7,10 +7,10 @@ export const TO_WRITE: u64 = 4;
 
 export interface Poller {
   input: string;
-  at: usize; // o que já chegou
+  at: usize; // what has already arrived
   sent: string[];
-  state: u64; // do sorteio, nunca 0
-  isFull: boolean; // cada leitura traz tudo o que cabe
+  state: u64; // of the random draw, never 0
+  isFull: boolean; // each read brings everything that fits
   isOpen: boolean;
 }
 
@@ -25,7 +25,7 @@ export function draw(ref p: Poller, limit: usize): usize {
   return usize(p.state % u64(limit));
 }
 
-// Tudo o que cabe, um pouco, ou nada por agora.
+// Everything that fits, a little, or nothing for now.
 function amount(ref p: Poller, most: usize): usize {
   const kind = draw(ref p, 8);
   return kind === 0 ? 0 : p.isFull || kind < 4 ? most : kind < 6 ? 1 : 1 + draw(ref p, most);

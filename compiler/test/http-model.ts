@@ -1,5 +1,5 @@
-// O que std/http deve responder, escrito a partir da seção 10 de docs/types-3.md e das RFCs 9110 e 9112, e não a
-// partir de std/http.ty. Cada linha é julgada quando o LF chega, ou quando passa do limite sem ele.
+// What std/http must answer, written from section 10 of docs/types-3.md and RFCs 9110 and 9112, and not from
+// std/http.ty. Each line is judged when the LF arrives, or when it goes past the limit without one.
 export type Seen = { method: string; path: string; query: string; headers: [string, string][]; body: string };
 export type Step = { continue: true } | { refuse: number } | { request: Seen; stays: boolean; isHead: boolean };
 export type Limits = { target: number; head: number; body: number };
@@ -14,13 +14,13 @@ function isHost(text: string): boolean {
 }
 const plain = (host: string) => host.toLowerCase().replace(/:(80)?$/, "");
 
-// Bytes como texto em latin1.
+// Bytes as latin1 text.
 export function model(input: string, limits: Limits = DEFAULTS): Step[] {
   const steps: Step[] = [];
   let pos = 0;
   const refuse = (status: number) => (steps.push({ refuse: status }), steps);
   while (true) {
-    // ---- primeira linha
+    // ---- first line
     const lf = input.indexOf("\n", pos);
     if (lf < 0 && input.length - pos <= limits.target + 64) return steps;
     const line = input.slice(pos, lf < 0 ? undefined : lf);
@@ -56,7 +56,7 @@ export function model(input: string, limits: Limits = DEFAULTS): Step[] {
       path = whole[2] === "" ? "/" : whole[2]!;
     }
     pos = lf + 1;
-    // ---- cabeçalhos
+    // ---- headers
     let used = 0;
     const fields = (): [string, string][] | number | null => {
       const all: [string, string][] = [];
@@ -100,7 +100,7 @@ export function model(input: string, limits: Limits = DEFAULTS): Step[] {
         if (digits.length === text.length && end < 0) return steps;
         if (digits === "") return refuse(400);
         const after = text.slice(digits.length);
-        // O que vem depois do número é uma extensão, que começa por ; e talvez por espaços.
+        // What comes after the number is an extension, which starts with ; and perhaps with spaces.
         const extra = /^(?:[ \t]*(?:;[\t\x20-\x7e\x80-\xff]*)?)/.exec(after)![0];
         const spaces = /^[ \t]*/.exec(after)![0];
         const next = after.slice(extra.length);

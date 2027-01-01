@@ -17,14 +17,14 @@ typedef struct {
   uint32_t level;
   side side;
   int nullable;
-  list productions; // nenhuma se é terminal
+  list productions; // none if it is a terminal
   uint32_t *first;
 } symbol;
 
 typedef struct {
   symbol *symbols;
   production *productions;
-  uint32_t count, production_count, words; // de 32 bits em cada conjunto
+  uint32_t count, production_count, words; // of 32 bits in each set
 } grammar;
 
 typedef struct {
@@ -34,7 +34,7 @@ typedef struct {
 typedef struct {
   item *kernel;
   uint32_t count;
-  int32_t *moves; // por símbolo, ou -1
+  int32_t *moves; // by symbol, or -1
   int waiting;
 } state;
 
@@ -42,13 +42,13 @@ typedef enum { ERROR, SHIFT, REDUCE, ACCEPT, REFUSE } kind;
 
 typedef struct {
   kind kind;
-  uint32_t to; // estado ou produção
+  uint32_t to; // state or production
 } action;
 
 typedef struct {
   state *states;
   uint32_t count, conflicts;
-  action *actions; // count * símbolos
+  action *actions; // count * symbols
 } table;
 
 typedef struct tree {
@@ -130,7 +130,7 @@ static void find_first(grammar *g) {
   }
 }
 
-// Guarda pedaços das linhas, que ela divide.
+// Keeps pieces of the lines, which it splits.
 static grammar read_grammar(char **lines, size_t count, size_t first_line) {
   grammar g = {0};
   place_of(&g, "$");
@@ -178,7 +178,7 @@ static grammar read_grammar(char **lines, size_t count, size_t first_line) {
 }
 
 typedef struct {
-  uint32_t **ahead; // de cada símbolo que pode começar aqui
+  uint32_t **ahead; // of each symbol that can start here
   list found, pending;
 } closure;
 
@@ -297,7 +297,7 @@ static void describe(const grammar *g, action a) {
   for (uint32_t i = 0; i < p->right.count; i++) printf(" %s", g->symbols[p->right.items[i]].name);
 }
 
-// ERROR se a precedência não decide
+// ERROR if the precedence does not decide
 static action choose(const grammar *g, action current, uint32_t token, action reduce, uint32_t production) {
   if (current.kind == ERROR) return reduce;
   if (current.kind != SHIFT) return (action){0};
@@ -315,7 +315,7 @@ static int by_production(const void *a, const void *b) {
   return x->production < y->production ? -1 : x->production > y->production;
 }
 
-// Com shown, escreve os conflitos: só se sabe quantos são depois de montar a tabela inteira.
+// With shown, writes the conflicts: how many there are is only known after building the whole table.
 static void build_actions(table *t, const grammar *g, closure *c, int shown) {
   item *complete = take((g->production_count + 64) * sizeof *complete);
   t->conflicts = 0;
@@ -375,7 +375,7 @@ static tree *branch(uint32_t symbol, tree **children, uint32_t count) {
   return made;
 }
 
-// Devolve a árvore, ou NULL e onde parou.
+// Returns the tree, or NULL and where it stopped.
 static tree *parse(const grammar *g, const table *t, const list *tokens, uint32_t *at, uint32_t *stopped) {
   uint32_t depth = 0, room = 64, *states = take(room * sizeof *states);
   tree **trees = take(room * sizeof *trees);

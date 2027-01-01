@@ -1,5 +1,5 @@
-// O que muda nas respostas desde a última versão publicada, e a parte da norma que manda mudar. Quem compara com ela
-// aceita só isto. Quando a referência passa para a versão seguinte, a lista volta a zero.
+// What changes in the answers since the last published version, and the part of the specification that orders it. Whoever
+// compares with that version accepts only this. When the reference moves to the next version, the list goes back to empty.
 export const REFERENCE = "0.6.0";
 
 export type Line = { line: number; column: number; code: string; said: string };
@@ -9,34 +9,34 @@ export const linesOf = (text: string): Line[] => [...text.matchAll(/^[^\n]*?:(\d
 const same = (a: Line, b: Line) => a.line === b.line && a.column === b.column && a.code === b.code && a.said === b.said;
 export const show = (one: Line) => `${one.line}:${one.column}: ${one.code} ${one.said}`;
 
-// Só o texto muda, com o mesmo código no mesmo lugar.
-// `isNow` recebe os dois textos, o programa e onde nele está o erro, e só aceita a troca exata.
+// Only the text changes, with the same code in the same place.
+// `isNow` receives the two texts, the program and where the error is in it, and only accepts the exact replacement.
 const MESSAGES = "12 de Types-3, mensagens";
 const later = /^(unknown_name: `(\w+)` is not declared): it is only declared on line (\d+), so declare it before this$/;
 const texts: [name: string, isNow: (old: string, now: string, text: string, at: number) => boolean][] = [
-  // O texto sem --json não escapa mais aspas nem barras.
+  // The text without --json no longer escapes quotes or backslashes.
   ["barras a mais", (old, now) => now === old.replace(/\\(["\\])/g, "$1")],
-  // Um `catch` sem `switch` mostra a forma, com o nome do erro que está nele.
+  // A `catch` without `switch` shows the form, with the name of the error that is in it.
   ["catch sem switch", (old, now, text, at) => {
     const name = /\bcatch\s*\(\s*(\w+)\s*\)\s*\{\s*$/.exec(text.slice(0, at))?.[1];
     return old.endsWith(", expected `switch`") && now === `${old}: a \`catch\` chooses by the kind of the error, as in \`switch (${name}.kind) { case "Name": ... }\``;
   }],
-  // Um nome que só é declarado depois: a linha citada vem depois do uso e o declara.
+  // A name that is only declared later: the cited line comes after the use and declares it.
   ["nome declarado depois", (old, now, text, at) => {
     const [, start, name, line] = later.exec(now) ?? [];
     const lines = text.split("\n");
     const after = lines.map((row, i) => (i + 1 === Number(line) ? row.slice(Math.max(0, at - lines.slice(0, i).join("\n").length - (i > 0 ? 1 : 0))) : "")).join("");
     return old === start && Number(line) >= text.slice(0, at).split("\n").length && new RegExp(`\\b(?:const|let)\\s+${name}\\b`).test(after);
   }],
-  // Erros separados por vírgula no `throws` de uma declaração, até a `{` ou o `uses`.
+  // Errors separated by commas in the `throws` of a declaration, up to the `{` or the `uses`.
   ["vírgula em throws", (old, now, text, at) => old === "syntax_error: found `,`, expected `{`" && now === "syntax_error: found `,`, expected `|`: a list of errors is written `throws A | B`"
     && /\bthrows\s[\w$|\s]*$/.test(text.slice(0, at)) && /^(?:\s*[,|]\s*[\w$]+)+\s*(?:\{|uses\b)/.test(text.slice(at))],
 ];
 
-// O erro que sai e os que entram no lugar dele. Cada regra devolve os que ela explica, ou null se não é dela.
-// `near` diz se outro erro está na mesma instrução.
+// The error that leaves and those that take its place. Each rule returns the ones it explains, or null if it is not its case.
+// `near` says whether another error is in the same statement.
 type Rule = { name: string; section: string; explains: (gone: Line, came: Line[], near: (one: Line) => boolean) => Line[] | null };
-// Só o que a versão publicada já recusava, no mesmo lugar: agora a recusa diz que é da `std`, até o Types-6.
+// Only what the published version already refused, in the same place: now it says that it is from `std`, until Types-6.
 const POINTERS = "12 de Types-4, `raw` com ponteiros";
 const pointers: Record<string, string> = {
   "T0201 unknown_name: `ptr` is not declared": "ptr",
@@ -55,7 +55,7 @@ export const rules: Rule[] = [
   },
 ];
 
-// Um programa para cada diferença, com o nome e a seção dela.
+// One program for each difference, with its name and its section.
 export const examples: [name: string, text: string][] = [
   [`barras a mais, seção ${MESSAGES}`, "export function main(): void uses io.out { print(1 \\ 2); }\n"],
   [`catch sem switch, seção ${MESSAGES}`, "export function main(): void { try { } catch (e) { return; } }\n"],
@@ -67,7 +67,7 @@ export const examples: [name: string, text: string][] = [
 ];
 
 export type Compared = { failures: string[]; used: string[] };
-// Compara as duas respostas inteiras ao programa `text`.
+// Compares the two whole answers to the program `text`.
 export function compare(before: string, now: string, text: string): Compared {
   const [old, all] = [linesOf(before), linesOf(now)];
   let gone = old.filter((one) => !all.some((other) => same(one, other)));

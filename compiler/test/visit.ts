@@ -1,11 +1,11 @@
-// O que map, filter, find, findIndex, some, every, reduce e sort fazem quando a função muda o vetor. O programa e este
-// arquivo sorteiam os mesmos casos: um vetor, um método e o que cada chamada faz com o vetor. O esperado é o que os
-// métodos do JavaScript fazem aqui, com as regras de docs/types-4.md, seção 19: o defeito D0010 se a visita chega ao
-// tamanho do começo, ou o sort acaba, com o vetor maior; map sem os buracos; find e findIndex sem as chamadas com um
-// índice que não existe mais. Depois de um defeito, o programa recomeça no caso seguinte.
-// Com --old, o compilador dado é um sem o defeito: os casos sem defeito têm que dar o mesmo, e nos outros ele visita
-// um elemento que o JavaScript não visita, ou perde o que foi acrescentado.
-// Uso: node compiler/test/visit.ts [--wine] [--seed N] [--count N] [--only sort|visit] [--old ARQUIVO]
+// What map, filter, find, findIndex, some, every, reduce and sort do when the function changes the array. The program and
+// this file draw the same cases: an array, a method and what each call does to the array. What is expected is what the
+// JavaScript methods do here, with the rules of docs/types-4.md, section 19: defect D0010 if the visit reaches the
+// starting length, or the sort ends, with the array larger; map without the holes; find and findIndex without the calls with
+// an index that no longer exists. After a defect, the program starts again at the next case.
+// With --old, the compiler given is one without the defect: the cases without a defect have to give the same, and in the
+// others it visits an element that JavaScript does not visit, or loses what was added.
+// Usage: node compiler/test/visit.ts [--wine] [--seed N] [--count N] [--only sort|visit] [--old FILE]
 import { spawn, spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,10 +18,10 @@ const { values: options } = parseArgs({
 const seed = Number(options.seed), count = Number(options.count);
 const METHODS = options.only === "sort" ? ["sort"] : ["map", "filter", "reduce", "some", "every", "find", "findIndex", ...(options.only === "visit" ? [] : ["sort"])];
 const SORT = METHODS.indexOf("sort");
-const MOST_CALLS = 40; // depois delas, a função só responde: sem o defeito, uma visita podia não acabar
+const MOST_CALLS = 40; // after them, the function only answers: without the defect, a visit might not end
 const folder = workFolder("visit");
 
-// ------------------------------------------------------------------ o programa
+// ------------------------------------------------------------------ the program
 
 const part = (type: string, of: (x: string) => string, back: (x: string) => string) => `
 function make_${type}(ref s: State, size: u32): ${type}[] {
@@ -61,7 +61,7 @@ function visit_${type}(ref s: State, method: u32, size: u32): string {
   return \`\${out}|\${list.map((x) => \`\${${back("x")}}\`).join(",")}|\${log}\`;
 }
 `;
-const only = options.only === "sort" ? " + 7" : ""; // o sort é o default
+const only = options.only === "sort" ? " + 7" : ""; // sort is the default
 const program = `interface Step { kind: u32; value: u32; }
 interface State { now: u32; calls: u32; once: boolean; plan: Step[][]; }
 function draw(ref s: State, below: u32): u32 {
@@ -103,7 +103,7 @@ const place = (isText: boolean, method: number): string => {
 };
 const told = [0, 1].map((text) => METHODS.map((name, i) => `defect D0010 array_grew at ${file}:${place(text === 1, i)}: ${grew(name)}\n`));
 
-// ------------------------------------------------------------------ o esperado
+// ------------------------------------------------------------------ what is expected
 
 type Case = { method: number; isText: boolean; line: string; grew: boolean; visited: number };
 function expected(at: number): Case {
@@ -138,13 +138,13 @@ function expected(at: number): Case {
   else if (method === 4) out = String(list.every((x, i) => !found(x, i)));
   else if (method === 5) out = String(list.find(found) ?? null);
   else { const i = list.findIndex(found); out = String(i < 0 ? null : i); }
-  // A visita chega ao tamanho do começo se nada a parou antes: nem a resposta, nem um índice que não existe mais.
+  // The visit reaches the starting length if nothing stopped it before: neither the answer, nor an index that no longer exists.
   const visited = once ? 0 : log.split(";").length - 1;
   const grew = list.length > size && (once || (!stopped && visited === size));
   return { method, isText, line: `${out}|${list.join(",")}|${log}`, grew, visited };
 }
 
-// ------------------------------------------------------------------ a comparação
+// ------------------------------------------------------------------ the comparison
 
 const binary = join(folder, `visit${exe}`);
 const command = options.old ?? compiler;
@@ -165,7 +165,7 @@ const launch = (from: number) => new Promise<{ status: number | null; stdout: st
 const failures: string[] = [];
 const used = METHODS.map((name) => ({ name, cases: 0, defects: 0 }));
 const last = seed + count;
-// Cada processo vai até o fim ou até um defeito, então cada parte é de um intervalo pequeno.
+// Each process goes to the end or to a defect, so each part covers a small range.
 async function work(from: number, to: number): Promise<void> {
   for (let at = from; at < to && failures.length < 10;) {
     const result = await launch(at);

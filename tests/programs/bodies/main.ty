@@ -65,7 +65,7 @@ export function main(): void uses io.out {
     planet(12.8943695621391310, -15.1111514016986312, -0.223307578892655734, 0.00296460137564761618, 0.00237847173959480950, -0.0000296589568540237556, 0.0000436624404335156298),
     planet(15.3796971148509165, -25.9193146099879641, 0.179258772950371181, 0.00268067772490389322, 0.00162824170038242295, -0.0000951592254519715870, 0.0000515138902046611451),
   ];
-  for (const body of bodies.slice(1)) { // o conjunto fica parado
+  for (const body of bodies.slice(1)) { // the system as a whole stays still
     sun.vx -= body.vx * body.mass / sun.mass;
     sun.vy -= body.vy * body.mass / sun.mass;
     sun.vz -= body.vz * body.mass / sun.mass;

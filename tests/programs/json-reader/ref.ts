@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-// Um leitor escrito à mão, como o da versão em Types, em vez de JSON.parse.
+// A reader written by hand, like that of the Types version, instead of JSON.parse.
 type Value = null | boolean | number | string | Value[] | Map<string, Value>;
 
 class Invalid extends Error {}
@@ -14,7 +14,7 @@ class Reader {
   }
 
   fail(message: string): never {
-    // a posição é em bytes, como na Types
+    // the position is in bytes, as in Types
     throw new Invalid(`${message} na posição ${Buffer.byteLength(this.text.slice(0, this.at))}`);
   }
 

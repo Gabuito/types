@@ -1,5 +1,5 @@
-// Começa um programa em um conjunto de processos do Windows com um limite de memória, para memory.ts.
-// Uso: job.exe processo|conjunto bytes programa [argumentos]; termina com o código do programa.
+// Starts a program in a Windows process group with a memory limit, for memory.ts.
+// Usage: job.exe processo|conjunto bytes program [arguments]; ends with the exit code of the program.
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +19,7 @@ int main(int count, char **values) {
   PROCESS_INFORMATION made;
   if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &start, &made)) return 4;
   if (!AssignProcessToJobObject(job, made.hProcess)) return 5;
-  // O Wine 9 aceita o limite e não o guarda.
+  // Wine 9 accepts the limit and does not keep it.
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION kept = {0};
   QueryInformationJobObject(job, JobObjectExtendedLimitInformation, &kept, sizeof kept, NULL);
   if (kept.BasicLimitInformation.LimitFlags != limits.BasicLimitInformation.LimitFlags) return TerminateProcess(made.hProcess, 0), 6;

@@ -1,6 +1,6 @@
-// Acrescenta à validação de um commit os resultados de outro computador.
-// node tools/record.ts [--note TEXTO] results.json [results.json ...]
-// --note acrescenta uma explicação aos resultados dados.
+// Adds to the validation of a commit the results of another computer.
+// node tools/record.ts [--note TEXT] results.json [results.json ...]
+// --note adds an explanation to the results given.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -30,7 +30,7 @@ for (const result of results) {
   if (result.commit !== commit) throw new Error("os resultados são de commits diferentes");
   if (!isDevice(result.platform)) throw new Error(`${result.platform} vem de tools/validate.ts, não daqui`);
 }
-// O repositório é público. O comparador já retira estes caminhos; aqui é a última barreira.
+// The repository is public. The comparer already removes these paths; here is the last barrier.
 const personal = /[A-Za-z]:[\\/]+Users[\\/]|\/home\/|\/mnt\/[a-z]\/|\/root\//i.exec(JSON.stringify(results));
 if (personal) throw new Error(`os resultados contêm um caminho da máquina, perto de "${personal[0]}"`);
 

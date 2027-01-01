@@ -1,5 +1,5 @@
-// Confere os projetos de examples/: tipos, estilo, os testes de cada um e o que o programa pronto responde.
-// Uso: node compiler/test/examples.ts [--wine] [--work PASTA]
+// Checks the projects of examples/: types, style, the tests of each one and what the built program answers.
+// Usage: node compiler/test/examples.ts [--wine] [--work DIR]
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 600)}\n  obtido:   ${a?.slice(0, 600)}`);
 }
 
-// Em uma cópia, porque os testes e a construção gravam arquivos.
+// In a copy, because the tests and the build write files.
 cpSync(join(root, "examples"), join(folder, "examples"), { recursive: true });
 const examples = readdirSync(join(folder, "examples"));
 const types = (name: string, ...args: string[]) => run([...start, compiler, ...args], "", { cwd: join(folder, "examples", name), timeoutMs: 300_000 });
@@ -44,7 +44,7 @@ const change = (file: string, from: string, to: string) => {
   writeFileSync(path, text);
   return [...new Set(codes)];
 };
-// O que o README diz da lista de efeitos: gravar um arquivo não passa sem aparecer nela.
+// What the README says about the list of effects: writing a file does not go by without appearing in it.
 expect("gravar sem dizer é recusado", change("src/notes.ty", "    return text;", '    try writeText("x", text);\n    return text;'), ["T0601"]);
 expect("types.json diz todos os efeitos", change("types.json", ', "fs.read"', "").length > 0, true);
 
@@ -60,9 +60,9 @@ writeFileSync(join(notes, "a.txt"), "milk\nbread and milk\r\n");
 writeFileSync(join(notes, "b.txt"), Buffer.from([0x6d, 0x69, 0x6c, 0x6b, 0xff]));
 writeFileSync(join(notes, "pão.txt"), 'milk "é" \\ \t\n');
 writeFileSync(join(notes, "z.txt"), "x".repeat(1048577));
-// No Windows, criar um link pede uma permissão que nem todo usuário tem.
+// On Windows, creating a link asks for a permission that not every user has.
 const links = process.platform !== "win32";
-// O Wine não mostra um link que aponta para si mesmo.
+// Wine does not show a link that points to itself.
 const loop = links && !wine;
 writeFileSync(join(notes, "linha.txt"), `${"é".repeat(5000)}cheese${"é".repeat(5000)}`);
 if (links) {
@@ -78,7 +78,7 @@ const call = (id: number, name: string, args?: object) => request(id, "tools/cal
 const said = (id: number, text: string, isError = false) =>
   ({ jsonrpc: "2.0", id, result: { resultType: "complete", content: [{ type: "text", text }], isError, _meta: info } });
 const fault = (id: unknown, code: number) => ({ id, code });
-const lost = (code: number) => ({ code }); // sem id, porque o pedido não tinha um que servisse
+const lost = (code: number) => ({ code }); // without an id, because the request had none that would do
 const absent = "there is no such note";
 
 const outside = "it is outside of the folder";
@@ -127,7 +127,7 @@ const conversation: [string, unknown][] = [
   [request(22, "tools/call", { name: "read", arguments: { name: "a.txt" } }), said(22, "milk\nbread and milk\r\n")],
 ];
 if (links) conversation.push([call(23, "read", { name: "fora.txt" }), said(23, outside, true)]);
-// Um nome de fora recebe sempre a mesma resposta, exista ou não, seja qual for o tamanho.
+// A name from outside always gets the same answer, whether it exists or not, whatever its length.
 for (const [i, name] of ["../grande.bin", "..\\grande.bin", "..\\nada", "..\\segredo.txt", join(folder, "grande.bin"), "a.txt:x", "CON", ""].entries()) {
   conversation.push([call(30 + i, "read", { name }), said(30 + i, absent, true)]);
 }
@@ -148,11 +148,11 @@ function compare(name: string, output: string) {
     expect(`${name}: ${sent.slice(0, 120)}`, got, wanted);
   }
 }
-// Avisos não têm resposta, e um cancelamento chega misturado aos pedidos.
+// Notifications have no answer, and a cancellation arrives mixed with the requests.
 const input = conversation.map(([sent]) => `${sent}\n{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":0}}\n`).join("");
 for (const stress of wine ? ["0"] : ["0", "1"]) {
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, program, notes] : [program, notes];
-  // A coleta em cada alocação é lenta demais para o arquivo no limite e para o texto mais fundo.
+  // A collection at each allocation is too slow for the file at the limit and for the deepest text.
   const result = run(command, input, { env: stress === "1" ? { TYPES_GC_STRESS: "1" } : {}, timeoutMs: 600_000 });
   expect(`coleta ${stress}: fim`, [result.exit, result.failure, /alloc live=0 /.test(result.stderr)], [0, undefined, true]);
   compare(`coleta ${stress}`, result.stdout);
@@ -162,7 +162,7 @@ expect("sem a pasta", [alone.exit, alone.stderr.split("\n")[0]], [2, "usage: mcp
 const missing = run([...start, program, join(folder, "nada")], `${call(1, "list")}\n`);
 expect("a pasta não existe", [missing.exit, missing.stdout], [0, `${JSON.stringify(said(1, "the folder of the notes cannot be read: notFound", true))}\n`]);
 
-// Um arquivo de /proc diz que tem 0 bytes, como um que cresce depois de medido: o limite vale também ao ler.
+// A file of /proc says that it has 0 bytes, like one that grows after being measured: the limit also holds when reading.
 const symbols = "/proc/kallsyms";
 if (!wine && existsSync(symbols) && readFileSync(symbols).length > 1048576) {
   const grown = run([program, "/proc"], `${call(1, "read", { name: "kallsyms" })}\n`);
@@ -171,7 +171,7 @@ if (!wine && existsSync(symbols) && readFileSync(symbols).length > 1048576) {
   console.log("não rodou: um arquivo que cresce, porque /proc/kallsyms não serve neste sistema");
 }
 
-// O cliente espera a resposta antes de mandar mais, também quando já chegou o começo do pedido seguinte.
+// The client waits for the answer before sending more, also when the start of the next request has already arrived.
 const child = spawn([...start, program][0]!, [...start, program, notes].slice(1), { stdio: ["pipe", "pipe", "ignore"] });
 const answers: string[] = [];
 let pending = "";

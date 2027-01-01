@@ -1,7 +1,7 @@
-// Confere std/process com process.ty, que executa a si mesmo e a outros programas.
-// Uso: node compiler/test/process.ts [--wine] [--work PASTA] [--partial]
-// No Linux, também força a falhar cada chamada ao sistema, uma por vez, com o strace. Sem ele, é uma falha, a não ser
-// com --partial.
+// Checks std/process with process.ty, which runs itself and other programs.
+// Usage: node compiler/test/process.ts [--wine] [--work DIR] [--partial]
+// On Linux, it also forces each system call to fail, one at a time, with strace. Without it, it is a failure, except
+// with --partial.
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -13,7 +13,7 @@ const folder = workFolder("process");
 const place = join(folder, "pasta");
 mkdirSync(place);
 const file = join(folder, `quem${exe}`);
-// O Wine vê o disco do Linux na unidade Z.
+// Wine sees the Linux disk as drive Z.
 const native = (path: string) => wine ? `Z:${path.replaceAll("/", "\\")}` : path;
 const self = native(file);
 let checks = 0;
@@ -39,21 +39,21 @@ type Order = Options & { input?: string; directory?: string; timeout?: number; l
 function said(program: string, args: string[], { input = "", directory = "", timeout, limit, times, ...options }: Order = {}): string {
   const words = ["run", program, input, directory, `${timeout ?? ""}`, `${limit ?? ""}`, ...args];
   const { exit, failure, stdout, stderr } = start(times === undefined ? words : ["many", `${times}`, ...words], options);
-  // Quem é executado herda a saída de erro só se run falhar em trocá-la, e então haveria duas linhas.
+  // The program that is run inherits the error output only if run fails to replace it, and then there would be two lines.
   if (exit !== 0 || !/^alloc live=0 peak=\d+ count=\d+\n$/.test(stderr)) return `${exit ?? failure} ${stdout} ${stderr}`;
   return stdout.slice(0, -1);
 }
-// O que um dos programas de process.ty diz na saída de erro ao terminar.
+// What one of the programs of process.ty says on the error output when it ends.
 const LIVE = "alloc live=0 peak=";
 const code = (text: string) => text.split("|")[0];
 const output = (text: string) => text.split("|")[3];
 
-// ---------------------------------------------------------------- argumentos, entrada e saídas
+// ---------------------------------------------------------------- arguments, input and outputs
 
 for (const args of [[], [""], ["a", "", "b"], ["com espaço", "\taba", "linha\nnova"], ['as"pas', '"', '""'], ["fim\\", "\\\\", "a b\\", "a b\\\\"], ['\\"', '\\\\"x y\\\\', 'a\\\\\\"b'], ["*", "%PATH%", "$HOME", "`ls`", "a&b", "a>b", "^", "'x'", "!x!"], ["é", "日本", "𝄞"], ["x".repeat(20_000)]]) {
   expect(`argumentos ${JSON.stringify(args).slice(0, 60)}`, [output(said(self, ["args", ...args])), code(said(self, ["args", ...args]))], [args.map((arg) => `<${arg}>`).join("").slice(0, 5000), "0"]);
 }
-// Nada do que o sistema vai ler pode sumir da memória antes da chamada. Os tamanhos mudam o lugar de cada um.
+// Nothing that the system will read can vanish from memory before the call. The sizes change the place of each one.
 for (let size = 1; size < 24; size++) {
   const args = Array.from({ length: size % 5 + 1 }, (_, i) => "x".repeat(size + i));
   expect(`coleta em cada alocação, ${size}`, output(said(self, ["args", ...args], { variables: { TYPES_GC_STRESS: "1" } })), args.map((arg) => `<${arg}>`).join(""));
@@ -74,7 +74,7 @@ expect("dois níveis", output(said(self, ["run", self, "oi", "", "", "", "cat"])
 
 // ---------------------------------------------------------------- limites
 
-// Com o número que o sistema deu, ou 0 se o erro não veio dele. O segundo é o do Windows.
+// With the number that the system gave, or 0 if the error did not come from it. The second is the Windows one.
 const failed = (reason: string, linux = 0, other = 0) => `falhou: ${reason}/${windows ? other : linux}`;
 expect("limite exato", said(self, ["args", "x".repeat(98)], { limit: 100 }).startsWith("0|100|"), true);
 expect("passa do limite", said(self, ["args", "x".repeat(99)], { limit: 100 }), failed("outputTooLong"));
@@ -83,7 +83,7 @@ expect("muito mais que o limite", said(self, ["both", "1000000"], { limit: 200_0
 const before = Date.now();
 expect("passa do tempo", said(self, ["late", "atrasado", "60000"], { timeout: 300 }), failed("timedOut"));
 holds("não espera mais que o tempo", Date.now() - before < 20_000, Date.now() - before);
-// Nem um pouco a mais em cada espera, que em 3 s são centenas. A máquina pode atrasar uma vez, mas não três.
+// Not even a little more at each wait, which in 3 s are hundreds. The machine can be late once, but not three times.
 const over: number[] = [];
 while (over.length < 3 && !(over.at(-1)! < 75)) {
   over.push(Number(start(["timed", self, "", "", "3000", "", "late", "atrasado", "60000"]).stdout.trim().split("\n").at(-1)) - 3000);
@@ -91,10 +91,10 @@ while (over.length < 3 && !(over.at(-1)! < 75)) {
 holds("volta logo depois do tempo", over.at(-1)! >= 0 && over.at(-1)! < 75, over);
 expect("tempo zero", start(["run", self, "", "", "0", ""]).exit, 101);
 holds("tempo zero, no programa", /^defect D0008 invalid_argument at .*process\.ty:\d+:\d+\n/.test(start(["run", self, "", "", "0", ""]).stderr), "outro lugar");
-// O neto, que gravaria um arquivo, termina com o filho.
+// The grandchild, which would write a file, ends with the child.
 expect("os descendentes também", said(self, ["run", self, "", "", "", "", "late", native(join(place, "neto")), "3000"], { timeout: 1000 }), failed("timedOut"));
 
-// ---------------------------------------------------------------- qual programa
+// ---------------------------------------------------------------- which program
 
 expect("ausente", said("nenhum-programa-com-este-nome", []), failed("notFound"));
 expect("caminho ausente", said(native(join(place, "nada")), []), failed("notFound", 2));
@@ -118,8 +118,8 @@ if (windows) {
   }
   expect("um só nome, com .exe", code(said("cmd", ["/c", "exit 7"])), "7");
   expect("um só nome, já com .exe", code(said("cmd.exe", ["/c", "exit 300000"])), "300000");
-  // O processo que fica não impede a volta.
-  // No Wine, quem nos chamou espera por ele, porque ele herda a nossa saída de erro no Linux. Por isso é o programa que mede.
+  // The process that stays does not prevent the return.
+  // On Wine, whoever called us waits for it, because it inherits our error output on Linux. So the program is what measures.
   const back = start(["timed", "cmd", "", "", "", "", "/c", "start", "/b", self, "late", native(join(place, "ficou")), "4000"]).stdout.split("\n");
   expect("volta com outro ainda vivo", code(back[0]!), "0");
   holds("sem esperar por ele", Number(back[1]) < 3000, back);
@@ -132,7 +132,7 @@ if (windows) {
   expect("terminou por um sinal", sh("kill -9 $$"), "999|0|0||");
   expect("SIGPIPE volta ao que era", sh("yes | head -1; kill -PIPE $$"), "999|2|0|y\n|");
   expect("sem sinais bloqueados", sh("grep SigBlk /proc/self/status"), "0|25|0|SigBlk:\t0000000000000000\n|");
-  expect("nenhum arquivo a mais", sh("ls /proc/self/fd | wc -l"), "0|2|0|4\n|"); // com o de ls
+  expect("nenhum arquivo a mais", sh("ls /proc/self/fd | wc -l"), "0|2|0|4\n|"); // with that of ls
   expect("ambiente", sh("echo $TYPES_A", { variables: { TYPES_A: "é" } }), "0|3|0|é\n|");
   expect("sem permissão", said("/etc/passwd", []), failed("denied", 13));
   expect("pasta como programa", said("/etc", []), failed("denied", 13));
@@ -140,29 +140,29 @@ if (windows) {
   expect("PATH com a pasta inteira", output(said("atual", ["args", "a"], { variables: { PATH: `/nada:${place}` } })), "<a>");
   writeFileSync(join(place, "sub/fechado"), "#!/bin/sh\necho não\n", { mode: 0o644 });
   expect("PATH sem permissão", said("fechado", [], { variables: { PATH: join(place, "sub") } }), failed("denied", 13));
-  // Com uma ou mais das três saídas do programa fechadas, os canos novos ocupam os números delas.
+  // With one or more of the three outputs of the program closed, the new pipes take their numbers.
   for (const closed of ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"]) {
     const target = join(place, "visto");
     rmSync(target, { force: true });
     run(["/bin/sh", "-c", `exec "$0" "$@" ${closed}`, file, "run", "sh", "oi", "", "", "", "-c", `cat > ${target}; echo a; echo b >&2`], "", { cwd: place });
     expect(`com ${closed}`, existsSync(target) && readFileSync(target, "utf8"), "oi");
   }
-  // O que fica vivo não impede a volta, nem é encerrado.
+  // What stays alive does not prevent the return, nor is it ended.
   const left = Date.now();
   expect("volta com outro ainda vivo", sh("(sleep 1.5; echo > ficou) & echo pronto"), "0|7|0|pronto\n|");
   holds("sem esperar por ele", Date.now() - left < 1400, Date.now() - left);
   wait(2500);
   expect("e ele continua", existsSync(join(place, "ficou")), true);
-  // Os processos são os da máquina toda, então cada cópia deste teste usa um tempo e um argumento só dela.
+  // The processes are those of the whole machine, so each copy of this test uses a time and an argument of its own.
   const mine = `${process.pid}${Date.now() % 1_000_000}`;
   const [late, inner, outer, kept] = [6, 7, 8, 9].map((digit) => `8639${digit}.${mine}`) as [string, string, string, string];
   const exact = (text: string) => text.replaceAll(".", "\\.");
-  // Quem sai do grupo e da sessão, e perde o pai, também termina com os outros. Os de fora, não.
+  // Whoever leaves the group and the session, and loses the parent, also ends with the others. Those from outside do not.
   const other = run(["/bin/sh", "-c", `setsid sleep ${kept} >/dev/null 2>&1 & echo $!`]).stdout.trim();
   const alive = (text: string) => run(["/bin/sh", "-c", `ps -eo args | grep -c "^${exact(text)}$"`]).stdout.trim();
-  // Uma corrente, em que cada processo cria o próximo e termina; uma árvore, em que todos criam outros sem parar, até
-  // o limite do usuário; e um processo que segue sem a sua primeira linha de execução. Se algum escapar, acaba
-  // sozinho em 30 s, para não ocupar todos os números de processo da máquina.
+  // A chain, in which each process creates the next one and ends; a tree, in which all create others without stopping, up to
+  // the limit of the user; and a process that goes on without its first thread. If one escapes, it ends
+  // by itself in 30 s, so as not to take up all the process numbers of the machine.
   const runner = join(place, "corrente");
   const c = `#include <pthread.h>
 #include <sys/resource.h>
@@ -209,23 +209,23 @@ int main(int count, char **args) {
   }
   expect("os de fora continuam", alive(`sleep ${kept}`), "1");
   run(["kill", other]);
-  // Quem chama é morto: o intermediário sai, e o programa segue.
+  // The caller is killed: the intermediary leaves, and the program goes on.
   run(["/bin/sh", "-c", `"$0" run sleep "" "" "" "" ${inner} & sleep 0.5; kill -9 $!; sleep 0.3`, file], "", { cwd: place });
   expect("nada de intermediários sem dono", run(["/bin/sh", "-c", `ps -eo args | grep -c "^${file}"`]).stdout.trim(), "0");
   run(["pkill", "-f", `^sleep ${exact(inner)}$`]);
   expect("sem zumbis nem canos a mais, em 300 vezes", said("true", [], { times: 300, before: ["/bin/sh", "-c", 'ulimit -n 16; exec "$0" "$@"'] }), Array(300).fill("0|0|0||").join("\n"));
-  // Com poucos arquivos livres, o programa roda inteiro, ou run diz que não rodou.
+  // With few free files, the program runs whole, or run says that it did not run.
   for (let most = 3; most <= 17; most++) {
     const few = (...words: string[]) => start(["run", ...words], { before: ["/bin/sh", "-c", `ulimit -n ${most}; exec "$0" "$@"`] }).stdout;
     const wanted = most < 11 ? ["falhou: other/24\n", "falhou: other/24\n"] : ["0|3|0|oi\n|\n", "falhou: notFound/2\n"];
     expect(`com ${most} arquivos`, [few("/bin/echo", "", "", "", "", "oi"), few("/bin/nao-existe", "", "", "", "")], wanted);
   }
-  // O mesmo com a entrada ou a saída de erros de quem chama fechada.
+  // The same with the input or the error output of the caller closed.
   for (const closed of ["<&-", "2>&-"]) {
     const words = [file, "run", "/bin/echo", "", "", "", "", "oi"];
     expect(`com ${closed}`, run(["/bin/sh", "-c", `exec "$0" "$@" ${closed}`, ...words], "", { cwd: place }).stdout, "0|3|0|oi\n|\n");
   }
-  // Sem a pasta atual, um caminho que começa nela não leva a outro programa.
+  // Without the current directory, a path that starts in it does not lead to another program.
   const nowhere = `mkdir "${place}/sumiu"; cd "${place}/sumiu"; rmdir "${place}/sumiu"; exec "$0" "$@"`;
   const gone = (...words: string[]) => run(["/bin/sh", "-c", nowhere, file, "run", ...words], "", { cwd: place }).stdout;
   expect("sem a pasta atual", [gone("bin/echo", "", "", "", "", "oi"), gone("bin/echo", "", "/", "", "", "oi"), gone("/bin/echo", "", "", "", "", "oi"), gone("echo", "", "/", "", "", "oi")], ["falhou: notFound/2\n", "falhou: notFound/0\n", "0|3|0|oi\n|\n", "0|3|0|oi\n|\n"]);
@@ -234,7 +234,7 @@ int main(int count, char **args) {
     console.log("NÃO RODOU a falha de cada chamada ao sistema: precisa do strace");
     if (!process.argv.includes("--partial")) failures++;
   } else {
-    // Só no processo que chama run: sem -f, o strace não segue os outros.
+    // Only in the process that calls run: without -f, strace does not follow the others.
     const log = join(folder, "strace.txt");
     const CALLS = ["pipe2", "fork", "poll", "read", "write", "close", "ioctl", "fcntl", "access", "stat", "wait4", "rt_sigprocmask", "getcwd"];
     let forced = 0;
@@ -250,7 +250,7 @@ int main(int count, char **args) {
         const result = start(args, { before: ["strace", "-o", log, "-e", `inject=${call}:error=EIO:when=${count}`] });
         forced++;
         const name = `${words[0]}, ${call} número ${count}`;
-        // O que falha por causa da chamada traz o número dela. O que std decide sozinho, como o prazo, traz 0.
+        // What fails because of the call brings its number. What std decides by itself, such as the timeout, brings 0.
         holds(`${name}: número`, !/^falhou: (other|denied|notFound)\/(?!5$)/m.test(result.stdout) || call === "wait4" || call === "read", result.stdout);
         expect(`${name}: fim`, [result.exit, result.stderr.startsWith(LIVE) || result.stderr], [0, true]);
         const open: string[] = [];
@@ -263,8 +263,8 @@ int main(int count, char **args) {
         expect(`${name}: canos abertos no fim`, open, []);
       }
     }
-    // Se wait4 falha, ninguém espera o intermediário, que ainda encerra os outros. Nenhum destes programas termina
-    // sozinho antes do prazo, então esperar mais não esconde um que ficou.
+    // If wait4 fails, nobody waits for the intermediary, which still ends the others. None of these programs ends
+    // by itself before the timeout, so waiting longer does not hide one that stayed.
     let left = "";
     for (let i = 0; i === 0 || (left !== "" && i < 100); i++) {
       wait(100);

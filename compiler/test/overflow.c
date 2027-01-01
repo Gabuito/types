@@ -1,5 +1,5 @@
-// Começa um programa, cria nele uma thread que o runtime não preparou e que trata um acesso inválido, e o deixa seguir,
-// para overflow.ts. Uso: overflow.exe programa; termina com 0 se a thread e o programa terminaram bem.
+// Starts a program, creates in it a thread that the runtime did not prepare and that handles an invalid access, and lets it
+// go on, for overflow.ts. Usage: overflow.exe program; ends with 0 if the thread and the program ended well.
 #include <windows.h>
 #include <stdio.h>
 
@@ -23,8 +23,8 @@ int main(int count, char **values) {
   CloseHandle(out);
   char byte;
   DWORD got;
-  if (!ReadFile(said, &byte, 1, &got, NULL)) return 5; // já passou do começo
-  // IsBadCodePtr trata o acesso inválido e devolve 1. kernel32 está no mesmo endereço em todos os processos.
+  if (!ReadFile(said, &byte, 1, &got, NULL)) return 5; // already past the start
+  // IsBadCodePtr handles the invalid access and returns 1. kernel32 is at the same address in all processes.
   LPTHREAD_START_ROUTINE length = (LPTHREAD_START_ROUTINE)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsBadCodePtr");
   HANDLE thread = CreateRemoteThread(made.hProcess, NULL, 0, length, (void *)8, 0, NULL);
   if (thread == NULL) return 6;

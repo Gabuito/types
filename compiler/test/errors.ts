@@ -1,16 +1,16 @@
-// Todos os erros de uma vez, em programas estragados ao acaso, contra a última versão publicada.
-//   1. As duas dão a mesma resposta, com o mesmo texto inteiro. Só difere o que differences.ts lista, com a parte da
-//      norma que manda mudar. A lista vem em ordem, sem repetição.
-//   2. Dois enganos em funções diferentes: o primeiro erro que cada um dá sozinho continua na lista com os dois. Não
-//      conta T0503 nem T0505, porque a função que tem erro pode lançar mais do que se sabe.
-//   3. Cada correção ou sugestão, aplicada sozinha, elimina o seu erro. As de T0501 a T0601 e T0509 só
-//      podem fazer aparecer outro dos erros sobre o que uma função lança e usa, ou T0420, de um arquivo que o erro lançado
-//      deixa aberto.
-//   4. `check --fix` aplica até não haver mais: ou o arquivo tem menos erros, nenhum deles novo na
-//      sintaxe, e só restam sugestões e correções que trariam outro erro, ou fica como estava, e a saída
-//      diz isso. O código e o resto do texto são os de `check` no que ficou.
-// Depois, os limites: mais de 100 erros, em texto e em JSON.
-// Uso: node compiler/test/errors.ts [--seed N] [--count N] [--old ARQUIVO] [--keep PASTA]
+// All the errors at once, in programs damaged at random, against the last published version.
+//   1. Both give the same answer, with the same whole text. Only what differences.ts lists differs, with the part of the
+//      specification that orders it. The list comes in order, without repetition.
+//   2. Two mistakes in different functions: the first error that each one gives alone stays in the list with both. T0503
+//      and T0505 do not count, because the function that has an error can throw more than is known.
+//   3. Each fix or suggestion, applied alone, removes its error. Those of T0501 to T0601 and T0509 can only
+//      bring up another of the errors about what a function throws and uses, or T0420, of a file that the thrown error
+//      leaves open.
+//   4. `check --fix` applies until there are no more: either the file has fewer errors, none of them new in the
+//      syntax, and only suggestions and fixes that would bring another error remain, or it stays as it was, and the
+//      output says so. The code and the rest of the text are those of `check` on what it ended up as.
+// Then, the limits: more than 100 errors, in text and in JSON.
+// Usage: node compiler/test/errors.ts [--seed N] [--count N] [--old FILE] [--keep DIR]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -60,7 +60,7 @@ const written = [
   ...known.filter((name) => name.startsWith("programs")).flatMap((name) => cases(name)),
   ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
-// Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
+// The right programs that the published version refuses, because they are only accepted now. Any other one is a failure.
 const refused: string[] = [];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
@@ -70,16 +70,16 @@ const sources = written.filter((text) => {
   return false;
 });
 if ([...missing].sort().join("\n") !== refused.toSorted().join("\n")) throw new Error(`a versão publicada recusa ${[...missing].join(", ")}`);
-// E programas sorteados, que têm mais de cada coisa.
+// And random programs, which have more of each thing.
 const drawn = join(folder, "drawn");
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
   const made = spawnSync(process.execPath, [join(import.meta.dirname, `${name}.ts`), "--seed", String(Number(options.seed) * 10_000), "--count", "60", "--keep", join(drawn, name)]);
   if (made.status !== 0) throw new Error(`${name}.ts falhou: ${made.stdout}`);
-  // Os que usam o que a versão publicada não tem não servem de par.
+  // Those that use what the published version does not have cannot serve as a pair.
   const files = readdirSync(join(drawn, name)).filter((file) => file.endsWith(".ty")).map((file) => join(drawn, name, file));
   sources.push(...files.filter((file) => spawnSync(old, ["check", file]).status === 0).map((file) => readFileSync(file, "latin1")));
 }
-// Os enganos em pares partem de um programa sem nenhum.
+// The mistakes in pairs start from a program without any.
 const accepted = sources.length;
 for (const name of refusals) sources.push(...cases(name, /^(?!ok )/));
 
@@ -87,8 +87,8 @@ type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
 const words = pieces(sources.join("\n")).map((piece) => piece.text);
 const sort = (word: string) => (/^[A-Za-z_]/.test(word) ? "nome" : /^\d/.test(word) ? "número" : word[0] === '"' ? "texto" : "sinal");
-// Os enganos de quem escreve, para os quais há correção: sem `;`, sem `try` ou com um a mais, sem
-// parte da assinatura, um nome com uma letra trocada, outro tamanho de inteiro, um default a mais.
+// The mistakes of whoever writes, for which there is a fix: without `;`, without `try` or with an extra one, without
+// part of the signature, a name with one letter changed, another integer size, an extra default.
 const slips: [RegExp, (found: string) => string][] = [
   [/;/g, () => ""],
   [/\btry (?!\{)/g, () => ""],
@@ -120,15 +120,15 @@ const spoil = (text: string, from: number, to: number): string => {
   const target = found[below(found.length)]!;
   const end = target.at + target.text.length;
   const kind = below(10);
-  if (kind === 0) return text.slice(0, target.at) + text.slice(end); // tira
-  if (kind === 1) return text.slice(0, target.at) + words[below(words.length)]! + text.slice(end); // troca por qualquer coisa
-  if (kind === 2) return text.slice(0, target.at) + found[below(found.length)]!.text + " " + text.slice(target.at); // põe
+  if (kind === 0) return text.slice(0, target.at) + text.slice(end); // removes
+  if (kind === 1) return text.slice(0, target.at) + words[below(words.length)]! + text.slice(end); // replaces by anything
+  if (kind === 2) return text.slice(0, target.at) + found[below(found.length)]!.text + " " + text.slice(target.at); // puts
   let word = "";
-  const near = kind < 7 ? found.map((piece) => piece.text) : words; // troca por uma da mesma espécie
+  const near = kind < 7 ? found.map((piece) => piece.text) : words; // replaces by one of the same kind
   for (let i = 0; i < 50 && (word === "" || word === target.text || sort(word) !== sort(target.text)); i++) word = near[below(near.length)]!;
   return text.slice(0, target.at) + word + text.slice(end);
 };
-// O corpo de cada função declarada no arquivo, sem as chaves.
+// The body of each function declared in the file, without the braces.
 const bodies = (text: string): [number, number][] => {
   const list: [number, number][] = [];
   let depth = 0, start = -1, isFunction = false, angles = 0;
@@ -191,7 +191,7 @@ const json = (file: string) => new Promise<Report[] | string>((done) => {
   });
 });
 const flow = /^T0(50[1-5]|601)$/;
-// O T0420 de um arquivo que o erro lançado ali deixa aberto: vem depois da chamada, na mesma função.
+// The T0420 of a file that the error thrown there leaves open: it comes after the call, in the same function.
 const leavesOpen = (text: Buffer, call: number, at: number) => at > call && !/^(?:export )?(?:function|class|interface|test)\b/m.test(text.subarray(call, at).toString("latin1"));
 async function mends(file: string, title: string, whole: string): Promise<void> {
   const text = Buffer.from(whole, "latin1");
@@ -206,7 +206,7 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     fixes.set(kind, (fixes.get(kind) ?? 0) + 1);
     const after = await json(file);
     const what = `${report.code} ${report.at} ${report.message} ${JSON.stringify(fix)}`;
-    // Com o nome certo, o programa passa do limite de tipos de erro, e não há lista para comparar.
+    // With the right name, the program goes past the limit of error types, and there is no list to compare.
     if (after === "3 types: not supported by this compiler: more than 63 kinds of error") {
       totals["correções que passam de um limite"]++;
       continue;
@@ -219,7 +219,7 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     if (flow.test(report.code) || report.code === "T0509") {
       const before = new Map<string, number>();
       for (const one of reports) before.set(one.code, (before.get(one.code) ?? 0) + 1);
-      // A lista mostra os 100 primeiros, em ordem: sem um deles, entra no fim um que já estava lá e não aparecia.
+      // The list shows the first 100, in order: without one of them, one that was already there and did not show enters at the end.
       const last = offset(text, reports.at(-1)!.at);
       const end = reports.length < 100 ? Infinity : offset(text, fix.at) <= last ? last + Buffer.byteLength(fix.insert) - fix.remove : last;
       for (const one of after) {
@@ -251,13 +251,13 @@ async function fixAll(file: string, title: string, whole: string): Promise<void>
   const syntax = (list: Report[]) => list.filter((one) => one.code < "T0200").length;
   if (syntax(after) > syntax(before) && syntax(before) === 0) return fail(title, whole, `--fix trouxe um erro de sintaxe: ${again.text}`);
   const left = after.find((one) => one.fix !== undefined && !("review" in one.fix));
-  // Uma função passaria a lançar mais, e o que resta pode esconder que quem a chama não trata o erro. Só vale para um erro
-  // que já estava ali: o que a correção trouxesse seria uma falha.
+  // A function would throw more, and what remains can hide that its caller does not handle the error. Only holds for an error
+  // that was already there: one that the fix brought would be a failure.
   const isThrown = left !== undefined && (left.code === "T0501" || left.code === "T0502");
   const line = (one: Report) => one.at.split(":").at(-2);
   if (isThrown && !before.some((one) => one.code === left.code && one.message === left.message && line(one) === line(left))) return fail(title, whole, `--fix trouxe ${left.code} ${left.at} ${left.message}: ${JSON.stringify(before)}`);
   const hides = isThrown && after.length > 1;
-  if (left && !hides) { // só uma que não elimina o erro ou traz outro
+  if (left && !hides) { // only one that does not remove the error or brings another
     totals["correções que --fix não aceita"]++;
     writeFileSync(file, applyFix(Buffer.from(text, "latin1"), left.fix!, file));
     const alone = await check(compiler, file, "--fix");
@@ -288,11 +288,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     await mends(file, title, plan.whole);
     await fixAll(file, title, plan.whole);
   }
-  writeFileSync(file, plan.whole, "latin1"); // --fix mudou o arquivo
+  writeFileSync(file, plan.whole, "latin1"); // --fix changed the file
   const first = await check(old, file);
   if (first.status === 3 || found.status === 3) totals["não suportados"]++;
   const { failures: left, used } = compare(first.text, found.text, plan.whole);
-  // Um programa só passa a ser recusado, ou aceito, pelo que a lista diz.
+  // A program only comes to be refused, or accepted, because of what the list says.
   const isListed = used.length > 0 && [first.status, found.status].every((status) => status === 0 || status === 1);
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
   if (left.length > 0 || (first.status !== found.status && !isListed)) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
@@ -306,33 +306,33 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     writeFileSync(file, text, "latin1");
     const first = await check(compiler, file);
     totals.pares++;
-    // Um texto que só um dos enganos deixa aberto pode terminar no outro, e um nome que nada
-    // declara é acusado uma vez.
+    // A string that only one of the mistakes leaves open can end in the other, and a name that nothing
+    // declares is reported once.
     if (/ does not end/.test(first.text)) continue;
-    // O que uma função lança e usa só se sabe do seu corpo, se ela não o declara.
-    // O mesmo vale para um valor que é função, que pode ser qualquer uma delas.
+    // What a function throws and uses is only known from its body, if it does not declare it.
+    // The same holds for a value that is a function, which can be any of them.
     const callee = /T0[56]\d\d \w+: `(\w+)` /.exec(first.text)?.[1];
     if (callee && (plan.names.includes(callee) || new RegExp(`\\b${callee}: [^;{}]*=>`).test(text) || /T0201/.test(found.text) && new RegExp(`\\(${callee}\\) =>`).test(text))) continue;
     const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
     if (unknown && found.text.includes(unknown[1]!)) continue;
-    // `undefined` também, no primeiro lugar em que está.
+    // `undefined` too, at the first place where it is.
     const absent = (text: string) => linesOf(text).find((one) => one.code === "T0201" && one.said === "unknown_name: `undefined` does not exist in Types: use `null`");
     const [here, earlier] = [absent(first.text), absent(found.text)];
     if (here && earlier && (earlier.line < here.line || (earlier.line === here.line && earlier.column < here.column)) && first.errors[0] === `${here.line}:${here.column} T0201`) continue;
-    // Uma chave a mais deixa o resto da função fora dela, e ali pode estar a declaração de qualquer nome.
+    // An extra brace leaves the rest of the function outside it, and the declaration of any name may be there.
     if (unknown && /T0102 syntax_error: found `[^`]+`, expected `import`, a function, /.test(found.text)) {
       totals["escondidos por outro erro"]++;
       continue;
     }
-    // Uma instrução com esse nome não é mais lida até o fim.
+    // A statement with that name is no longer read to the end.
     const [line, column] = place(first.errors[0] ?? "0:0 ");
     const written = text.split("\n")[line - 1] ?? "";
     const instruction = `${/[^;{}]*$/.exec(written.slice(0, column - 1))![0]}${/^[^;{}]*/.exec(written.slice(column - 1))![0]}`;
     if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
-    // Também se a chave a mais, antes, esconde a declaração do nome.
+    // Also if the extra brace, before, hides the declaration of the name.
     const wrong = found.errors.find((one) => one.endsWith("T0102"));
     const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
-    // Direto ou por uma variável, que a declaração quebrada também deixa sem tipo: `const b = a(); print(b.x);`.
+    // Directly or through a variable, which the broken declaration also leaves without a type: `const b = a(); print(b.x);`.
     const uses = (name: string | undefined) => {
       if (name === undefined) return false;
       const unknown = new Set([name]);
@@ -342,8 +342,8 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         for (const [, variable, value] of text.matchAll(/\b(?:const|let) (\w+)\b([^;{}]*)/g)) if (has(value!)) unknown.add(variable!);
       }
       if (has(instruction)) return true;
-      // Uma instrução anterior da mesma função, com um nome desses, também deixa sem certeza as variáveis dela, que
-      // podem ter mudado ali: `p += f(k ? a.length : 5); a[0] = x;`, sem `k`. Só conta a que o erro muda.
+      // An earlier statement of the same function, with one of these names, also leaves uncertain its variables, which
+      // may have changed there: `p += f(k ? a.length : 5); a[0] = x;`, without `k`. Only the one that the error changes counts.
       const body = text.split("\n").slice(0, line - 1).join("\n").split(/^(?=(?:export |raw )?function\b)/m).at(-1)!;
       const target = /^\s*(\w+)/.exec(instruction)?.[1];
       const isHidden = target !== undefined && new RegExp(`\\b(?:const|let) ${target}\\b`).test(body)
@@ -352,14 +352,14 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       return isHidden;
     };
     let throughAnother = false;
-    // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
-    // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
+    // Or if the other syntax error is on the first line of the declaration of a name that the statement
+    // uses: nothing that depends on it is reported (section 12). `{ function a` also seems to declare `a`.
     const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
       const heading = plan.whole.split("\n")[place(one)[0] - 1] ?? "";
       return [...heading.matchAll(/(?:^(?:export )?const|\b(?:function|interface|class|type)) (\w+)/g)].some((m) => uses(m[1]));
     });
-    // Ou se um `const` do arquivo vem logo depois do erro, sem outra declaração no meio: no começo da linha
-    // ele também pode ser de dentro da função, que com o engano não terminou, então é pulado com ela.
+    // Or if a `const` of the file comes right after the error, with no other declaration between: at the start of the line
+    // it can also be from inside the function, which with the mistake has not ended, so it is skipped with it.
     const skipped = [...later.split(/^(?=(?:export|function|class|interface|raw|type|import)\b)/m)[0]!.matchAll(/^const (\w+)/gm)].some((m) => uses(m[1]));
     if (broken || skipped || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
       totals["escondidos por outro erro"]++;
@@ -371,8 +371,8 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   }
 }
 
-// Um número ímpar de `'` a mais ou a menos na linha de uma crase pode levá-la junto, porque o que vai até o próximo `'` é
-// uma palavra só: o texto da crase fica aberto, e os erros de depois mudam.
+// An odd number of extra or missing `'` on the line of a backtick can take it along, because what goes up to the next `'` is
+// a single word: the text of the backtick stays open, and the errors after it change.
 const marks = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").split("'").length;
 const takesQuote = (text: string, base: string) => (marks(text) - marks(base)) % 2 !== 0;
 let unpaired = 0;
@@ -383,17 +383,17 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
   if (isPair && list.length > 1) {
     const second = 1 + below(list.length - 1);
     const first = below(second);
-    // O engano fica em uma linha, para que o outro não mude de lugar.
+    // The mistake stays on one line, so that the other does not change place.
     const b = spoil(base, ...list[second]!);
     const a = spoil(base, ...list[first]!);
     const both = a.slice(0, a.length - (base.length - list[first]![1])) + b.slice(list[first]![1]);
     const gap = a.length - base.length;
     const sameLine = !base.slice(list[first]![0], list[second]![1]).includes("\n");
-    // Uma crase a mais ou a menos junta as duas funções em um texto só.
+    // An extra or missing backtick joins the two functions in a single string.
     const quotes = (text: string) => text.split("`").length;
-    // E uma chave a mais ou a menos dentro de um texto o deixa aberto.
+    // And an extra or missing brace inside a string leaves it open.
     const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
-    // Na mesma linha, uma chave a mais ou a menos junta as duas funções, porque só o começo de uma linha as separa.
+    // On the same line, an extra or missing brace joins the two functions, because only the start of a line separates them.
     const joined = sameLine && [a, b].some((text) => ["{", "}"].some((one) => text.split(one).length !== base.split(one).length));
     if (!joined && a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) {
       if (takesQuote(a, base) || takesQuote(b, base)) {
@@ -407,32 +407,32 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
   return { base, whole, alone: [whole], names: [] };
 });
-// Um programa para cada diferença da lista, que os sorteios nem sempre mostram. Cada um precisa contar na sua linha.
+// A program for each difference in the list, which the random ones do not always show. Each has to count on its own line.
 for (const [name, whole] of examples) {
   const before = differences.get(name) ?? 0;
   await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
   if (differences.get(name) !== before + 1) fail(`caso fixo: ${name}`, whole, "não contou como essa diferença");
 }
-{ // da semente 4: a primeira linha leva a crase, e o erro da segunda, sozinho, não aparece com os dois
+{ // from seed 4: the first line takes the backtick, and the error of the second, alone, does not appear with both
   const base = "function a(x: string): string { return `'${x}'`; }\nfunction b(): string { return \"f\"; }\n" + "export function main(): void { }\n";
   const [one, two] = [base.replace("{ return `", "{ ' return `"), base.replace('"f";', '"f""f"')];
   if (!takesQuote(one, base) || takesQuote(two, base)) throw new Error("a conferência do caso fixo errou");
   const whole = one.replace('"f";', '"f""f"');
   await test(-1, 0, { base, whole, alone: [whole], names: [] });
 }
-{ // da semente 15039138: as chaves do limite de um tipo não são o corpo da função
+{ // from seed 15039138: the braces of the constraint of a type are not the body of the function
   const text = "function pick<T extends { id: u32; }>(a: T): u32 {\n  return a.id;\n}\n";
   const list = bodies(text);
   if (list.length !== 1 || text.slice(...list[0]!) !== "\n  return a.id;\n") throw new Error("o corpo de uma função genérica começou no limite");
 }
-{ // da semente 31: sem saber o que `alloc` é, nada diz o que `a` tem
+{ // from seed 31: without knowing what `alloc` is, nothing says what `a` has
   const base = "function pick(alloc: u32): u32 { return alloc; }\nexport function main(): 0 | 1 uses io.out {\n  try {\n    const a = try alloc<u8>(2);\n    print(a.length);\n  } catch (e) { switch (e.kind) { case \"OutOfMemory\": return 1; } }\n  return 0;\n}\n";
   const one = base.replace("return alloc;", "function alloc;");
   const two = base.replace("a.length", "a.print");
   await test(-2, 0, { base, whole: one.replace("a.length", "a.print"), alone: [one, two], names: ["pick", "main"] });
   if (totals["escondidos por outro erro"] !== 2) throw new Error("a conferência do caso fixo errou");
 }
-{ // da semente 2904027, caso 2775, reduzido: a chave que falta leva `k`, e a instrução que o usa deixa `a` sem certeza (seção 12)
+{ // from seed 2904027, case 2775, reduced: the missing brace takes `k`, and the statement that uses it leaves `a` uncertain (section 12)
   const base = "function go(p: i64): u8 throws OutOfMemory {\n  const a = try alloc<u64>(7);\n  let q = p;\n  q += wrap<i64>(k ? a.length : 5);\n  a[0] = 6;\n  return 7;\n}\nexport function main(): void {\n  try {\n    try go(1);\n  } catch (e) { switch (e.kind) {\n  case \"OutOfMemory\": break;\n  } }\n}\nconst k: boolean = false;\n";
   const one = base.replace("  } }\n}", "  : }\n}");
   const two = base.replace("a[0] = 6;", "a[0] = u16(6);");
@@ -442,7 +442,7 @@ for (const [name, whole] of examples) {
     return (await check(compiler, file)).errors.join();
   };
   const both = one.replace("a[0] = 6;", "a[0] = u16(6);");
-  // O primeiro erro aparece com os dois, e o segundo, assim que ele é corrigido.
+  // The first error appears with both, and the second, as soon as the first is fixed.
   if (await errorsIn(base) !== "" || await errorsIn(both) !== "13:3 T0102" || await errorsIn(two) !== "5:10 T0302") fail("caso fixo: a instrução anterior", both, `${await errorsIn(both)}; ${await errorsIn(two)}`);
   await test(-3, 0, { base, whole: both, alone: [one, two], names: ["go", "main"] });
   if (totals["escondidos pela instrução anterior"] !== 1) fail("caso fixo: a instrução anterior", both, "não contou como escondido por ela");
@@ -456,15 +456,15 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
     await test(number, worker, plans[number]!);
   }
 }));
-// No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver.
-// O normal é cerca de um em cada vinte.
+// At most one in every thousand random ones, so that the exception does not grow without anyone seeing it.
+// The normal is about one in every twenty.
 if (totals["escondidos por outro erro"] > Math.ceil(totals.pares / 10) + 5) fail("limite", "", `${totals["escondidos por outro erro"]} erros escondidos pelo outro, em ${totals.pares} pares`);
-// Em dez sementes, 3 de 8 mil pares. O limite é um em cada 200, além do caso fixo.
+// In ten seeds, 3 of 8 thousand pairs. The limit is one in every 200, besides the fixed case.
 if (totals["escondidos pela instrução anterior"] > Math.ceil(totals.pares / 200) + 1) fail("limite", "", `${totals["escondidos pela instrução anterior"]} erros escondidos pela instrução anterior, em ${totals.pares} pares`);
 const over = totals["correções que passam de um limite"];
 if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 
-// Os limites.
+// The limits.
 for (const count of [1, 99, 100, 101, 250]) {
   const file = join(folder, "many.ty");
   writeFileSync(file, `export function main(): void {\n${Array.from({ length: count }, (_, i) => `  const x${i}: u32 = "";\n`).join("")}}\n`);

@@ -1,9 +1,9 @@
-// Compila os exemplos em ts de docs/types-2.md e docs/types-3.md, tirados do próprio documento, com o que
-// cada um precisa em volta, e confere a saída. De docs/types-4.md, os da seção 14, a da 0.4.0. De docs/types-5.md, os do
-// que já está no compilador. Um exemplo novo sem entrada aqui é uma falha.
-// O projeto da seção 1 de types-3.md é montado em uma pasta, conferido, testado e executado sem rede. As
-// declarações de std que ele mostra são comparadas com as que `types guide` tira do código de cada módulo.
-// Uso: node compiler/test/docs.ts [--wine]
+// Compiles the ts examples of docs/types-2.md and docs/types-3.md, taken from the document itself, with what
+// each one needs around it, and checks the output. From docs/types-4.md, those of section 14, that of 0.4.0. From
+// docs/types-5.md, those of what is already in the compiler. A new example without an entry here is a failure.
+// The project of section 1 of types-3.md is set up in a directory, checked, tested and run without a network. The
+// std declarations that it shows are compared with those that `types guide` takes from the code of each module.
+// Usage: node compiler/test/docs.ts [--wine]
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -12,7 +12,7 @@ import { compiler, root, wine, workFolder } from "./system.ts";
 const main = (body: string) => `export function main(): void uses io.out {\n${body}\n}\n`;
 const text = readFileSync(join(root, "docs/types-2.md"), "utf8").replaceAll("\r\n", "\n");
 const parts = text.split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
-const written = text.match(/^The output is:\n\n```\n([^]*?)^```$/m)![1]!; // a da seção 1
+const written = text.match(/^The output is:\n\n```\n([^]*?)^```$/m)![1]!; // the one of section 1
 const examples: Record<string, { around: (code: string) => string; output: string }> = {
   "type Expr =": { around: (code) => code, output: written },
   "interface Pair<A, B> {": {
@@ -38,7 +38,7 @@ ${code}  for (const [city, group] of byCity) { print(\`\${city} \${group.map((pe
 const third = readFileSync(join(root, "docs/types-3.md"), "utf8").replaceAll("\r\n", "\n");
 const blocks = (kind: string) => third.split(new RegExp(`^\`\`\`${kind}\n`, "m")).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
 
-// Os exemplos de types-3.md que são um pedaço de programa
+// The examples of types-3.md that are a piece of a program
 const later: Record<string, { around: (code: string) => string; output: string }> = {
   "for (const [i, name] of names.entries()) {": {
     around: (code) => main(`  const names = ["ana", "bia"];\n${code}`),
@@ -46,7 +46,7 @@ const later: Record<string, { around: (code: string) => string; output: string }
   },
   "function fnv1a(data: readonly u8[]): u64 {": {
     around: (code) => code + main(`  const none: u8[] = [];\n  const data: u8[] = [97];\n  print(\`\${fnv1a(none)} \${fnv1a(data)}\`);`),
-    output: "14695981039346656037 12638187200555641996\n", // os valores publicados para "" e "a"
+    output: "14695981039346656037 12638187200555641996\n", // the values published for "" and "a"
   },
   'import { closeFile, createFile, FileFailed, FileWriter, openRead } from "std/fs";': {
     around: (code) => `import { readText, writeText } from "std/fs";\n${code}
@@ -135,7 +135,7 @@ const code3 = blocks("ts");
 const isDeclaration = (code: string) => code.startsWith("export ");
 await programs(code3.filter((code) => !isDeclaration(code) && !PROJECT.includes(code.split("\n")[0]!) && !code.startsWith(IN_TEST)), later);
 
-// Os de types-5.md: o que ainda não está no compilador está em missing, e sai de lá com a parte que o traz
+// Those of types-5.md: what is not in the compiler yet is in missing, and leaves it with the part that brings it
 const fifth = readFileSync(join(root, "docs/types-5.md"), "utf8").replaceAll("\r\n", "\n").split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
 const missing = ['import { fileResponse, matchPath, Request, Response, sendRequest, serveThreads, textResponse } from "std/http";', "const cache = new Mutex<Map<string, User>>(new Map());",
   "const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take", "stock.set(item, left - 1);", "if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });",
@@ -166,7 +166,7 @@ export function main(): void uses io.out, fs.read, fs.write, thread.start {
   },
 });
 
-// O projeto da seção 1
+// The project of section 1
 const project = join(folder, "project");
 mkdirSync(join(project, "src"), { recursive: true });
 const [settings = "", results = ""] = blocks("json");
@@ -181,7 +181,7 @@ const tested = await types(["test", "--json"], project);
 const still = (text: string) => text.replace(/"ms":\d+/g, '"ms":0').replace(/"seed":\d+/g, '"seed":0');
 if (tested.exit !== 0 || still(tested.stdout) !== still(results)) fail("projeto da seção 1, test --json", told(tested));
 
-// O mesmo servidor, com os pedidos dados por simulate no lugar da rede
+// The same server, with the requests given by simulate in place of the network
 const served = server.slice(0, server.indexOf("export function main()"))
   .replace(PROJECT[1]!, 'import { jsonResponse, Request, Response, simulate, textResponse } from "std/http";')
   .replace('import { listen } from "std/net";\n', "");
@@ -208,7 +208,7 @@ if (
   || answers[4] !== "405 use POST" || answers[5] !== "404 unknown path"
 ) fail("projeto da seção 1, respostas", told(answered));
 
-// O teste da seção 5, em um projeto com uma pasta `public` ao lado de types.json
+// The test of section 5, in a project with a `public` directory beside types.json
 const inTest = code3.filter((code) => code.startsWith(IN_TEST));
 count++;
 mkdirSync(join(project, "public"));
@@ -216,7 +216,7 @@ writeFileSync(join(project, "src/orders.ty"), `import { fileResponse } from "std
 const refused = await types(["test", "src/orders.ty"], project);
 if (inTest.length !== 1 || refused.exit !== 0 || !refused.stdout.includes("1 passed, 0 failed")) fail(IN_TEST, told(refused));
 
-// As declarações de std
+// The std declarations
 const bare = (text: string) => text.replace(/\/\/.*$/gm, "").replace(/^export /gm, "").replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")").trim();
 let known = "";
 for (const module of ["fs", "process", "json", "net", "http"]) {
@@ -231,7 +231,7 @@ for (const code of code3.filter(isDeclaration)) {
   }
 }
 
-// A seção 14 de types-4.md
+// Section 14 of types-4.md
 const fourth = readFileSync(join(root, "docs/types-4.md"), "utf8").replaceAll("\r\n", "\n").split(/^## /m).find((part) => part.startsWith("14. "))!;
 const [reset = "", signature = "", ...notes] = fourth.split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
 count += 2;

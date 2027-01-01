@@ -1,8 +1,8 @@
-// Compara Map e Set com os do Node: um milhão de sequências sorteadas de operações, também
-// durante o `for`. As mesmas de collections.ty, que é o programa em Types;
-// lá os valores são ora números, ora um `struct`, ora `[u8; 3]`.
-// Com --collect, em cada alocação há uma coleta, que apaga o que ninguém alcança.
-// Uso: node compiler/test/collections.ts [--wine] [--thousands MILHARES] [--seed SEMENTE] [--collect]
+// Compares Map and Set with Node's: a million random sequences of operations, also
+// during the `for`. They are the same as those of collections.ty, which is the program in Types;
+// there the values are sometimes numbers, sometimes a `struct`, sometimes `[u8; 3]`.
+// With --collect, there is a collection at each allocation, which erases what nobody reaches.
+// Usage: node compiler/test/collections.ts [--wine] [--thousands THOUSANDS] [--seed SEED] [--collect]
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { rmSync } from "node:fs";
@@ -93,7 +93,7 @@ const part = option("--part", -1);
 const seed = option("--seed", 20261224);
 const thousands = option("--thousands", 1000);
 const collect = process.argv.includes("--collect");
-if (part >= 0) { // um dos processos que dividem o trabalho
+if (part >= 0) { // one of the processes that share the work
   const wanted = [...digests(seed + part, thousands)];
   const command: string[] = JSON.parse(process.argv[process.argv.indexOf("--command") + 1]!);
   const result = spawnSync(command[0]!, [...command.slice(1), String(seed + part), String(thousands)], { encoding: "utf8", maxBuffer: 1 << 26,

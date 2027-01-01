@@ -1,9 +1,9 @@
-// Compara o leitor de std/http com o Hyper e o llhttp, em entradas sorteadas a partir dos casos de
-// compiler/test/http-cases.ts: http/tools/src/bin/differ.rs. Mostra quantas vezes, e com que exemplo, só um dos dois
-// aceitou, por motivo. Uma diferença sem motivo conhecido é uma falha. Cada entrada passa também pelo servidor inteiro,
-// com as leituras cortadas em qualquer ponto, e o resultado precisa ser o mesmo.
-// Uso: node http/differ.ts [--seed N] [--count N] [--jobs N]
-// N de --count é o total de entradas, 1.000.000 se for omitido; o marco pede 100.000.000. Precisa de cargo. Só Linux.
+// Compares the reader of std/http with Hyper and llhttp, on random inputs made from the cases of
+// compiler/test/http-cases.ts: http/tools/src/bin/differ.rs. Shows how many times, and with which example, only one of the
+// two accepted, by reason. A difference without a known reason is a failure. Each input also goes through the whole server,
+// with the reads cut at any point, and the result has to be the same.
+// Usage: node http/differ.ts [--seed N] [--count N] [--jobs N]
+// N of --count is the total of inputs, 1,000,000 if omitted; the milestone asks for 100,000,000. Needs cargo. Linux only.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -38,7 +38,7 @@ const cases = join(folder, "cases");
 writeFileSync(cases, Buffer.concat([size(PIECES.length), ...framed(PIECES), ...framed(START)]));
 
 type Result = { inputs: number; requests: number; agreed: number; failures: number; classes: [string, number, string][] };
-// Partes pequenas mostram o andamento, e uma que falha diz a semente que a repete.
+// Small parts show the progress, and one that fails says the seed that repeats it.
 const PART = 250_000;
 const total = Number(options.count);
 const parts = Array.from({ length: Math.ceil(total / PART) }, (_, i) => ({ seed: Number(options.seed) * 1_000_003 + i, count: Math.min(PART, total - i * PART) }));

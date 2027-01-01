@@ -1,7 +1,7 @@
-// wrap<T> com contas dentro: sorteia expressões e compara com uma conta à parte, de inteiros sem limite, em que
-// só << e ~ cortam na largura do seu tipo. O que não chega ao wrap só por + - * & | ^ ~, pelo - unário e pelo lado
-// esquerdo de << continua conferido, e cada defeito é procurado em um programa só dele.
-// Uso: node compiler/test/wrap.ts [--wine] [--seed N] [--count N] [--defects N] [--work PASTA]
+// wrap<T> with arithmetic inside: draws expressions and compares with a separate computation, of unlimited integers, in which
+// only << and ~ cut at the width of their type. What does not reach the wrap only through + - * & | ^ ~, unary - and the
+// left side of << is still checked, and each defect is looked for in a program of its own.
+// Usage: node compiler/test/wrap.ts [--wine] [--seed N] [--count N] [--defects N] [--work DIR]
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -38,8 +38,8 @@ class Defect extends Error {
   }
 }
 
-// O texto e o valor. Com low, só os bits baixos do resultado chegam ao wrap, e a conta não tem limite.
-// bare: só há literais nela, e nada diz o seu tipo.
+// The text and the value. With low, only the low bits of the result reach the wrap, and the arithmetic has no limit.
+// bare: there are only literals in it, and nothing says its type.
 type Expression = { text: string; bare?: boolean; value: (low: boolean) => bigint };
 type Variables = Map<string, { type: Type; value: bigint }>;
 
@@ -164,7 +164,7 @@ function sample(): Case | null {
   }
   return { text: expression.text, variables, wanted, target };
 }
-// As variáveis são parâmetros, para o valor não ser conhecido ao compilar.
+// The variables are parameters, so that the value is not known at compile time.
 const program = (cases: Case[]) =>
   cases.map(({ text, variables, target }, i) => {
     const list = [...variables].map(([name, { type }]) => `${name}: ${type.name}`).join(", ");

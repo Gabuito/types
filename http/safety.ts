@@ -1,8 +1,8 @@
-// Os testes de segurança do marco HTTP (docs/marco-http.md) que precisam de um servidor inteiro:
-// conexões lentas, memória cheia, limites, arquivos, contrabando atrás de proxies e duração. Os
-// casos das RFCs estão em compiler/test/http.ts, e a comparação com outros leitores, em differ.rs.
-// Uso: node http/safety.ts [--only GRUPO,GRUPO] [--seconds N] [--server ARQUIVO]
-// N é a duração do grupo "duração", 3600 se for omitido. Precisa de cargo, nginx e haproxy. Só Linux.
+// The security tests of the HTTP milestone (docs/marco-http.md) that need a whole server:
+// slow connections, full memory, limits, files, smuggling behind proxies and endurance. The
+// cases of the RFCs are in compiler/test/http.ts, and the comparison with other readers, in differ.rs.
+// Usage: node http/safety.ts [--only GROUP,GROUP] [--seconds N] [--server FILE]
+// N is the length of the "duração" group, 3600 if omitted. Needs cargo, nginx and haproxy. Linux only.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -61,8 +61,8 @@ async function stop(name: string, server: Server) {
   const ended = await Promise.race([server.ended, sleep(20_000).then(() => ["não terminou", null])]);
   expect(`${name}: o servidor terminou sem defeito`, ended[0] === 0 && server.stderr() === "", [...ended, server.stderr().slice(0, 300)]);
 }
-// Memória residente agora e a maior, em MiB, e descritores abertos.
-const limit = 2.5 * 256; // MiB: memoryLimit, e a folga do coletor, que só recolhe quando a memória dobra
+// Resident memory now and the largest, in MiB, and open descriptors.
+const limit = 2.5 * 256; // MiB: memoryLimit, and the slack of the collector, which only collects when the memory doubles
 function usage(server: Server) {
   const status = readFileSync(`/proc/${server.child.pid}/status`, "utf8");
   const read = (name: string) => Math.round(Number(new RegExp(`${name}:\\s+(\\d+)`).exec(status)![1]) / 1024);
@@ -77,8 +77,8 @@ function clients<T>(server: Server, role: string, time: number, ...numbers: numb
 }
 type Normal = { answers: number; errors: number; first: string; p50: number; p99: number; max: number };
 type Held = { ended: number; open: number; refused: number; shortest: number; longest: number };
-// Envia tudo e devolve o que veio até a conexão acabar. Com "ends", encerra o envio. Os proxies
-// tomam isso por uma desistência, então com "waits" a conversa acaba quando nada mais chega.
+// Sends everything and returns what came until the connection ends. With "ends", closes the sending side. The proxies
+// take that as giving up, so with "waits" the conversation ends when nothing else arrives.
 function talk(port: number, input: string | Buffer, how: "ends" | "stays" | "waits" = "ends"): Promise<string> {
   return new Promise((resolve) => {
     let text = "";
@@ -109,10 +109,10 @@ const groups: Record<string, () => Promise<void>> = {
     const memory = usage(server);
     expect("lentas: os clientes normais", normal.errors === 0 && normal.p99 < 100 && normal.answers > 50 * time * 20, normal);
     expect("lentas: um byte a cada 5 s, encerradas em 10 s", drip.ended === 1000 && drip.longest < 16, drip);
-    // 30 s, mais 64 s por 1 MiB; muitas caem antes, para caber em memoryLimit.
+    // 30 s, plus 64 s per 1 MiB; many drop before that, to fit in memoryLimit.
     expect("lentas: as que não leem, encerradas em até 94 s", deaf.ended === 1000 && deaf.longest < 98, deaf);
-    // Quem lê 1 byte por segundo leva horas para chegar ao fim do que o sistema dele já recebeu e
-    // só então vê que a conexão acabou. Por isso, aqui conta o que o servidor ainda mantém: os 50 clientes normais.
+    // Whoever reads 1 byte per second takes hours to reach the end of what their system has already received and
+    // only then sees that the connection ended. So, what counts here is what the server still holds: the 50 normal clients.
     expect("lentas: o servidor fechou todas em até 105 s, também as que leem 1 byte por segundo", left < 50 + 20, { ...sip, left });
     expect("lentas: memória em MiB", memory.most < limit, memory);
     await stop("lentas", server);
@@ -186,7 +186,7 @@ const groups: Record<string, () => Promise<void>> = {
   async contrabando() {
     const server = await start();
     const direct = server.port;
-    // Dois proxies, um de cada tipo, que mantêm e reaproveitam as conexões com o servidor.
+    // Two proxies, one of each kind, which keep and reuse the connections with the server.
     const [nginx, haproxy] = [direct + 1 > 65000 ? 20001 : 20001 + direct % 1000, 22001 + direct % 1000];
     writeFileSync(join(folder, "nginx.conf"), `daemon off; master_process off; error_log stderr crit; pid ${folder}/nginx.pid; worker_processes 1; events { worker_connections 512; }
 http { access_log off; client_body_temp_path ${folder}/n1; proxy_temp_path ${folder}/n2; fastcgi_temp_path ${folder}/n3; uwsgi_temp_path ${folder}/n4; scgi_temp_path ${folder}/n5;
@@ -201,7 +201,7 @@ frontend f\n  bind 127.0.0.1:${haproxy}\n  default_backend b\nbackend b\n  serve
     const post = (headers: string, body: string, version = "1.1") => `POST /probe HTTP/${version}\r\nHost: a\r\n${headers}\r\n${body}`;
     const empty = `0\r\n\r\n${hidden}`;
     const cases: [string, string][] = [];
-    // O tamanho dito de dois modos: quem escolhe o outro vê a requisição escondida no corpo.
+    // The size said in two ways: whoever chooses the other sees the request hidden in the body.
     for (const te of ["chunked", "Chunked", " chunked", "chunked ", "\tchunked", "chunked\t", "xchunked", "chunked, identity", "identity, chunked", "chunked, chunked", "chunked;q=1", '"chunked"', "\x0bchunked", "chunked\x0b", "chunked,", ",chunked", "chu\r\n nked", "\r\n chunked", "x\r\nTransfer-Encoding: chunked", "chunked\r\nTransfer-Encoding: x", "chunked\0"])
       for (const size of [`Content-Length: ${empty.length}\r\n`, ""])
         for (const flip of [false, true]) cases.push([`TE ${JSON.stringify(te)}${size ? " com CL" : ""}`, post(flip ? `Transfer-Encoding:${te}\r\n${size}` : `${size}Transfer-Encoding:${te}\r\n`, empty)]);
@@ -226,19 +226,19 @@ frontend f\n  bind 127.0.0.1:${haproxy}\n  default_backend b\nbackend b\n  serve
       let accepted = 0;
       await seen();
       for (const [name, input] of cases) {
-        // Quem vem depois, em outra conexão com o proxy, precisa receber a resposta do que pediu.
+        // Whoever comes next, on another connection with the proxy, has to receive the response to what they asked for.
         const attack = await talk(port, input, port === direct ? "ends" : "waits");
         const next = await talk(port, "GET /users/7 HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", "stays");
         const calls = await seen();
         accepted += calls.length > 0 ? 1 : 0;
         if (!next.startsWith("HTTP/1.1 200") || !next.includes('"id":7')) wrong.push(`${name}: a seguinte recebeu ${JSON.stringify(next.slice(0, 200))}`);
-        // Contrabando é a aplicação ver uma requisição que ninguém pediu a ela: não há resposta para
-        // o cliente, ou ela vai para outro. Se é o proxy que lê duas, como o nginx ao aceitar um LF
-        // sozinho, ele pede as duas e devolve as duas, e a aplicação concorda com ele.
+        // Smuggling is the application seeing a request that nobody made to it: there is no response to
+        // the client, or it goes to another one. If the proxy is the one that reads two, like nginx when it accepts a
+        // lone LF, it asks for both and returns both, and the application agrees with it.
         const replies = attack.split("HTTP/1.1 ").length - 1 - (attack.includes("HTTP/1.1 100 ") ? 1 : 0);
         if (calls.length > replies) wrong.push(`${name}: a aplicação viu ${calls.length} e o cliente recebeu ${replies}: ${calls.join(" ")}`);
         const probes = calls.filter((one) => one.startsWith("GET /probe/escondida"));
-        const open = port !== direct || /^(TE "chunked|TE "Chunked|TE " chunked|TE "\\tchunked|nome "(transfer-encoding|Content_Length)"|bloco, (campo no fim com CL|zero com extensão)|TE em)/.test(name); // o corpo acaba antes dela, por qualquer leitura da RFC
+        const open = port !== direct || /^(TE "chunked|TE "Chunked|TE " chunked|TE "\\tchunked|nome "(transfer-encoding|Content_Length)"|bloco, (campo no fim com CL|zero com extensão)|TE em)/.test(name); // the body ends before it, by any reading of the RFC
         if (probes.length > 0 && !open) wrong.push(`${name}: a requisição escondida chegou à aplicação: ${calls.join(" ")}`);
       }
       expect(`contrabando: ${cases.length} casos, ${where}, ${accepted} chegaram à aplicação`, wrong.length === 0, wrong.slice(0, 12));
@@ -293,7 +293,7 @@ frontend f\n  bind 127.0.0.1:${haproxy}\n  default_backend b\nbackend b\n  serve
       clients<Normal>(server, "normal", time, 50, 10, 1), clients<{ made: number; failed: number }>(server, "churn", time, 20, 1 << 20),
       ...Array.from({ length: 8 }, good), ...Array.from({ length: 8 }, bad), watch(),
     ]);
-    // A memória para de crescer: a maior da segunda metade não passa da maior do primeiro quarto.
+    // The memory stops growing: the largest of the second half does not go past the largest of the first quarter.
     const [first, last] = [Math.max(...memory.slice(0, memory.length >> 2)), Math.max(...memory.slice(memory.length >> 1))];
     expect(`duração: ${seconds} s, clientes normais`, normal.errors === 0 && normal.p99 < 100, normal);
     expect("duração: respostas certas", counts.wrong === 0 && counts.right > 0, { ...counts, wrong });

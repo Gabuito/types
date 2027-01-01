@@ -1,8 +1,8 @@
-// types build --costs: a lista exata dos programas de costs.txt, em texto e em JSON, igual para os dois sistemas; a ordem dos
-// arquivos de um projeto; e os usos errados do comando. Nos programas de programs*.txt, a lista não pode deixar nada de fora
-// que se veja rodando: onde um programa para com um defeito, há a conferência dele, e quem usa memória com dono tem a
-// alocação. Isso vale com e sem o otimizador.
-// Uso: node compiler/test/costs.ts [--wine] [--work PASTA]
+// types build --costs: the exact list of the programs of costs.txt, in text and in JSON, equal for both systems; the order of
+// the files of a project; and the wrong uses of the command. In the programs of programs*.txt, the list may not leave out
+// anything that can be seen by running: where a program stops with a defect, its check is there, and whoever uses memory with
+// an owner has the allocation. This holds with and without the optimizer.
+// Usage: node compiler/test/costs.ts [--wine] [--work DIR]
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -36,8 +36,8 @@ for (const text of cases("costs.txt")) {
   expect(`${name} (json)`, json.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)), wanted.map((line) => ({ at: `${file}:${line.split(" ", 1)[0]}`, cost: line.slice(line.indexOf(" ") + 1) })));
 }
 
-// Em uma função enorme, o otimizador para de pôr no lugar as funções chamadas nos últimos laços, e a conferência deles
-// volta a ser feita em cada volta. A lista precisa dizer isso.
+// In a huge function, the optimizer stops inlining the functions called in the last loops, and their check
+// is made again in each round. The list has to say so.
 const loops = 200;
 writeFileSync(file, `function mix(a: u32, b: u32): u32 {
   let x: u32 = a ^ b;
@@ -59,7 +59,7 @@ const found = costs(file).stdout.split("\n").filter((line) => line.includes("che
 const every = found.filter((line) => line.endsWith("checks an index")).length;
 expect("laços de uma função enorme", [found.length, every > 0 && every < loops], [loops, true]);
 
-// ---------------------------------------------------------------- o que se vê rodando
+// ---------------------------------------------------------------- what can be seen by running
 
 const marks: Record<string, string> = { D0001: "an index", D0002: "an overflow", D0003: "a division", D0004: "a conversion", D0005: "a shift", D0006: "a null" };
 let defects = 0;
@@ -91,7 +91,7 @@ for (const text of ["programs.txt", "programs-1.txt", "programs-2.txt", "program
 }
 expect(`defeitos e programas com dono o bastante (${defects} e ${owners})`, defects >= 40 && owners >= 10, true);
 
-// ---------------------------------------------------------------- o comando
+// ---------------------------------------------------------------- the command
 
 const project = join(folder, "project");
 mkdirSync(join(project, "src"), { recursive: true });

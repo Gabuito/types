@@ -8,9 +8,9 @@ typedef struct {
 enum { COUNT = 100000, STEPS = 500 };
 #define STEP 0.015625f
 #define GRAVITY 9.75f
-#define SIDE 10.0f // as paredes ficam em 0 e em 10, e o chão, em 0
+#define SIDE 10.0f // the walls are at 0 and at 10, and the floor, at 0
 
-// Entre 0 e 1.
+// Between 0 and 1.
 static float next(uint32_t *random) {
   *random = *random * 1664525 + 1013904223;
   return (float)(*random >> 8) / 16777216.0f;

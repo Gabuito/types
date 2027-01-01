@@ -1,6 +1,6 @@
-// Solucionador SAT: decide se há valores que tornam verdadeira uma fórmula em cláusulas. Cada
-// conflito ensina uma cláusula nova, e as variáveis dos últimos conflitos são escolhidas antes.
-// O literal da variável v é 2v, e o da negação dela, 2v + 1.
+// SAT solver: decides whether there are values that make a formula in clauses true. Each
+// conflict teaches a new clause, and the variables of the latest conflicts are chosen first.
+// The literal of variable v is 2v, and that of its negation, 2v + 1.
 type Answer = { readonly kind: "yes"; readonly values: boolean[] } | { readonly kind: "no" };
 type Value = "unknown" | "true" | "false";
 
@@ -15,21 +15,21 @@ interface Formula {
 }
 
 interface Clause {
-  readonly literals: usize[]; // as duas primeiras são as vigiadas
+  readonly literals: usize[]; // the first two are the watched ones
 }
 
 interface Solver {
-  readonly watches: Clause[][]; // de cada literal, as cláusulas que o vigiam
-  readonly values: Value[]; // de cada literal
-  readonly levels: usize[]; // de cada variável, quantas escolhas havia quando recebeu valor
-  readonly reasons: (Clause | null)[]; // a cláusula que obrigou o valor
-  readonly phases: boolean[]; // o último valor
-  readonly trail: usize[]; // os literais verdadeiros, na ordem
-  readonly starts: usize[]; // onde cada escolha começa em trail
+  readonly watches: Clause[][]; // of each literal, the clauses that watch it
+  readonly values: Value[]; // of each literal
+  readonly levels: usize[]; // of each variable, how many choices there were when it received a value
+  readonly reasons: (Clause | null)[]; // the clause that forced the value
+  readonly phases: boolean[]; // the last value
+  readonly trail: usize[]; // the true literals, in order
+  readonly starts: usize[]; // where each choice starts in trail
   readonly activity: f64[];
-  readonly heap: usize[]; // variáveis, a de maior atividade na frente
-  readonly places: usize[]; // onde cada variável está em heap, ou OUT
-  next: usize; // o primeiro de trail ainda não propagado
+  readonly heap: usize[]; // variables, the one with the highest activity in front
+  readonly places: usize[]; // where each variable is in heap, or OUT
+  next: usize; // the first of trail not yet propagated
   step: f64;
   conflicts: u64;
 }
@@ -55,7 +55,7 @@ function newSolver(variables: usize): Solver {
   };
 }
 
-// ---------------------------------------------------------------- a ordem das escolhas
+// ---------------------------------------------------------------- the order of the choices
 
 function put(ref solver: Solver, place: usize, variable: usize): void {
   solver.heap[place] = variable;
@@ -120,7 +120,7 @@ function bump(ref solver: Solver, variable: usize): void {
   }
 }
 
-// ---------------------------------------------------------------- valores
+// ---------------------------------------------------------------- values
 
 function assign(ref solver: Solver, literal: usize, reason: Clause | null): void {
   const variable = literal / 2;
@@ -155,7 +155,7 @@ function undo(ref solver: Solver, level: usize): void {
   solver.next = start;
 }
 
-// Dá os valores que as cláusulas obrigam. Devolve a cláusula que ficou toda falsa, se houver.
+// Gives the values that the clauses force. Returns the clause that became all false, if there is one.
 function propagate(ref solver: Solver): Clause | null {
   const values = solver.values;
   while (solver.next < solver.trail.length) {
@@ -204,7 +204,7 @@ function propagate(ref solver: Solver): Clause | null {
 
 // ---------------------------------------------------------------- conflitos
 
-// A cláusula que evita repetir este conflito. A primeira é a única variável da última escolha.
+// The clause that avoids repeating this conflict. The first is the only variable of the last choice.
 function learn(ref solver: Solver, conflict: Clause): usize[] {
   const seen = new Array<boolean>(solver.levels.length).fill(false);
   const learned: usize[] = [0];
@@ -240,7 +240,7 @@ function learn(ref solver: Solver, conflict: Clause): usize[] {
   return learned;
 }
 
-// Volta até onde a cláusula aprendida já obriga um valor.
+// Goes back to where the learned clause already forces a value.
 function recover(ref solver: Solver, ref learned: usize[]): void {
   let level: usize = 0;
   for (let i: usize = 1; i < learned.length; i++) {
@@ -319,9 +319,9 @@ function isTrue(formula: Formula, values: readonly boolean[]): boolean {
   return formula.clauses.every((clause) => clause.some((literal) => values[literal / 2] === ((literal & 1) === 0)));
 }
 
-// ---------------------------------------------------------------- a fórmula
+// ---------------------------------------------------------------- the formula
 
-// O formato DIMACS: "p cnf variáveis cláusulas" e cláusulas de números terminadas em 0.
+// The DIMACS format: "p cnf variables clauses" and clauses of numbers ended by 0.
 function read(text: string): Formula throws BadFormula {
   let variables: usize | null = null;
   const clauses: usize[][] = [];
@@ -365,7 +365,7 @@ function read(text: string): Formula throws BadFormula {
   return { variables, clauses };
 }
 
-// Cláusulas de três variáveis sorteadas, na proporção em que é mais difícil decidir.
+// Random clauses of three variables, in the proportion in which deciding is hardest.
 function random(variables: usize, seed: u64): Formula {
   const clauses: usize[][] = [];
   let state = seed;
@@ -383,7 +383,7 @@ function random(variables: usize, seed: u64): Formula {
   return { variables, clauses };
 }
 
-// Um pombo a mais que as casas, e no máximo um em cada: não há solução.
+// One pigeon more than the holes, and at most one in each: there is no solution.
 function pigeons(holes: usize): Formula {
   const clauses: usize[][] = [];
   for (let pigeon: usize = 0; pigeon <= holes; pigeon++) {
@@ -415,7 +415,7 @@ function show(formula: Formula, listed: boolean): void uses io.out {
   }
 }
 
-// 1: fórmula inválida; 2: a entrada não pôde ser lida
+// 1: invalid formula; 2: the input could not be read
 export function main(): 0 | 1 | 2 uses io.in, io.out {
   try {
     const text = try readAll();

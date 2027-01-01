@@ -21,7 +21,7 @@ function dot(a: Vector, b: Vector): f64 {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// Soma a target um vetor vezes um número.
+// Adds to target a vector times a number.
 function addScaled(ref target: Vector, a: Vector, by: f64): void {
   target.x += a.x * by;
   target.y += a.y * by;
@@ -88,7 +88,7 @@ export function main(): void uses io.out {
       0.0000515138902046611451,
     ),
   ];
-  for (let i: usize = 1; i < bodies.length; i++) { // o conjunto fica parado
+  for (let i: usize = 1; i < bodies.length; i++) { // the system as a whole stays still
     addScaled(ref bodies[0].speed, bodies[i].speed, -(bodies[i].mass / bodies[0].mass));
   }
   print(energy(bodies).toFixed(9));

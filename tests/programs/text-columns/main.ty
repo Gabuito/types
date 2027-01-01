@@ -1,7 +1,7 @@
 const COLUMNS: usize = 3;
 const WIDTH: usize = 24;
 
-// Quantos caracteres há em um texto: os bytes que não continuam outro.
+// How many characters there are in a string: the bytes that do not continue another.
 function characters(text: string): usize {
   let count: usize = 0;
   for (let i: usize = 0; i < text.length; i++) {
@@ -49,7 +49,7 @@ function layout(text: string): string {
       const at = x * height + y;
       if (at < lines.length) {
         const line = lines[at];
-        const last = at + height >= lines.length; // sem espaço no fim da linha
+        const last = at + height >= lines.length; // without a space at the end of the line
         cells.push(last ? line : line + " ".repeat(WIDTH - Math.min(WIDTH, characters(line))));
       }
     }
@@ -60,7 +60,7 @@ function layout(text: string): string {
 
 const SAMPLE: string = "A máquina não erra: quem erra é o programa, e o programa é nosso. Por isso cada linha precisa dizer o que faz, sem esconder nada, e cada falha precisa ter nome, lugar e saída.";
 
-// 2: a entrada não pôde ser lida
+// 2: the input could not be read
 export function main(): 0 | 2 uses io.in, io.out {
   try {
     const text = try readAll();

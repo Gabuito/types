@@ -1,8 +1,8 @@
-// O que os depuradores dos sistemas leem em um programa (types-4.md, seção 10): o nome e o tamanho de cada função, como
-// voltar pela pilha a partir de qualquer instrução, e os endereços que o Windows muda quando põe o programa em outro lugar.
-// Cada programa é executado uma instrução por vez, no gdb (walk.py) e no Windows, com RtlVirtualUnwind (walk.c).
-// Uso: node compiler/test/walk.ts [--seed N] [--count N] [--limit N] [--work PASTA]
-//      node compiler/test/walk.ts --save PASTA, que deixa ali os programas para Windows, para executar em outro lugar
+// What the debuggers of the systems read in a program (types-4.md, section 10): the name and the size of each function, how
+// to go back through the stack from any instruction, and the addresses that Windows changes when it puts the program elsewhere.
+// Each program is run one instruction at a time, in gdb (walk.py) and on Windows, with RtlVirtualUnwind (walk.c).
+// Usage: node compiler/test/walk.ts [--seed N] [--count N] [--limit N] [--work DIR]
+//      node compiler/test/walk.ts --save DIR, which leaves there the programs for Windows, to run elsewhere
 import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
@@ -27,9 +27,9 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 1500)}\n  obtido:   ${a?.slice(0, 1500)}`);
 }
 
-// ---------------------------------------------------------------- os programas
-// Os de tests/programs, os sorteados de called.ts e alguns com o que falta neles: quadros grandes, inclusive o que passa
-// de um byte no tamanho do começo, funções que respondem antes de ter um quadro e as partes do runtime que chamam o sistema.
+// ---------------------------------------------------------------- the programs
+// Those of tests/programs, the random ones of called.ts and some with what they lack: large frames, including one that goes
+// past a byte in the prologue size, functions that answer before having a frame and runtime parts that call the system.
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const own: Record<string, string> = {
   quadros: [100, 130, 4000, 4088, 4096, 4104, 8192, 20000].map((size, i) =>
@@ -59,8 +59,8 @@ const made = run(["node", join(import.meta.dirname, "called.ts"), "--seed", opti
 expect("sortear", [made.exit, made.stderr], [0, ""]);
 for (let i = 0; i < Number(options.count); i++) programs.push({ name: `sorteado ${i}`, source: join(drawn, `case${i}.ty`), input: empty });
 
-// ---------------------------------------------------------------- o que está no arquivo
-// As funções seguidas, sem sobra: entre elas só há int3 e as partes do runtime que o programa não tem.
+// ---------------------------------------------------------------- what is in the file
+// The functions in sequence: between them there are only int3 and the runtime parts that the program lacks.
 function checkSymbols(name: string, code: Buffer, symbols: Symbol[], source: string): Symbol[] {
   let end = 0;
   const wrong: string[] = [];
@@ -71,11 +71,11 @@ function checkSymbols(name: string, code: Buffer, symbols: Symbol[], source: str
   expect(`${name}: funções seguidas até o fim do código`, [wrong, end], [[], code.length]);
   const names = new Set(symbols.map((one) => one.name));
   const written = [...source.matchAll(/^(?:export )?function (\w+)(?!.*\bT\b)/gm)].map((match) => match[1]!);
-  const placed = written.filter((one) => names.has(one)); // uma que ninguém chama também está no arquivo
+  const placed = written.filter((one) => names.has(one)); // one that nobody calls is in the file too
   expect(`${name}: as funções escritas têm nome`, placed, written);
   return symbols;
 }
-// O lugar da primeira função do programa e os das rotinas que encerram o processo.
+// The place of the first function of the program and those of the routines that end the process.
 interface Places { first: number; ends: string }
 function placesOf(symbols: Symbol[], text: number): Places {
   const enders = ["quit", "output_failed", "defect", "no_random", "exhausted", "misuse"].map((one) => `runtime.${one}`);
@@ -97,7 +97,7 @@ function checkMoved(name: string, bytes: Buffer, pe: Pe) {
     }
     at += length;
   }
-  // Nenhum outro lugar do arquivo tem um endereço do programa.
+  // No other place of the file has an address of the program.
   const [low, high] = [0x140000000n, 0x140000000n + BigInt(pe.option(56))];
   const found: number[] = [];
   for (const section of pe.sections) {
@@ -108,7 +108,7 @@ function checkMoved(name: string, bytes: Buffer, pe: Pe) {
       if (value >= low && value < high) found.push(section.address + i);
     }
   }
-  // Os lugares no código-fonte de runtime/calls.inc são números quaisquer: linha 640, coluna 10, é 0x14000000a.
+  // The source places of runtime/calls.inc are arbitrary numbers: line 640, column 10, is 0x14000000a.
   const text = pe.sections.find((one) => one.name === ".text")!.address;
   const list = text + bytes.readUInt32LE(pe.at(pe.sections.find((one) => one.name === ".idata")!.address + 0xc40));
   const [count, lines] = [bytes.readUInt32LE(pe.at(list)), bytes.readUInt32LE(pe.at(list + 4))];
@@ -118,7 +118,7 @@ function checkMoved(name: string, bytes: Buffer, pe: Pe) {
   expect(`${name}: endereços que mudam`, [missing, listed.filter((at) => !found.includes(at))], [[], []]);
 }
 
-// ---------------------------------------------------------------- andar pelos programas
+// ---------------------------------------------------------------- walking through the programs
 const wine = startWine();
 const walker = join(folder, "walk.exe");
 const c = run(["x86_64-w64-mingw32-gcc", "-O1", "-Wall", "-Werror", "-o", walker, join(import.meta.dirname, "walk.c")]);
@@ -174,7 +174,7 @@ for (const [i, { name, source, input }] of programs.entries()) {
     await follow(name, "gdb", linux, first, input);
     await follow(name, "windows", windows, firstPe, input);
     if (name !== "registradores") return;
-    // O teste nota um quadro errado: em cada sistema, o da primeira função fica com 8 bytes a mais.
+    // The test notices a wrong frame: on each system, that of the first function is made 8 bytes larger.
     const frames = elfSections(elf).find((one) => one.name === ".eh_frame")!;
     const place32 = Buffer.alloc(4);
     place32.writeUInt32LE(first.first);
@@ -183,7 +183,7 @@ for (const [i, { name, source, input }] of programs.entries()) {
     writeFileSync(linux, bad);
     await follow(name, "gdb", linux, first, input, false);
     const info = pe.at(entries.find((one) => one.start === firstPe.first)!.info);
-    const last = info + 4 + (bytes[info + 2]! - 1) * 2; // UWOP_ALLOC_SMALL, ou o tamanho de um UWOP_ALLOC_LARGE
+    const last = info + 4 + (bytes[info + 2]! - 1) * 2; // UWOP_ALLOC_SMALL, or the size of a UWOP_ALLOC_LARGE
     bytes[last + (bytes[last + 1]! % 16 === 2 ? 1 : 0)]! += bytes[last + 1]! % 16 === 2 ? 0x10 : 1;
     writeFileSync(windows, bytes);
     await follow(name, "windows", windows, firstPe, input, false);

@@ -1,9 +1,9 @@
-// Teste diferencial de Types-1 e Types-2: sorteia programas com textos, objetos, vetores, null,
-// uniões, tipos de literais, funções, genéricos, Map, Set e erros com campos. Cada um é
-// escrito ao mesmo tempo em Types e em JavaScript, com as contas, os textos em bytes e os
-// defeitos feitos por este arquivo. As duas versões precisam dar a mesma saída e o mesmo defeito
-// na mesma posição, também com uma coleta de lixo a cada alocação.
-// Uso: node compiler/test/fuzz-managed.ts [--seed N] [--count N] [--wine] [--keep PASTA] [--work PASTA]
+// Differential test of Types-1 and Types-2: draws programs with strings, objects, arrays, null,
+// unions, literal types, functions, generics, Map, Set and errors with fields. Each one is
+// written at the same time in Types and in JavaScript, with the arithmetic, the strings in bytes and the
+// defects made by this file. Both versions have to give the same output and the same defect
+// at the same position, also with a garbage collection at each allocation.
+// Usage: node compiler/test/fuzz-managed.ts [--seed N] [--count N] [--wine] [--keep DIR] [--work DIR]
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -20,13 +20,13 @@ const { values: options } = parseArgs({
   },
 });
 
-// ------------------------------------------------------------------ tipos
+// ------------------------------------------------------------------ types
 
 type Int = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize";
 interface Record {
   name: string;
   fields: { name: string; type: Type; readonly: boolean }[];
-  tag?: string; // o caso de uma união: o texto de kind
+  tag?: string; // the case of a union: the text of kind
 }
 type Type =
   | { k: "int"; name: Int }
@@ -67,8 +67,8 @@ function named(type: Type): string {
   }
 }
 const same = (a: Type, b: Type) => named(a) === named(b);
-const plainType = (type: Type) => type.k === "string" || isScalar(type) || type.k === "texts" || type.k === "func"; // não há o que alterar dentro
-// Para criar um valor é preciso ter antes um objeto deste tipo ou de outro.
+const plainType = (type: Type) => type.k === "string" || isScalar(type) || type.k === "texts" || type.k === "func"; // there is nothing to change inside
+// To create a value, there has to be an object of this type or of another one before it.
 const needsObject = (type: Type): boolean =>
   type.k === "union" || (type.k === "object" && (!type.record.name.startsWith("Box<") || type.record.fields.some((f) => needsObject(f.type)))) || (type.k === "func" && needsObject(type.result));
 const isScalar = (type: Type) => type.k === "int" || type.k === "f64" || type.k === "boolean";
@@ -79,12 +79,12 @@ const low = (type: Int) => (signed(type) ? -(1n << BigInt(bits(type) - 1)) : 0n)
 const high = (type: Int) => (1n << BigInt(bits(type) - (signed(type) ? 1 : 0))) - 1n;
 const wraps = (type: Int, value: bigint) => (signed(type) ? BigInt.asIntN(bits(type), value) : BigInt.asUintN(bits(type), value));
 
-// ------------------------------------------------------------------ o que a versão em JavaScript usa
+// ------------------------------------------------------------------ what the JavaScript version uses
 
 class Defect {
   code: string;
   mark: number;
-  final: boolean; // checked não o transforma em erro
+  final: boolean; // checked does not turn it into an error
   said: string;
   constructor(code: string, mark: number, final = false, said = "") {
     this.said = said;
@@ -107,7 +107,7 @@ let steps = 0;
 let level = 0;
 let output: string[] = [];
 
-// Um texto é uma sequência de bytes: um caractere de 0 a 255 para cada um.
+// A string is a sequence of bytes: one character from 0 to 255 for each.
 const bytes = (text: string) => Buffer.from(text).toString("latin1");
 const small = <T extends { length: number }>(value: T): T => {
   if (value.length > LIMIT) throw new TooLong();
@@ -176,10 +176,10 @@ const H = {
       throw error;
     }
   },
-  // O que falha dentro de uma função não é das contas escritas em checked.
+  // What fails inside a function is not part of the arithmetic written in checked.
   inside(work: () => unknown) {
     H.step();
-    if (++level > 400) throw new TooLong(); // uma variável pode guardar uma função que chama a própria variável
+    if (++level > 400) throw new TooLong(); // a variable can hold a function that calls the variable itself
     try {
       return work();
     } catch (error) {
@@ -208,7 +208,7 @@ const H = {
     return list;
   },
   splice: (list: unknown[], from: bigint, count: bigint) => list.splice(Number(from), Number(count)),
-  // Como na norma, com um defeito onde o JavaScript deixa de visitar os elementos que f acrescentou.
+  // As in the specification, with a defect where JavaScript does not visit the elements that f added.
   visit(list: unknown[], name: string, mark: number, f: (x: any, i: bigint) => unknown) {
     const size = list.length;
     for (let i = 0; i < list.length; i++) {
@@ -255,7 +255,7 @@ const H = {
     return at < 0 ? null : BigInt(at);
   },
   find(list: unknown[], value: unknown) {
-    const at = list.indexOf(value); // compara com ===
+    const at = list.indexOf(value); // compares with ===
     return at < 0 ? null : BigInt(at);
   },
   has: (list: unknown[], value: unknown) => list.indexOf(value) >= 0,
@@ -298,23 +298,23 @@ const H = {
   most: (a: any, b: any) => (typeof a === "number" ? Math.max(a, b) : a > b ? a : b),
 };
 
-// ------------------------------------------------------------------ geração
+// ------------------------------------------------------------------ generation
 
 interface Variable {
   name: string;
   type: Type;
-  frozen: boolean; // só de leitura: chegou por um parâmetro sem ref
+  frozen: boolean; // read-only: it came through a parameter without ref
   writable: boolean; // let
-  shy?: boolean; // let com fatos, que se perderiam se um literal a usasse
+  shy?: boolean; // let with facts, which would be lost if a literal used it
 }
-// Na versão em Types, \u0001N\u0002 marca a posição do defeito de número N.
+// In the Types version, \u0001N\u0002 marks the position of defect number N.
 interface Expr {
   ty: string;
   js: string;
-  // Os erros que daria dentro de checked: O, Z, R. L: tem um literal de função, e W, um wrap com conta modular, que não podem ficar ali.
+  // The errors it would give inside checked: O, Z, R. L: has a function literal, and W, a wrap with modular arithmetic, which cannot be there.
   fails: string;
-  // O mesmo em JavaScript, quando o resultado só chega por + - * & | ^ e pelo lado esquerdo de << a um wrap de tantos
-  // bits: em um tipo ao menos dessa largura, + - e * não são conferidos.
+  // The same in JavaScript, when the result only reaches, through + - * & | ^ and the left side of <<, a wrap of that many
+  // bits: in a type at least that wide, + - and * are not checked.
   free?: (width: number) => string;
 }
 interface Func {
@@ -324,10 +324,10 @@ interface Func {
 }
 
 const functionType = (f: Func): Type => ({ k: "func", params: f.params.map((p) => p.type), result: f.result! });
-let passed = 0; // nomes de função usados como valor
-let chained = 0; // métodos chamados com ?.
+let passed = 0; // function names used as a value
+let chained = 0; // methods called with ?.
 
-// No lugar de uma variável que não pode ser usada em um trecho.
+// In place of a variable that cannot be used in a fragment.
 const HIDDEN: Variable = { name: "", type: { k: "texts", name: "?", texts: [] }, frozen: true, writable: false };
 const join2 = (...list: Expr[]) => [...new Set(list.map((e) => e.fails).join(""))].join("");
 
@@ -350,8 +350,8 @@ class Generator {
   boxes = new Map<string, Record>();
   errors: Record[] = [];
   tables: { name: string; type: Type & { k: "array" } }[] = []; // constantes globais
-  literals = 0; // literais de função em volta
-  size = 0; // instruções
+  literals = 0; // function literals around it
+  size = 0; // statements
 
   constructor(seed: number) {
     this.state = seed * 2654435761 + 54321;
@@ -377,7 +377,7 @@ class Generator {
     return [`\u0001${id}\u0002`, id];
   }
 
-  // -------- tipos
+  // -------- types
 
   scalar(): Type {
     const roll = this.below(10);
@@ -411,7 +411,7 @@ class Generator {
   }
   func2(depth: number): Type {
     const known = this.functions.filter((f) => f.result && !f.params.some((p) => p.ref));
-    if (known.length && this.chance(50)) { // o de uma função do programa, para o nome dela servir como valor
+    if (known.length && this.chance(50)) { // that of a function of the program, so that its name can serve as a value
       return functionType(this.pick(known));
     }
     const params: Type[] = [];
@@ -428,13 +428,13 @@ class Generator {
     return { k: "object", record };
   }
 
-  // -------- expressões
+  // -------- expressions
 
-  // Um literal de função. O corpo é uma expressão ou um bloco com instruções.
+  // A function literal. The body is an expression or a block with statements.
   lambda(params: Type[], result: Type, depth: number, written = true): Expr {
     const list = params.map((type) => ({ name: this.name("x"), type }));
     const outer = this.scope;
-    // só o que não tem fatos: os de uma let se perderiam no programa inteiro
+    // only what has no facts: those of a let would be lost in the whole program
     this.scope = [
       ...outer.filter((v) => !v.shy),
       ...list.map((p): Variable => ({ ...p, frozen: !plainType(p.type), writable: false })),
@@ -459,7 +459,7 @@ class Generator {
     this.scope = outer;
     return made;
   }
-  // Um vetor que está em algum lugar, com qualquer elemento.
+  // An array that is somewhere, with any element.
   someArray(mutable: boolean): [Expr, Type] | null {
     const lists = this.scope.filter((v) => v.type.k === "array" && !(mutable && v.frozen));
     if (!lists.length) return null;
@@ -505,7 +505,7 @@ class Generator {
   visible(type: Type, mutable: boolean): Variable[] {
     return this.scope.filter((v) => same(v.type, type) && !(mutable && v.frozen));
   }
-  // Uma variável, um campo ou um elemento do tipo pedido, ou null se não houver.
+  // A variable, a field or an element of the requested type, or null if there is none.
   place(type: Type, mutable: boolean, depth: number): Expr | null {
     const found = this.visible(type, mutable);
     if (found.length && (depth <= 0 || this.chance(50))) {
@@ -528,7 +528,7 @@ class Generator {
     }
     return found.length ? { ty: found[0]!.name, js: found[0]!.name, fails: "" } : null;
   }
-  // Um campo ou elemento desse tipo.
+  // A field or element of that type.
   member(base: Expr, owner: Type, type: Type): Expr {
     if (owner.k === "object") {
       const f = this.pick(owner.record.fields.filter((x) => same(x.type, type)));
@@ -538,7 +538,7 @@ class Generator {
     const [m, id] = this.mark();
     return { ty: `${base.ty}${m}[${index.ty}]`, js: `H.item(${base.js}, ${index.js}, ${id})`, fails: join2(base, index) };
   }
-  // Um índice que quase sempre existe, se o vetor ou texto não estiver vazio.
+  // An index that almost always exists, if the array or string is not empty.
   index(base: Expr): Expr {
     if (this.chance(25)) return this.literal(USIZE, true);
     if (this.chance(10)) return this.expr(int(this.pick(["u8", "u16", "u32", "u64", "usize"])), 1, false);
@@ -546,7 +546,7 @@ class Generator {
     const [m, id] = this.mark();
     return { ty: `${a.ty} ${m}% ${base.ty}.length`, js: `H.math("%", "usize", ${a.js}, H.length(${base.js}), ${id})`, fails: [...new Set(`${join2(a, base)}Z`)].join("") };
   }
-  // Uma expressão cujo tipo é mesmo T | null, que serve para ?? e !.
+  // An expression whose type really is T | null, which serves for ?? and !.
   source(of: Type, mutable: boolean, depth: number): Expr | null {
     const roll = this.below(10);
     if (of.k === "int" && of.name === "usize" && roll < 5) {
@@ -599,7 +599,7 @@ class Generator {
     }
     return this.call(maybe(of), depth) ?? this.place(maybe(of), mutable, depth);
   }
-  // Uma chamada de função sem parâmetro ref, que por isso não altera nada.
+  // A call of a function without a ref parameter, which therefore changes nothing.
   call(type: Type, depth: number): Expr | null {
     const values = this.scope.filter((v) => v.type.k === "func" && same(v.type.result, type));
     if (values.length && depth > 0 && this.chance(60)) {
@@ -618,7 +618,7 @@ class Generator {
     });
     return { ty: `${f.name}(${args.map((a) => a.ty).join(", ")})`, js: `${f.name}(${args.map((a) => a.js).join(", ")})`, fails: join2(...args) };
   }
-  // Às vezes por ?., de um valor que só o tipo diz que pode ser null.
+  // Sometimes through ?., of a value that only the type says can be null.
   method(receiver: string, call: string, mayBeNull = false) {
     if (!this.chance(12)) return `${receiver}.${call}`;
     chained++;
@@ -628,12 +628,12 @@ class Generator {
     return /^[\w."]*$/.test(e.ty) ? e.ty : `(${e.ty})`;
   }
 
-  // typed: o contexto dá o tipo. mutable: o valor precisa poder ser alterado por quem o recebe.
+  // typed: the context gives the type. mutable: whoever receives the value has to be able to change it.
   expr(type: Type, depth: number, typed: boolean, mutable = false): Expr {
     const inner = this.make(type, depth, typed, mutable);
     return /^[\w.]*$/.test(inner.ty) || /^[\w]+\([^()]*\)$/.test(inner.ty) || typed ? inner : { ...inner, ty: `(${inner.ty})` };
   }
-  // Um elemento de uma constante global, ou uma cópia dela.
+  // An element of a global constant, or a copy of it.
   table(type: Type): Expr | null {
     const { name, type: whole } = this.pick(this.tables);
     let base: Expr = { ty: name, js: name, fails: "" };
@@ -643,7 +643,7 @@ class Generator {
       at = at.of;
     }
     if (same(at.of, type)) return this.member(base, at, type);
-    if (!same(at, type) || at.of.k === "array") return null; // as linhas de uma tabela não podem mudar
+    if (!same(at, type) || at.of.k === "array") return null; // the rows of a table cannot change
     const [a, b] = [this.below(4), this.below(9)];
     return { ty: this.method(base.ty, `slice(${a}, ${b})`), js: `H.slice(${base.js}, ${a}n, ${b}n)`, fails: base.fails };
   }
@@ -868,7 +868,7 @@ class Generator {
         const other = this.place(type, false, 0);
         const text = `"${this.pick(type.texts)}"`;
         const b = other && this.chance(30) ? other : { ty: text, js: bytes(text), fails: "" };
-        // same, porque um fato poderia tornar o texto impossível
+        // same, because a fact could make the text impossible
         return { ty: `same(${found.ty}) === ${b.ty}`, js: `(${found.js} === ${b.js})`, fails: join2(found, b) };
       }
     }
@@ -896,7 +896,7 @@ class Generator {
         const op = this.pick(["===", "!=="]);
         const of = (v.type as Type & { k: "maybe" }).of;
         const b = this.chance(60) || of.k === "func" ? { ty: "null", js: "null", fails: "" } : (this.place(v.type, false, 1) ?? (isScalar(of) || of.k === "string" ? this.expr(of, 1, false) : { ty: "null", js: "null", fails: "" }));
-        // a comparação com true esconde do compilador que ela diz algo sobre a variável
+        // the comparison with true hides from the compiler that it says something about the variable
         return { ty: b.ty === "null" ? `(${v.name} ${op} null) === true` : `${v.name} ${op} ${b.ty}`, js: `(${v.name} ${op} ${b.js})`, fails: b.fails };
       }
     }
@@ -911,7 +911,7 @@ class Generator {
     const type = this.chance(35) ? STRING : this.chance(75) ? int(this.pick(ints)) : F64;
     const op = this.pick(["===", "!==", "<", "<=", ">", ">="]);
     const [a, b] = [this.expr(type, depth - 1, false), this.expr(type, depth - 1, false)];
-    // Antes de outro argumento, a < b, c > (d) seria a chamada a<b, c>(d), que a linguagem recusa.
+    // Before another argument, a < b, c > (d) would be the call a<b, c>(d), which the language refuses.
     const isType = op === "<" && /^("(\\.|[^"\\])*"|[\w.]+)$/.test(b.ty);
     const ty = `${a.ty} ${op} ${b.ty}`;
     return { ty: isType ? `(${ty})` : ty, js: `(${a.js} ${op} ${b.js})`, fails: join2(a, b) };
@@ -980,11 +980,11 @@ class Generator {
     return { ty: this.method(on, `replaceAll(${a.ty}, ${b.ty})`), js: `H.replace(${s.js}, ${a.js}, ${b.js})`, fails: join2(s, a, b) };
   }
   object(type: Type & { k: "object" }, depth: number, typed: boolean): Expr {
-    // sem contexto, só por uma função que o cria
+    // without context, only through a function that creates it
     const fields = type.record.fields.map((f) => ({ f, value: this.expr(f.type, depth - 1, true, true) }));
     if (this.chance(30)) fields.reverse();
     const tag = type.record.tag ? [`kind: "${type.record.tag}"`] : [];
-    const base = depth > 0 && this.chance(25) ? this.place(type, true, 1) : null; // { ...base, campos }
+    const base = depth > 0 && this.chance(25) ? this.place(type, true, 1) : null; // { ...base, fields }
     const kept = base ? fields.filter(() => this.chance(40)) : fields;
     const [open, openJs] = base ? [[`...${base.ty}`], [`...${base.js}`]] : [tag, tag];
     const ty = `{ ${[...open, ...kept.map((x) => `${x.f.name}: ${x.value.ty}`)].join(", ")} }`;
@@ -1042,7 +1042,7 @@ class Generator {
     return { ty: `[${items.map((e) => e.ty).join(", ")}]`, js: `[${items.map((e) => e.js).join(", ")}]`, fails: join2(...items) };
   }
 
-  // -------- instruções
+  // -------- statements
 
   put(ty: string, js = ty) {
     const space = "  ".repeat(this.indent);
@@ -1057,9 +1057,9 @@ class Generator {
     this.indent--;
     this.scope.length = start;
   }
-  // O valor inicial de uma variável. Um T | null não pode ser só um T, que criaria um fato.
+  // The initial value of a variable. A T | null cannot be just a T, which would create a fact.
   initial(type: Type, mutable: boolean): Expr {
-    if (type.k === "union" || type.k === "texts") { // same, porque o compilador saberia o caso
+    if (type.k === "union" || type.k === "texts") { // same, because the compiler would know the case
       const value = this.expr(type, 3, true, mutable);
       return { ...value, ty: `same<${type.name}>(${value.ty})` };
     }
@@ -1174,7 +1174,7 @@ class Generator {
       if (nullable.length && this.chance(60)) {
         const v = this.pick(nullable);
         this.put(`if (${v.name} !== null) {`);
-        // no lugar dela, a mesma variável sem null
+        // in its place, the same variable without null
         const at = this.scope.indexOf(v);
         const type = (v.type as { of: Type }).of;
         this.scope[at] = { ...v, type, writable: false };
@@ -1210,7 +1210,7 @@ class Generator {
       } else {
         const name = this.name("n");
         const limit = 1 + this.below(this.chance(90) ? 5 : 60);
-        const step = this.chance(70); // sem ele, um while, em que todas as voltas têm a mesma variável
+        const step = this.chance(70); // without it, a while, where all the rounds have the same variable
         if (step) this.put(`for (let ${name}: usize = 0; ${name} < ${limit}; ${name}++) {`, `for (let ${name} = 0n; ${name} < ${limit}n; ${name}++) { H.step();`);
         else {
           this.put(`let ${name}: usize = 0;`, `let ${name} = 0n;`);
@@ -1246,13 +1246,13 @@ class Generator {
       this.put("}");
       return;
     }
-    // uma saída antecipada, com o resto da função depois dela
+    // an early exit, with the rest of the function after it
     const test = this.expr(BOOLEAN, 2, true);
     const value = this.result ? this.expr(this.result, 2, true) : { ty: "", js: "" };
     this.put(`if (${test.ty}) { return ${value.ty}; }`, `if (${test.js}) { return ${value.js}; }`);
   }
 
-  // Altera um Map, um Set ou um vetor com os métodos de Types-2, ou separa os campos de um objeto.
+  // Changes a Map, a Set or an array with the methods of Types-2, or takes the fields of an object apart.
   collect(): boolean {
     const found = this.scope.filter((v) => (!v.frozen && (v.type.k === "map" || v.type.k === "set" || v.type.k === "array")) || v.type.k === "object");
     if (!found.length) return false;
@@ -1296,7 +1296,7 @@ class Generator {
     }
     return true;
   }
-  // Percorre um Map ou Set, separa os casos de uma união ou apanha erros com campos.
+  // Goes through a Map or Set, separates the cases of a union or catches errors with fields.
   walkOrCatch(depth: number): boolean {
     const found = this.scope.filter((v) => v.type.k === "map" || v.type.k === "set" || ((v.type.k === "union" || v.type.k === "texts") && v !== HIDDEN));
     if (!found.length || this.chance(30)) return this.catches(depth);
@@ -1319,12 +1319,12 @@ class Generator {
     const cases = v.type.k === "union" ? v.type.cases.map((c) => [c.tag!, c] as const) : (v.type as { texts: string[] }).texts.map((t) => [t, null] as const);
     let i = 0;
     while (i < cases.length) {
-      const both = i + 1 < cases.length && this.chance(25); // dois casos no mesmo grupo
+      const both = i + 1 < cases.length && this.chance(25); // two cases in the same group
       const [tag, record] = cases[i]!;
       if (both) this.put(`case "${tag}":`, bytes(`case "${tag}":`));
       const last = `case "${both ? cases[i + 1]![0] : tag}": {`;
       this.put(last, bytes(last));
-      // no lugar dela, o caso, ou nada se ainda há mais de um
+      // in its place, the case, or nothing if there is still more than one
       this.scope[at] = record && !both ? { ...v, type: { k: "object", record }, writable: false } : HIDDEN;
       this.block(3, depth - 1);
       this.scope[at] = v;
@@ -1340,7 +1340,7 @@ class Generator {
     const throws = (e: Record) => {
       const test = this.expr(BOOLEAN, 2, true);
       const values = e.fields.map((f) => ({ f, value: this.expr(f.type, 2, true, true) }));
-      if (this.chance(40)) { // por uma função
+      if (this.chance(40)) { // through a function
         const args = values.map((x) => x.value);
         this.put(`try raise${e.name}(${[test, ...args].map((x) => x.ty).join(", ")});`, `raise${e.name}(${[test, ...args].map((x) => x.js).join(", ")});`);
         return;
@@ -1380,7 +1380,7 @@ class Generator {
       open(name);
       handle(name, true);
       this.put("} }");
-      throws(error); // para que o de fora sempre tenha o que apanhar
+      throws(error); // so that the outer one always has something to catch
       if (other) throws(other);
     } else body();
     const outer = this.name("e");
@@ -1392,7 +1392,7 @@ class Generator {
 
   // -------- mostrar
 
-  // O nome da função que transforma em texto um valor deste tipo, até certa profundidade.
+  // The name of the function that turns a value of this type into text, down to a certain depth.
   shower(type: Type): string {
     const key = named(type);
     const known = this.shown.get(key);
@@ -1433,7 +1433,7 @@ class Generator {
     this.put(`${line ? "print" : "write"}(${value.ty});`, `H.print(${value.js}, ${line});`);
   }
 
-  // -------- programa
+  // -------- program
 
   func(main: boolean) {
     const params: Func["params"] = [];
@@ -1483,7 +1483,7 @@ class Generator {
     for (const record of this.records) {
       for (let n = (record.tag ? 0 : 1) + this.below(5); n > 0; n--) {
         let type = this.type(2);
-        // um objeto dentro de outro só com null, ou não haveria como criar o primeiro
+        // one object inside another only with null, or there would be no way to create the first one
         if (needsObject(type)) type = maybe(type);
         record.fields.push({ name: this.name("f"), type, readonly: this.chance(20) });
       }
@@ -1517,7 +1517,7 @@ class Generator {
   }
 }
 
-// Mostra um valor como as funções que o gerador escreve em Types.
+// Shows a value the way the functions that the generator writes in Types do.
 function showAs(records: Record[]) {
   const box: Record = { name: "Box", fields: [{ name: "value", type: STRING, readonly: false }, { name: "more", type: STRING, readonly: false }] };
   const record = [...records, box];
@@ -1538,7 +1538,7 @@ function showAs(records: Record[]) {
   return show;
 }
 
-// ------------------------------------------------------------------ comparação
+// ------------------------------------------------------------------ comparison
 
 const names: { [code: string]: string } = {
   D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0010: "array_grew",
@@ -1571,7 +1571,7 @@ for (let seed = first; done < count && failures < 5; seed++) {
   try {
     new Function("H", "Thrown", "show", "small", `"use strict";\n${generator.js.join("\n")}\nmain();`)(H, Thrown, showAs(generator.records), small);
   } catch (error) {
-    if (error instanceof TooLong) continue; // sorteia outro no lugar
+    if (error instanceof TooLong) continue; // draws another in its place
     if (!(error instanceof Defect)) {
       writeFileSync(file, `${marked}\n${generator.js.join("\n")}`);
       throw error;

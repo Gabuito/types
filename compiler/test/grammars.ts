@@ -1,8 +1,8 @@
-// Confere tests/programs/parser-tables em 200 gramáticas ou mais com outro método. Os estados e os
-// conflitos precisam ser os da tabela LR(1) canônica com os estados de mesmos itens reunidos. Sem
-// conflitos, uma frase é aceita só se o algoritmo de Earley a aceita, com uma árvore que a gramática
-// permite, e recusada na mesma palavra. Com precedências, a árvore é a de um analisador escrito à mão.
-// Uso: node compiler/test/grammars.ts [--wine] [--seed SEMENTE] [--count GRAMÁTICAS]
+// Checks tests/programs/parser-tables in 200 grammars or more with another method. The states and the
+// conflicts have to be those of the canonical LR(1) table with the states of equal items merged. Without
+// conflicts, a sentence is accepted only if Earley's algorithm accepts it, with a tree that the grammar
+// allows, and refused at the same word. With precedences, the tree is that of a parser written by hand.
+// Usage: node compiler/test/grammars.ts [--wine] [--seed SEED] [--count GRAMMARS]
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +28,7 @@ interface Case {
 function tablesOf(rules: Rule[]): { states: number; conflicts: number } {
   const all = [{ left: "", right: [rules[0]!.left] }, ...rules];
   const inside = new Set(rules.map((rule) => rule.left));
-  const first = new Map<string, Set<string>>([...inside].map((name) => [name, new Set<string>()])); // "" se pode ser vazio
+  const first = new Map<string, Set<string>>([...inside].map((name) => [name, new Set<string>()])); // "" if it can be empty
   const start = (symbols: string[]): Set<string> => {
     const found = new Set<string>();
     for (const symbol of symbols) {
@@ -42,7 +42,7 @@ function tablesOf(rules: Rule[]): { states: number; conflicts: number } {
     size = [...first.values()].reduce((sum, set) => sum + set.size, 0);
     for (const { left, right } of rules) for (const terminal of start(right)) first.get(left)!.add(terminal);
   }
-  // Um item é "regra.posição.símbolo que vem depois".
+  // An item is "rule.position.symbol that comes after".
   const close = (kernel: string[]): string[] => {
     const items = new Set(kernel);
     for (const item of items) {
@@ -94,11 +94,11 @@ function tablesOf(rules: Rule[]): { states: number; conflicts: number } {
   return { states: merged.size, conflicts };
 }
 
-// Quantas palavras podem ser o começo de uma frase, e se todas são uma frase inteira.
+// How many words can be the start of a sentence, and whether all of them are a whole sentence.
 function earley(rules: Rule[], words: string[]): { viable: number; whole: boolean } {
   const all = [{ left: "", right: [rules[0]!.left] }, ...rules];
   const inside = new Set(rules.map((rule) => rule.left));
-  // Só vale para gramáticas em que todo símbolo gera alguma frase, o que quem chama garante.
+  // Only holds for grammars in which every symbol generates some sentence, which the caller guarantees.
   const sets: Set<string>[] = [new Set(["0 0 0"])];
   for (let at = 0; ; at++) {
     const items = sets[at]!;
@@ -165,7 +165,7 @@ function common(): Case {
   for (const left of names) {
     const written = new Set<string>();
     for (let n = 1 + below(3); n > 0; n--) written.add(Array.from({ length: below(8) === 0 ? 0 : 1 + below(3) }, () => pick(below(5) < 2 ? names : terminals)).join(" "));
-    // Uma alternativa só de terminais: todo símbolo gera alguma frase.
+    // An alternative of terminals only: every symbol generates some sentence.
     if (![...written].some((right) => right.split(" ").every((name) => !names.includes(name)))) written.add(pick(terminals));
     for (const right of written) rules.push({ left, right: right === "" ? [] : right.split(" ") });
   }
@@ -190,7 +190,7 @@ function common(): Case {
   return { text: [...lines, ...sentences.map(({ words }) => `> ${words.join(" ")}`)].join("\n"), states, conflicts, sentences };
 }
 
-// Expressões com operadores de precedências sorteadas.
+// Expressions with operators of random precedences.
 function ordered(): Case {
   const operators = ["+", "-", "*", "/", "^", "<", "&"].slice(0, 2 + below(6));
   const levels: { side: string; names: string[] }[] = [];
@@ -215,7 +215,7 @@ function ordered(): Case {
     };
     const climb = (lowest: number): string => {
       let left = operand();
-      let barred = -1; // não pode vir outro operador deste nível
+      let barred = -1; // another operator of this level cannot come
       while (at < words.length && levelOf(words[at]!) >= lowest) {
         const name = words[at]!;
         const level = levelOf(name);

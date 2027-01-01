@@ -162,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "escondidos pela instrução anterior": 0, "depois dos 100 mostrados": 0, "mostrados por uma correção de sintaxe": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -255,7 +255,22 @@ async function fixAll(file: string, title: string, whole: string): Promise<void>
   // que já estava ali: o que a correção trouxesse seria uma falha.
   const isThrown = left !== undefined && (left.code === "T0501" || left.code === "T0502");
   const line = (one: Report) => one.at.split(":").at(-2);
-  if (isThrown && !before.some((one) => one.code === left.code && one.message === left.message && line(one) === line(left))) return fail(title, whole, `--fix trouxe ${left.code} ${left.at} ${left.message}: ${JSON.stringify(before)}`);
+  const wasThere = (list: Report[]) => list.some((one) => one.code === left!.code && one.message === left!.message && line(one) === line(left!));
+  // Or that only a missing ; hid (section 12 of Types-3): then the syntax corrections show it with no other one.
+  const shown = async () => {
+    const source = Buffer.from(whole, "latin1");
+    const syntaxFixes = before.flatMap((one) => one.code < "T0200" && one.fix !== undefined && !("review" in one.fix) ? [one.fix] : []).sort((a, b) => offset(source, b.at) - offset(source, a.at));
+    let other = whole;
+    for (const fix of syntaxFixes) other = applyFix(Buffer.from(other, "latin1"), fix, file).toString("latin1");
+    writeFileSync(file, other, "latin1");
+    const list = await json(file);
+    writeFileSync(file, text, "latin1");
+    return syntaxFixes.length > 0 && typeof list !== "string" && wasThere(list);
+  };
+  if (isThrown && !wasThere(before)) {
+    if (!(await shown())) return fail(title, whole, `--fix trouxe ${left.code} ${left.at} ${left.message}: ${JSON.stringify(before)}`);
+    totals["mostrados por uma correção de sintaxe"]++;
+  }
   const hides = isThrown && after.length > 1;
   if (left && !hides) { // só uma que não elimina o erro ou traz outro
     totals["correções que --fix não aceita"]++;
@@ -447,6 +462,23 @@ for (const [name, whole] of examples) {
   await test(-3, 0, { base, whole: both, alone: [one, two], names: ["go", "main"] });
   if (totals["escondidos pela instrução anterior"] !== 1) fail("caso fixo: a instrução anterior", both, "não contou como escondido por ela");
 }
+{ // from seed 7, case 3960, reduced: the missing `;` hid the T0502, and the `^` hides whether `other` handles it (section 12)
+  const whole = "class Odd extends Error {}\nfunction low(x: usize): usize throws OutOfMemory {\n  if (x === 1) {\n    throw new Odd();\n  }\n  const a = try alloc<u8>(x);\n  free(a);\n  return x\n}\nexport function main(): void {\n  try {\n    const n = try low(1);\n  } catch (e) { switch (e.kind) {\n  case \"Odd\": break;\n  case \"OutOfMemory\": break;\n  } }\n}\nfunction other(): usize throws OutOfMemory {\n  return (try low(1)) + ^;\n}\n";
+  const file = join(folder, "case-0.ty");
+  const errorsIn = async () => (await check(compiler, file)).errors.join();
+  writeFileSync(file, whole);
+  const before = await errorsIn();
+  await fixAll(file, "caso fixo: o `;` que escondia", whole);
+  const after = await errorsIn();
+  if (before !== "9:1 T0102,14:8 T0505,19:25 T0102" || after !== "4:15 T0502,19:25 T0102" || totals["mostrados por uma correção de sintaxe"] !== 1) fail("caso fixo: o `;` que escondia", whole, `${before}; ${after}`);
+}
+{ // and what another correction brings is a failure: the `try` would bring a T0502 that was not there, and the `^` keeps it from being fixed
+  const whole = "class Odd extends Error {}\nfunction low(x: usize): usize throws Odd {\n  if (x === 1) {\n    throw new Odd();\n  }\n  return x;\n}\nfunction mid(x: usize): usize throws OutOfMemory {\n  free(try alloc<u8>(x));\n  return low(x);\n}\nfunction other(): usize throws OutOfMemory {\n  return (try mid(1)) + ^;\n}\nfunction more(): usize {\n  return 1\n}\nexport function main(): void { }\n";
+  const file = join(folder, "case-0.ty");
+  await fixAll(file, "caso fixo: o que o `try` traria", whole);
+  const after = (await check(compiler, file)).errors.join();
+  if (after !== "10:10 T0501,13:25 T0102") fail("caso fixo: o que o `try` traria", whole, after);
+}
 totals["sem par por um ' solto"] = unpaired;
 if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);
 let next = 0;
@@ -461,6 +493,7 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
 if (totals["escondidos por outro erro"] > Math.ceil(totals.pares / 10) + 5) fail("limite", "", `${totals["escondidos por outro erro"]} erros escondidos pelo outro, em ${totals.pares} pares`);
 // Em dez sementes, 3 de 8 mil pares. O limite é um em cada 200, além do caso fixo.
 if (totals["escondidos pela instrução anterior"] > Math.ceil(totals.pares / 200) + 1) fail("limite", "", `${totals["escondidos pela instrução anterior"]} erros escondidos pela instrução anterior, em ${totals.pares} pares`);
+if (totals["mostrados por uma correção de sintaxe"] > Math.ceil(plans.length / 1000) + 1) fail("limite", "", `${totals["mostrados por uma correção de sintaxe"]} erros mostrados por uma correção de sintaxe`);
 const over = totals["correções que passam de um limite"];
 if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 

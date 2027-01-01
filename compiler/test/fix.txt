@@ -799,6 +799,14 @@ export function f(a: u32): u32 throws A | B | C | A uses io.out {
   return a;
 }
 export function main(): void { }
+=== 1 o `let` da correção esconderia a função que o bloco chama depois
+//// main.ty
+function next(a: u32): u32 { return a + 1; }
+export function main(): void uses io.out {
+  for (let next: u32 = 0; next < 3; ) { print(next); next++; }
+  if (true) { print(next(4)); }
+}
+--- main.ty:3:37 T0102
 === 1 depois da vírgula não vem só erros
 //// main.ty
 class A extends Error {}

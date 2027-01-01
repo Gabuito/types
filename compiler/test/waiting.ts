@@ -29,19 +29,20 @@ const short: Record<string, Set<string>> = {
     SET_STOP_HANDLER SHUT_DOWN SOCKET START STOP_NAME CLOSE DRAW FIND_END FIND_FIRST FIND_NEXT FULL_PATH GET_ATTRIBUTES
     GET_FACTS GET_LINE GET_PATH GET_SECURITY GET_TICKS GET_TICK_RATE GET_TIME GET_TYPE GET_VARIABLE MAKE_FOLDER OPEN_AGAIN
     OPEN_FILE PROCESS_MEMORY READ_FILE REMOVE_FILE REMOVE_FOLDER SET_FACTS SET_SECURITY SYNC_FILE TO_BYTES TO_WIDE CACHES
-    GET_CORES GET_PRIORITY JOB_INFORMATION SET_CORES SET_PRIORITY WAKE_ALL WAKE_ONE`),
+    GET_CORES GET_PRIORITY JOB_INFORMATION SET_CORES SET_PRIORITY WAKE_ALL WAKE_ONE OPEN_THREAD STOP_READING`),
 };
 // The functions of the runtime, and those that the compiler writes, called with a # or as the language has them.
 const blocking = words("readInput readInputPart readAll readLine #inputFill #inputLine #inputTake #readAll #readLine");
-const quick = words(`#Map #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #enter #environment #exchange #failure
-  #fields #flush #give #given #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
-  #owned #peek #place #plain #put #report #result #run #same #seal #settle #share #stops #swap #take #test #text #textOf
+const quick = words(`#Map #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #end #enter #environment #exchange #failure
+  #fields #flush #give #given #here #hold #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
+  #owned #peek #place #plain #publish #put #release #report #result #run #same #seal #settle #share #stops #swap #take #test #text #textOf
   #throwFields #thrower #thrown #tryRun #unseal #waits #windows Array Map Set alloc bitsOf checked f32 f64 free i16 i32 i64 i8
   parse print ptr sizeOf u16 u32 u64 u8 usize wrap write writeError`);
 // These take the lock of a channel or of a scope, which is never held during a wait, and count as short. Only by this way.
-const brief = words("#closeChannel #stats #spawn #spawnNothing");
-// The last one is what a new thread runs: who opens the thread does not wait for it.
-const briefLock = ["std/thread lock", "std/thread serveTasks"];
+const brief = words("#cancelTask #cancelTasks #closeChannel #stats #spawn #spawnNothing");
+// ServeTasks is what a new thread runs: who opens the thread does not wait for it. Awaken only repeats, on Windows, until
+// the thread that it stops leaves the reading of the input, or for about a second.
+const briefLock = ["std/thread lock", "std/thread serveTasks", "std/thread awaken"];
 // The norm promises that these wait, although the code of today does not, or only does it in the function that it receives.
 const promised = words("simulate #connectionFinish");
 
@@ -82,8 +83,8 @@ const folder = join(root, "compiler/std");
 function read(system: string): Map<string, string> {
   const other = system === "linux" ? "-windows.ty" : "-linux.ty";
   const files = [...readdirSync(folder), ...readdirSync(join(folder, "internal")).map((name) => `internal/${name}`)];
-  return new Map(files.filter((name) => name.endsWith(".ty") && !name.endsWith(other))
-    .map((name) => [`std/${name.replace(/(-linux|-windows)?\.ty$/, "")}`, readFileSync(join(folder, name), "utf8")]));
+  return new Map(files.filter((name) => name.endsWith(".ty") && !name.endsWith(other) && !name.endsWith("-alone.ty"))
+    .map((name) => [`std/${name.replace(/(-linux|-windows|-task)?\.ty$/, "")}`, readFileSync(join(folder, name), "utf8")]));
 }
 
 // What is wrong with std for this system.
@@ -205,16 +206,16 @@ for (const system of ["linux", "windows"]) {
   if (marked.length < 20) fail(`${system}: only ${marked.length} functions say #waits()`);
   marks = marked.length;
   if (problems.length > 0) continue;
-  const changed = (name: string, from: string | RegExp, to: string, wanted: string) => {
+  const changed = (name: string, from: string | RegExp, to: string | ((text: string) => string), wanted: string) => {
     const before = sources.get(name)!;
-    const after = before.replace(from, to);
+    const after = before.replace(from, to as string);
     if (after === before) return fail(`${system}: the text to change is not in ${name}: ${from}`);
     if (check(system, new Map(sources).set(name, after)).problems.some((one) => one.includes(wanted))) noticed++;
     else fail(`${system}: not noticed: ${from} in ${name}`);
   };
   for (const key of marked.filter((one) => !promised.has(one.split(" ")[1]!))) {
     const [name, called] = key.split(" ") as [string, string];
-    changed(name, new RegExp(`(^(?:export )?function ${called}\\b[\\s\\S]*?)^\\s*#waits\\(\\);\\n`, "m"), "$1", `${key} can wait`);
+    changed(name, new RegExp(`^(?:export )?function ${called}\\b[\\s\\S]*?^\\}$`, "m"), (text) => text.replaceAll("#waits();", ""), `${key} can wait`);
   }
   changed("std/time", /$/, "\nexport function rest(ms: u32): void {\n  pause(ms);\n}\n", "std/time rest can wait");
   changed("std/time", /$/, "\nexport function rest(): void {\n  #park();\n}\n", "#park is a function in no list");

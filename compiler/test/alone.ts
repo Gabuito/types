@@ -63,6 +63,7 @@ const calls: Record<string, Call[]> = {
   "test.testDirectory": [[`try testDirectory()`, "fs.write", misused]],
   "thread.scope": [[`const one = try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); return t.join(); })`, "thread.start"], [`scope({ threads: 0 }, (ref tasks) => u32(1))`, "", misused]],
   "thread.region": [[`region<u32[]>(() => [1, 2])`, ""]],
+  "thread.isCancelled": [[`isCancelled()`, ""]],
   "thread.cpuCount": [[`cpuCount()`, "thread.read"]],
   "thread.coreGroups": [[`coreGroups()`, "thread.read"]],
   "time.now": [[`now()`, "time.read"]],

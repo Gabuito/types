@@ -9,7 +9,7 @@ import { compiler, exe, wine, workFolder } from "./system.ts";
 const option = (name: string) => process.argv.indexOf(name);
 const collects = option("--collect") >= 0; // a collection at each allocation
 const only = option("--only") < 0 ? 0 : Number(process.argv[option("--only") + 1]);
-const names = ["Atomic", "Channel", "ChannelClosed", "Mutex", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "cpuCount", "region", "scope"];
+const names = ["Atomic", "Channel", "ChannelClosed", "Mutex", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "isCancelled", "cpuCount", "region", "scope"];
 const errors = ["ChannelClosed", "ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low"];
 const helpers = `function numbers(count: usize): i64[] { return new Array<i64>(count).fill(1); }
 function places(count: usize): usize[] { return new Array<usize>(count).fill(1); }

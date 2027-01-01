@@ -1,0 +1,123 @@
+// Random tasks that are cancelled at any moment: by who opened them, by an error of another one, or with the scope around
+// them. What goes through the channel is counted on both sides. Receives the first seed and how many. See cancel.ts.
+import { Atomic, Channel, ChannelClosed, Mutex, region, scope, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
+
+class Bad extends Error {}
+
+interface Draw { state: u64; }
+function draw(ref d: Draw, limit: u64): u64 {
+  d.state = (d.state ^ (d.state << 13 & 0xffffffffffff)) & 0xffffffffffff;
+  d.state = d.state ^ (d.state >> 7);
+  d.state = (d.state ^ (d.state << 17 & 0xffffffffffff)) & 0xffffffffffff;
+  return d.state % limit;
+}
+
+interface Box { n: u64; all: Map<u64, string>; }
+
+// Each value that goes through the channel is counted by who sent it and by who received it: no wait comes between, so a
+// cancellation cannot either.
+function work(seed: u64, c: Channel<own u64[]>, m: Mutex<Box>, sent: Atomic<u64>, received: Atomic<u64>, depth: u64): void throws Bad | ThreadFailed | OutOfMemory | ChannelClosed uses thread.start, time.sleep {
+  const d: Draw = { state: seed + 1 };
+  const mine = try alloc<u64>(40);
+  mine[0] = seed;
+  for (let i: u64 = 0; i < 40; i++) {
+    const what = draw(ref d, 9);
+    if (what === 0) { sleep(u32(draw(ref d, 3))); }
+    if (what === 1 || what === 2) {
+      const one = try alloc<u64>(usize(3 + draw(ref d, 900)));
+      one[0] = 1;
+      one[2] = 3;
+      try c.send(one);
+      sent.update((n) => n + 1);
+    }
+    if (what === 3 || what === 4) {
+      const one = try c.receive();
+      const value = one[0];
+      received.update((n) => n + value);
+      if (one[2] !== 3) { throw new Bad(); }
+    }
+    if (what === 5) {
+      const n = m.lock((ref box) => {
+        box.n++;
+        box.all.set(box.n, `text ${box.n}`);
+        return box.n;
+      });
+      if (n === 0) { throw new Bad(); }
+    }
+    if (what === 6 && depth < 2) {
+      const inner = draw(ref d, 1 << 40);
+      const stops = draw(ref d, 3);
+      try scope((ref tasks) => {
+        const other = try alloc<u64>(5);
+        other[0] = 1;
+        const first = try tasks.spawn(() => { try work(inner, c, m, sent, received, depth + 1); });
+        try tasks.spawn(() => { try work(inner + 1, c, m, sent, received, depth + 1); });
+        if (stops === 0) { first.cancel(); }
+        if (stops === 1) { tasks.cancel(); }
+        if (stops === 2) { sleep(1); }
+      });
+    }
+    if (what === 7) {
+      const shared = region(() => [seed, seed + 1]);
+      if (shared.read()[1] !== seed + 1) { throw new Bad(); }
+    }
+    if (what === 8 && draw(ref d, 30) === 0) { throw new Bad(); }
+  }
+}
+
+export function main(): void uses io.out, os.args, time.sleep, thread.start {
+  const given = args();
+  const first = parse<u64>(given[0]) ?? 0;
+  const rounds = parse<u64>(given[1]) ?? 0;
+  let all: u64 = 0;
+  let errors: u64 = 0;
+  let left: u64 = 0;
+  for (let round = first; round < first + rounds; round++) {
+    const d: Draw = { state: round * 77_777 + 5 };
+    const c = new Channel<own u64[]>(usize(1 + draw(ref d, 4)));
+    const m = new Mutex<Box>({ n: 0, all: new Map<u64, string>() });
+    const sent = new Atomic<u64>(0);
+    const received = new Atomic<u64>(0);
+    const count = 1 + draw(ref d, 5);
+    const how = draw(ref d, 4);
+    const time = u32(draw(ref d, 4));
+    const spin = draw(ref d, 20_000);
+    const seed = draw(ref d, 1 << 40);
+    try {
+      try scope((ref tasks) => {
+        for (let i: u64 = 0; i < count; i++) {
+          const one = seed + i * 1001;
+          const t = try tasks.spawn(() => { try work(one, c, m, sent, received, 0); });
+          if (how === 0 && i % 2 === 0) { t.cancel(); }
+        }
+        let n: u64 = 0;
+        while (n < spin) { n++; }
+        if (time > 0) { sleep(time); }
+        if (how === 1) { throw new Bad(); }
+        tasks.cancel();
+      });
+    } catch (e) {
+      switch (e.kind) {
+        case "Bad": errors++; break;
+        case "ThreadFailed": case "OutOfMemory": case "ChannelClosed": print("failed"); break;
+      }
+    }
+    c.close();
+    let isOpen: boolean = true;
+    while (isOpen) {
+      try {
+        const one = try c.receive();
+        const value = one[0];
+        received.update((n) => n + value);
+        left++;
+      } catch (e) {
+        switch (e.kind) { case "ChannelClosed": isOpen = false; break; }
+      }
+    }
+    if (sent.read() !== received.read()) { print(`round ${round}: ${sent.read()} sent and ${received.read()} received`); }
+    if (!m.lock((ref box) => box.n === u64(box.all.size))) { print(`round ${round}: the Mutex`); }
+    all += sent.read();
+  }
+  print(`${all} ${errors} ${left}`);
+}

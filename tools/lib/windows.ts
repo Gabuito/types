@@ -19,4 +19,5 @@ export const groups: Record<string, string[][]> = {
     ["places", "--seed", "1", "--count", "200"], ["bounds"], ["visit", "--seed", "1", "--count", "6000"],
     ...["exp", "log", "sin", "cos", "pow"].map((name) => ["math", "--only", name, "--seed", "1", "--count", "10000"]),
     ["structs", "--collect", "--seed", "1", "--count", "600", "--layouts", "1"]],
+  tasks: [["threads"], ["threads", "--cases", "--collect"], ["scope"], ["areas", "--seed", "71", "--count", "2000", "--every", "50"]],
 };

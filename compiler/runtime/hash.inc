@@ -95,6 +95,7 @@ draw_secret:
         push    rsi
         push    rdi
         sub     rsp, 24
+        IN_TASK 44                      ; stack_room: a task that ended here would leave the others waiting below for ever
         lock bts qword [D(D_DRAWING)], 0
         jnc     .again
 .wait:  pause                           ; another thread draws it

@@ -54,7 +54,7 @@ export interface ServeOptions {
   readonly idleTimeout?: u32; // 30,000
   readonly writeTimeout?: u32; // 30,000, and one second more for every 16 KiB
   readonly stopTimeout?: u32; // 10,000
-  readonly containDefects?: boolean; // a defect in an answer ends only it, with 500, or 503 if memory is missing: true
+  readonly containDefects?: boolean; // a defect in an answer ends only it, with 500, or 503 if memory is missing: true, and false in simulate
 }
 
 // What answer can ask to the server that called it: stop ends serve after the answers under way.

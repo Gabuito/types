@@ -1114,10 +1114,10 @@ function freeResult(): void {
 }
 
 // What a new task needs
-interface Places<T extends Nullable> {
+interface Places {
   task: u64;
   worker: u64;
-  made: Task<T> | null;
+  made: #Result | null; // the Task<T>. With T here, each T would be one more type of the program
 }
 
 // There was no memory for all of it.
@@ -1167,13 +1167,14 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     drop!(held.value);
   };
   #publish(0); // see #closeChannel
-  const places: Places<T> = { task: 0, worker: 0, made: null };
+  const places: Places = { task: 0, worker: 0, made: null };
   const prepares: () => void = () => {
     const task = #take(TASK);
-    const mine: Places<T> = #given(places);
+    const mine: Places = #given(places);
     mine.task = task;
     mine.worker = #take(WORKER);
-    mine.made = { #task: task, #held: null };
+    const made: Task<T> = { #task: task, #held: null };
+    mine.made = #given(made);
     if (drop !== null) {
       put(task + T_DROP, #seal(free));
     }
@@ -1185,7 +1186,7 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     #end();
   }
   try start(tasks.#group, places.task, places.worker);
-  return places.made!;
+  return #given(places.made!);
 }
 
 export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => void throws E uses F, takes: boolean): Task<u8> throws ThreadFailed uses thread.start, F {

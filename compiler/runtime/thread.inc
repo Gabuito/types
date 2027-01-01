@@ -1024,6 +1024,8 @@ share_ranges:
 ; share_mark: rax = an address that is not of the heap rbx. If it is of something shared, marks the handle that leads
 ; there. As gc_mark, changes rcx, rdx, r8 and r9, and also rax.
 share_mark:
+        test    al, 1                   ; a number, as in gc_mark
+        jnz     .end
         xor     ecx, ecx
         mov     rdx, [rbx+HP_RANGED]
         mov     r9, [rbx+HP_RANGES]

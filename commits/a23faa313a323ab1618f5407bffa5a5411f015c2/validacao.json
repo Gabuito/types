@@ -1,0 +1,39 @@
+{
+  "commit": "a23faa313a323ab1618f5407bffa5a5411f015c2",
+  "tree": "fd262a1423358808b28c5001a011c191ebb74f00",
+  "date": "2027-01-01T10:07:24.842Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "38 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 10633130: 0-errors-10633130: FALHOU 10633130-2076: falta /tmp/types-errors-GivKlV/case-3.ty:6:46: T0201 unknown_name: `print` is not declared\nobtido /tmp/types-errors-GivKlV/case-3.ty:6:46: T0302 type_mismatch: `print` is not a generic function, so it takes no types\n/tmp/types-errors-GivKlV/case-3.ty:8:103: T0102 syntax_error: found `0`, expected `]`\n\n  barras a mais, seção 12 de Types-3, mensagens: 23\n  catch sem switch, seção 12 de Types-3, mensagens: 15\n  nome declarado depois, seção 12 de Types-3, mensagens: 2\n  ponteiros só na std, no lugar dele T0302: 4\n  ponteiros só na std, seção 12 de Types-4, `raw` com ponteiros: 4\n  vírgula em throws, seção 12 de Types-3, mensagens: 1"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -13,6 +13,7 @@ This plan divides the [specification 0.2](especificacao.md) into small stages af
 | [Types-5](types-5.md) | System threads managed by the code, `async` and HTTP server with several threads | Zero data races, and the [HTTP milestone](marco-http.md) measured |
 | **[Test with agents](teste-de-agentes.md)** | Published result | Types wins, by the rules already fixed |
 | [Types-6](#types-6-living-with-what-exists) | C, `raw` with pointers, `https`, packages, `private` and `own` in fields | SQLite is used, a program in C uses Types, and a package from outside is installed |
+| [Types-6a](#types-6a-arm64) | ARM64: Linux first, then macOS | The same tests pass on ARM64, and the speed is measured on a real machine |
 | [Types-7](#types-7-borders-with-typescript) | `unknown`, `any` in the runner, `simd`, import of TypeScript and renaming in the whole project | A real TS file is imported and a module runs in Node |
 | [Types-8](#types-8-kernel) | `throws never` and `kernel` profile | A minimal kernel survives every injected failure |
 | [Types-9](#types-9-proofs-and-version-10) | Proofs, up to 1.1 times `clang -O2` and stable API | The tests of version 1.0 |
@@ -29,7 +30,7 @@ The test with agents comes after Types-5 because its tasks use modules, threads 
 4. **Without silent shortcuts.** What is not ready is refused with 3 or 104. The stage only ends without any of these answers for its features.
 5. **Common criterion.** Besides its own criterion, these apply in every stage: all previous tests pass on Linux and on Wine; the compiler compiles itself with identical bytes; each new rule and each new error code have a test that accepts and one that refuses; and the generator of random programs covers the new features.
 6. **Real Windows and WSL.** They are tested at the end of each stage.
-7. **Similar forms.** The document of each stage has a table with each new feature, the forms that already exist and do something similar, and the decision: one leaves, or both stay, with a program that only one of them solves. The stage does not end without this table, and each line with a refusal has a test. The tables below already fix the decisions of Types-5 to Types-9. The document of the stage can add lines; changing a decision requires a written reason.
+7. **Similar forms.** The document of each stage has a table with each new feature, the forms that already exist and do something similar, and the decision: one leaves, or both stay, with a program that only one of them solves. The stage does not end without this table, and each line with a refusal has a test. The tables below already fix the decisions of Types-5 to Types-9, with Types-6a. The document of the stage can add lines; changing a decision requires a written reason.
 8. **Rebuilding from the seed.** Each version of the compiler only uses features that a previous version of the chain already compiles. The repository records each link of this chain, with the commit and the SHA-256 of the binary, and a command redoes it from the seed to the same bytes. This command is tested when closing each stage. Without it, the trust in the self-compilation would be lost at the first new feature used by the compiler.
 
 ## Types-2: data and abstraction
@@ -209,6 +210,68 @@ The compiler repeats the random draws of the model before the stage closes.
 - `sendRequest` reads an `https` page on both systems and refuses a certificate that is expired, of another name or of an unknown authority.
 - A package kept outside of this repository, with a dependency on another, is installed and updated without changing the compiler. A content different from the hash is refused.
 - Each refused use of a `private` field has a test in two modules, and an accepted random program with `private` gives the same result without the word.
+
+## Types-6a: ARM64
+
+Types only generates x64 today. This stage adds a second processor. **The language and the programs do not change:** a program without `raw x64` is compiled for ARM64 as it is, with the same output, the same defects and the same exit codes. The stage comes after Types-6 because macOS needs the dynamic libraries that arrive there.
+
+**Order**
+
+1. **Linux ARM64.** The system is the one already known, and the tests can run in an emulator on the host of the validation.
+2. **macOS ARM64.** It asks for the Mach-O format and for a [signature, which can be one without an identity](https://support.apple.com/guide/security/secebb113be1/web): without it, the system does not run the program. The compiler writes it, as it writes ELF and PE. The system is called through `libSystem`, because Apple [does not guarantee direct calls to the kernel](https://developer.apple.com/forums/thread/706419).
+
+Windows on ARM64 and macOS on x64 are not in this plan.
+
+**What changes**
+
+- **The code generator and the runtime,** which is in x64 Assembly. The compiler itself also runs on ARM64, built from x64, and there it compiles itself with identical bytes. The seed stays only on x64.
+- **`types build --target`** also accepts `linux-arm64` and, later, `macos-arm64`. Each system still makes the programs of all the others.
+- **`raw arm64 function`,** with the registers and the instructions of this processor.
+- **What the x64 gives for free** and now has to be written or checked: a division by zero and a conversion of `f64` out of the range do not stop the program by themselves; `0.0 / 0.0` has other bits; a multiplication followed by a sum cannot become a single instruction, which rounds once and would change the result; and a page of memory can have 16 KiB or 64 KiB, and not 4 KiB, which matters to the guard of the stack and to the collector.
+
+**The risk: the order of the memory.** In x64, another thread sees the writes of a thread in the order in which they were made. ARM64 [does not promise this](https://developer.apple.com/documentation/apple-silicon/addressing-architectural-differences-in-your-macos-code): without an explicit order, a thread can see that an object is ready before seeing what is inside it. A mistake of this kind passes every test on x64. So the runtime of [Types-5](types-5.md) cannot depend on the order of x64 without saying so: where it does, a comment in the code says which write must be seen before which. Before the port, these places are checked one by one:
+
+| Place | What must be seen first |
+| --- | --- |
+| `spawn`, and the end of a task | What the task captured; its result or error, and the end of its area |
+| `Atomic` | `seqCst`, as the norm promises, also in `read` and `write`, which on x64 are almost common instructions |
+| `Mutex`, `lock` and `repair` | Everything written with the lock held, and the mark of a broken lock |
+| `Shared` | The value, before its address. In the count of who uses it, the last use, before the freeing |
+| `Channel` | What was sent, before the notice that wakes up who waits |
+| Memory freed by another thread, and the blocks that go from one area to another | The last use, before the block is used again |
+| Locks of the input and of the output | What is in the buffers |
+| Fields of the runtime written before the first thread, such as `D_SECRET` | The fields, before the thread starts |
+| The request to end, `D_STOPS`, and a cancellation | The reason, before the mark |
+| `types run --watch`, `D_UNIT` | The table and the new code, before its address. Here the processor also has to discard the [old instructions that it kept](https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon) |
+
+**Similar forms**
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| `raw x64 function` and `raw arm64 function` | Both stay | Each one has instructions that the other processor does not have |
+| Two functions with one name, one for each processor, and an `if` on the processor | Only the two functions, with the same types, effects and errors | Who calls does not know that there are two. Without the one of the target, the build is refused, and the message shows the call |
+| `raw arm64` and `simd` | Both stay, as in [Types-7](#types-7-borders-with-typescript) | `simd` is what works on any processor |
+| `--target` and an option for the processor | Only `--target` | The system and the processor are one choice |
+
+**Accepted:** every program of `tests/programs` that has no `raw x64`, without changing a letter. **Refused:** a `raw x64 function` without its pair, in a build for ARM64.
+
+**Ready when**
+
+- The same tests pass on Linux ARM64 and on macOS ARM64, and the random programs give the same output as on x64, byte by byte.
+- Each place of the table above has its order written in the code, and was read by someone who did not write it.
+- The tests with threads pass many times on ARM64 processors, on both systems. **An emulator on an x64 does not count here:** it runs the program on a processor that keeps the stronger order, so it can hide exactly this mistake.
+- The speed is measured against `clang -O2` on a real ARM64 machine, never in an emulator and never on a shared one. The norm of the stage fixes the limit before the measurement.
+
+**Where it is tested**
+
+GitHub offers [ARM64 machines at no cost to public repositories](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): Linux with 4 cores, and macOS with 3 cores of an Apple M1. The owner of the project accepted their use, as an exception to the rule on [where the tests run](contrato.md#running). They run the program on an ARM64 processor, without emulating it, so the weaker order is there. The common work still uses the emulator, which needs no one else.
+
+**What stays without a proof**
+
+- **The speed.** These machines are virtual, shared and have few cores. Their times are not published as a measure. The official one needs a machine of our own or rented, of each system, and until then the speed on ARM64 is "not measured". The stage stays open only in this item, and the next ones go on.
+- **The order of the memory.** Passing many times shows that no mistake appeared, in those processors and with 3 or 4 cores, and not that there is none. That is why the reading of the table above is also a criterion.
+- **Other processors and versions of macOS,** besides those that GitHub offers.
+- **What a person sees on a Mac,** such as the warning about a program downloaded by the browser. A signature without an identity does not avoid it.
 
 ## Types-7: borders with TypeScript
 

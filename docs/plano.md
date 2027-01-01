@@ -264,7 +264,7 @@ Windows on ARM64 and macOS on x64 are not in this plan.
 
 **Where it is tested**
 
-GitHub offers [ARM64 machines at no cost to public repositories](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): Linux with 4 cores, and macOS with 3 cores of an Apple M1. The owner of the project accepted them for this stage, as the exception to the rule that [nothing is tested on the infrastructure of GitHub](contrato.md#running). They run the program on an ARM64 processor, without emulating it, so the weaker order is there. The common work still uses the emulator, which needs no one else.
+GitHub offers [ARM64 machines at no cost to public repositories](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): Linux with 4 cores, and macOS with 3 cores of an Apple M1. The owner of the project accepted their use, as an exception to the rule on [where the tests run](contrato.md#running). They run the program on an ARM64 processor, without emulating it, so the weaker order is there. The common work still uses the emulator, which needs no one else.
 
 **What stays without a proof**
 

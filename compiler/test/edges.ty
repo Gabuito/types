@@ -2,10 +2,10 @@
 // is still good for the others. Arguments: "stack" or "memory", and how many rounds of each kind.
 import { Atomic, Channel, ChannelClosed, Mutex, region, scope, Shared, Tasks, ThreadFailed } from "std/thread";
 
-const KINDS: u32 = 9;
+const KINDS: u32 = 12;
 
 function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): void
-  throws ThreadFailed | ChannelClosed
+  throws ThreadFailed | ChannelClosed | OutOfMemory
   uses thread.start {
   switch (kind) {
     case 0:
@@ -48,6 +48,23 @@ function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks
       const a = new Atomic<u64>(n);
       a.update((x) => x + 1);
       break;
+    case 8:
+      const taken = try alloc<u64>(5);
+      const v = try tasks.spawn(() => { taken[0] = n; });
+      v.join();
+      break;
+    case 9:
+      const given = try alloc<u64>(5);
+      const w = try tasks.spawn(() => {
+        given[0] = n;
+        return given;
+      });
+      free(w.join());
+      break;
+    case 10:
+      const cells = new Mutex<own u64[]>(try alloc<u64>(5));
+      cells.lock((all) => { all[0] = n; });
+      break;
     default:
       const u = try tasks.spawn(() => n + 1);
       u.cancel();
@@ -56,7 +73,7 @@ function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks
 }
 
 function reach(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): u64
-  throws ThreadFailed | ChannelClosed
+  throws ThreadFailed | ChannelClosed | OutOfMemory
   uses thread.start {
   try operate(kind, n, q, s, ref tasks);
   return try reach(kind, n + 1, q, s, ref tasks) + n;
@@ -64,7 +81,7 @@ function reach(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks: 
 
 // The frame has another size, so the stack ends at another place
 function wide(left: u64, kind: u32, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): u64
-  throws ThreadFailed | ChannelClosed
+  throws ThreadFailed | ChannelClosed | OutOfMemory
   uses thread.start {
   const a = left * 3;
   return (left === 0 ? try reach(kind, 0, q, s, ref tasks) : try wide(left - 1, kind, q, s, ref tasks)) + a;
@@ -122,6 +139,7 @@ export function main(): void uses io.out, os.args, thread.start {
       switch (e.kind) {
         case "ThreadFailed":
         case "ChannelClosed":
+        case "OutOfMemory":
           break;
       }
     }

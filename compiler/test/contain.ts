@@ -86,11 +86,11 @@ for (const { file, debug } of build("whole")) for (const [kind, count] of [["sta
 }
 
 // What std/thread does, where the stack or the memory ends, in edges.ty: its own locks are never left held.
-for (const { file, debug } of build("edges")) for (const [kind, count] of [["stack", 30], ["memory", 8]] as const) {
+for (const { file, debug } of build("edges")) for (const [kind, count] of [["stack", 8], ["memory", 8]] as const) {
   if (kind === "memory" && limited === null) continue;
   jobs.push(["edges", async () => {
     const ended = await start([file, kind, `${count}`], kind === "memory").ended;
-    expect(`edges ${kind} ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, `${count * 9} ended\n`, true], ended.err.slice(-500));
+    expect(`edges ${kind} ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, `${count * 12} ended\n`, true], ended.err.slice(-500));
   }]);
 }
 

@@ -91,8 +91,7 @@ function test([name, ...args]: string[]): boolean {
   if (helpers.includes("memory")) env["TYPES_TEST_JOB"] = join(folder, "memory.exe");
   const outcome = run([process.execPath, file, ...args], "", { timeoutMs: 3_600_000, cwd: root, env });
   const ok = !outcome.failure && outcome.exit === 0;
-  const text = (outcome.stdout + outcome.stderr).trim();
-  const shown = ok || isDetailed ? text.slice(ok ? -600 : -6000) : hidden;
+  const shown = ok ? outcome.stdout.trim().split("\n").slice(-4).join("\n").slice(0, 1500) : isDetailed ? (outcome.stdout + outcome.stderr).trim().slice(-6000) : hidden;
   report(`${ok ? "passou" : "FALHOU"} ${label}, ${Math.round(outcome.ms / 1000)} s: ${shown}`);
   return ok;
 }

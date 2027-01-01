@@ -1129,7 +1129,6 @@ export interface Compiler {
   threadModule: u64; // the number of std/thread, or 0
   open: boolean; // the type arguments that come now are those of a Task
   locksAt: u64; // the first token after lock( or repair(, or 0
-  tellsWaits: boolean; // types signatures: who can wait is part of the answer
   telling: Func | null; // the parameter being read can say what its tasks throw, and here it does
   hidden: u64; // the bit of the error that ends the body of a scope, which nobody sees: see thread.ty
   facts: Facts | null; // variables known not to be null here
@@ -1365,7 +1364,6 @@ export function blankCompiler(): Compiler {
     threadModule: 0,
     open: false,
     locksAt: 0,
-    tellsWaits: false,
     telling: null,
     hidden: 0,
     facts: null,

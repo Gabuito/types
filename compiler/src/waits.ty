@@ -10,7 +10,7 @@ import { BORDER_LOCK } from "./thread.ty";
 
 // Finds which functions can wait, and refuses them in each function given to lock or repair. Once every call is known.
 export function checkWaits(ref m: Compiler): void {
-  let needed: boolean = m.tellsWaits;
+  let needed: boolean = m.signatures;
   for (let entry = m.borders; entry !== null; entry = entry.next) {
     needed = needed || entry.border === BORDER_LOCK;
   }

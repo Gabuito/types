@@ -300,11 +300,10 @@ run:
         je      .quit
         cmp     qword [C(C_SHARE)], 0
         je      .count
-        THREAD  r10
-        push    rbx
-        mov     rbx, [r10+TH_HEAP]
+        mov     r12d, ebx
+        lea     rbx, [D(D_THREAD)]      ; the heap of the first thread
         SHARED  31                      ; let_go, for what is `own` in a Mutex or a Channel
-        pop     rbx
+        mov     ebx, r12d
 .count: lea     rsi, [s_live]
         call    err_z
         mov     rax, [D(D_LIVE)]
@@ -488,7 +487,7 @@ defect_names: db " index_out_of_bounds", 0
               db " invalid_argument", 0
               db " assertion_failed", 0
               db " array_grew", 0
-              db 0                      ; the number 11 was never used
+              db 0                      ; 11 comes with `async`
               db " broken_lock", 0
 s_error:      db "error", 0
 s_at:         db " at ", 0

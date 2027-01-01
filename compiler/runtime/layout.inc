@@ -40,6 +40,7 @@
 %define TH_CHUNK     -80                ; small-block allocator: next free byte
 %define TH_CHUNKEND  -88
 %define TH_FREE      (-88 - 16*8)       ; free lists, one per size class (16 classes)
+%define TH_RESULT    -224               ; what a function given to std returned: see #tryRun
 
 ; --- data region ---
 %define OUTBUF_SIZE 0x10000
@@ -82,6 +83,13 @@ field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
 field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
 field D_UNIT,      0x9d0, 8            ; types run --watch: the table of the functions, or 0: see live.inc
 field D_ACTIVE,    0x9d8, 8            ; and how many calls of each one did not return, 4 bytes each
+field D_THREADED,  0x9e0, 8            ; 1 = the program opened a thread, at some time: see thread.inc
+field D_ENDING,    0x9e8, 8            ; the state of the thread that is ending the process, or 0
+field D_WRITER,    0x9f0, 8            ; the state of the thread that is writing to the output, or 0
+field D_READER,    0x9f8, 8            ; and of the one that is reading the input
+field D_COMMON,    0xa00, 16*8         ; blocks that threads freed, for any of them: one list per size class
+field D_PLACE,     0xa80, 8            ; Windows: how many areas got a place after the first one
+field D_DRAWING,   0xa88, 8            ; 1 = some thread is drawing D_SECRET
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported
@@ -90,9 +98,9 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
 ; needs to know about the runtime. In a program the imports are there.
 %define IMPORTS_AT   0x000      ; import directory, one entry for each library and a blank one
-%define IAT_AT       0x068      ; addresses, which the system fills in: for each library, those of
+%define IAT_AT       0x090      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
-                                ; Then the same list again, for names, and the names
+                                ; Then the same list again, for names, unless there is no room for it, and the names
 %define IMPORTS_SIZE 0xc00
 %define C_MAIN       0xc08      ; q: offset of the user's main from the start of text
 %define C_FILE       0xc10      ; q: offset of the source file name (string object) from text
@@ -111,7 +119,10 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define C_ANSWER     0xc70      ; q: Windows: where it waits for the answer
 ; For any program:
 %define C_CLOCK      0xc78      ; q: offset from text of PART_STATS, 0 = nobody asks how long the collections take
-%define C_FIXED      0xc80      ; from here on, the constants of the runtime
+%define C_SHARE      0xc80      ; q: offset from text of PART_THREAD, 0 = the program has no threads or areas
+%define C_END        0xc88      ; q: size of the image, from the constants of the runtime on
+%define C_FIELDS     0xc90      ; q: bit i = the error with the number i has fields
+%define C_FIXED      0xc98      ; from here on, the constants of the runtime
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -141,7 +152,8 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_RUN     13         ; needs FILES and MEMORY
 %define PART_STATS   14         ; for memoryStats
 %define PART_LIVE    15         ; for types run --watch; needs MEMORY
-%define PARTS        16
+%define PART_THREAD  16         ; threads, areas and what they share; needs MANAGED, MEMORY and COPY
+%define PARTS        17
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0

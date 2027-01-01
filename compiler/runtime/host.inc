@@ -47,9 +47,17 @@ host_fail:
         jmp     host_leave
 
 write_output:
-        jmp     write_str
+        call    write_str
+        jmp     let_writer
 send_output:
         push    rax
+        call    hold_writer
+        mov     rax, [rsp]
+        call    .now
+        pop     rcx
+        call    let_writer
+        ret
+.now:   push    rax
         call    send
         pop     rcx
         test    eax, eax

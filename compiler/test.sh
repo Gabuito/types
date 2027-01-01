@@ -69,6 +69,9 @@ start 5-http http.ts
 start 5-presas inside.ts
 start 5-montagens mounts.ts
 start 5-memoria memory.ts
+start 5-tarefas threads.ts
+start 5-tarefas-coleta threads.ts --cases --collect
+start 5-opcoes scope.ts
 start 5-testes tests.ts
 start 5-sozinhas alone.ts
 start 5-custos costs.ts
@@ -91,6 +94,8 @@ start 5-structs-coleta structs.ts --collect --seed "$((seed + 100))" --count 400
 wait
 start 5-genericos generics.ts
 wait
+start 5-areas areas.ts --seed "$seed" --count 20000 --every 50
+wait
 start 5-colisoes collisions.ts
 wait
 start 5-compatibilidade-0.1.0 compatible.ts --old 0.1.0 --seed "$seed"
@@ -103,6 +108,7 @@ start 5-compatibilidade-0.5.1 compatible.ts --old 0.5.1 --seed "$seed"
 start 5-compatibilidade-0.5.2 compatible.ts --old 0.5.2 --seed "$seed"
 start 5-compatibilidade-0.5.3 compatible.ts --old 0.5.3 --seed "$seed"
 start 5-compatibilidade-0.6.0 compatible.ts --old 0.6.0 --seed "$seed"
+start 5-compatibilidade-0.7.0 compatible.ts --old 0.7.0 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-otimizado optimized.ts --seed "$seed" --count 3000
 start 5-otimizador optimized.ts --plain --seed "$((seed + 5000))" --count 3000
@@ -141,6 +147,8 @@ start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
 start 8-memoria-wine memory.ts --wine
+start 8-tarefas-wine threads.ts --cases --wine
+start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 50 --wine
 start 8-processos-wine process.ts --wine
 start 8-rede-wine net.ts --wine
 start 8-http-wine http.ts --wine --count 3000

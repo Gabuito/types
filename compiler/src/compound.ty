@@ -1,3 +1,4 @@
+import { threadType } from "./thread.ty";
 import { checkUnion, tagOf } from "./cases.ty";
 import { checkSignature, isNumber } from "./check.ty";
 import { isTableOf } from "./collections.ty";
@@ -312,7 +313,9 @@ export function readAs(ref m: Compiler, type: u64): u64 throws Limit {
     const value: u64 = record.values === 0 ? 0 : try readAs(ref m, record.values);
     return try collectionType(ref m, record.element, value, true);
   }
-  return record.kind === TR_INTERFACE || record.kind === TR_UNION ? try viewOf(ref m, type) : type;
+  return (record.kind === TR_INTERFACE && threadType(m, type) === 0) || record.kind === TR_UNION
+    ? try viewOf(ref m, type)
+    : type;
 }
 
 // Fields or cases of a `readonly` type, once the other one has them in their places.
@@ -1158,6 +1161,7 @@ export function copySignature(
     symbol.token = parameter.token;
     symbol.at = parameter.at;
     symbol.marked = parameter.marked;
+    symbol.tells = parameter.tells;
     symbol.constant = parameter.constant;
     symbol.reg = NONE;
     const last = copy.scope;

@@ -165,11 +165,11 @@ function checkElf(name: string, bytes: Buffer) {
   say("constantes no código", [...texts, numbers].filter((value) => bytes.subarray(code.offset, code.offset + code.stored).includes(value)), []);
 }
 
-// Só um programa de types run --watch importa todas, e aí os nomes têm de terminar antes das outras constantes do runtime.
+// Só um programa de types run --watch importa todas, sem a segunda lista, e aí os nomes têm de terminar antes das outras constantes do runtime.
 {
   const names = /"(ExitProcess [^"]+) "/.exec(readFileSync(join(root, "compiler/src/image.ty"), "utf8"))![1]!.split(" ");
-  const libraries = ["kernel32.dll", "bcrypt.dll", "advapi32.dll", "ws2_32.dll"];
-  let end = 0x68 + (names.length + libraries.length) * 16;
+  const libraries = ["kernel32.dll", "bcrypt.dll", "advapi32.dll", "ws2_32.dll", "api-ms-win-core-synch-l1-2-0.dll", "kernel32.dll"];
+  let end = 0x90 + (names.length + libraries.length) * 8;
   for (const name of names) end = Math.ceil(end / 2) * 2 + 2 + name.length + 1;
   for (const name of libraries) end += name.length + 1;
   expect("todas as funções do Windows cabem", end <= 0xc00, true);

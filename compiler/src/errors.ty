@@ -359,6 +359,18 @@ export function hasObject(m: Compiler, error: u64, name: u64): boolean {
   return symbol !== null && symbol.kind === SY_ERROR && symbol.error === error && symbol.type !== 0;
 }
 
+// One bit for each error that has fields.
+export function errorsWithFields(m: Compiler): u64 {
+  let errors: u64 = 0;
+  for (const name of m.names) {
+    const symbol = name.symbol;
+    if (symbol !== null && symbol.kind === SY_ERROR && symbol.type !== 0 && symbol.error !== 0) {
+      errors = errors | 1 << symbol.error;
+    }
+  }
+  return errors;
+}
+
 // rcx = the state of this thread, on Windows. It changes nothing else.
 export function emitThread(ref m: Compiler, c: ref u8[]): void {
   emit1(ref m, ref c, 0xe8);

@@ -1,5 +1,6 @@
 // Compila os exemplos em ts de docs/types-2.md e docs/types-3.md, tirados do próprio documento, com o que
-// cada um precisa em volta, e confere a saída. De docs/types-4.md, os da seção 14, a da 0.4.0. Um exemplo novo sem entrada aqui é uma falha.
+// cada um precisa em volta, e confere a saída. De docs/types-4.md, os da seção 14, a da 0.4.0. De docs/types-5.md, os do
+// que já está no compilador. Um exemplo novo sem entrada aqui é uma falha.
 // O projeto da seção 1 de types-3.md é montado em uma pasta, conferido, testado e executado sem rede. As
 // declarações de std que ele mostra são comparadas com as que `types guide` tira do código de cada módulo.
 // Uso: node compiler/test/docs.ts [--wine]
@@ -133,6 +134,37 @@ await programs(parts, examples);
 const code3 = blocks("ts");
 const isDeclaration = (code: string) => code.startsWith("export ");
 await programs(code3.filter((code) => !isDeclaration(code) && !PROJECT.includes(code.split("\n")[0]!) && !code.startsWith(IN_TEST)), later);
+
+// Os de types-5.md: o que ainda não está no compilador está em missing, e sai de lá com a parte que o traz
+const fifth = readFileSync(join(root, "docs/types-5.md"), "utf8").replaceAll("\r\n", "\n").split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
+const missing = ['import { fileResponse, matchPath, Request, Response, sendRequest, serveThreads, textResponse } from "std/http";', "const cache = new Mutex<Map<string, User>>(new Map());",
+  "const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take", "stock.set(item, left - 1);", "if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });",
+  "function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {", "export function serveThreads<F extends Effect>(", "async function sendRows(request: Request): Promise<Response> uses fs.read {"];
+for (const first of missing) if (!fifth.some((code) => code.startsWith(`${first}\n`))) fail(first, "exemplo que saiu do documento");
+await programs(fifth.filter((code) => !missing.includes(code.split("\n")[0]!)), {
+  "const config = region(() => parseConfig(text));       // built there, without a copy": {
+    around: (code) => `import { region, Shared } from "std/thread";
+interface Config { readonly port: u32; }
+function parseConfig(text: string): Config { return { port: u32(text.length) }; }
+` + main(`  const text = "abc";\n  const list: string[] = ["ana"];\n${code}  print(users.read()[0]);`),
+    output: "3\nana\n",
+  },
+  "function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFailed uses fs.read, thread.start {": {
+    around: (code) => `import { FileFailed, readText, writeText } from "std/fs";
+import { Atomic, scope, ThreadFailed } from "std/thread";
+${code}
+export function main(): void uses io.out, fs.read, fs.write, thread.start {
+  try {
+    try writeText("docs-in.txt", "um\\ndois\\n");
+    print(try countAll(["docs-in.txt", "docs-in.txt"]));
+    print(try countAll(["docs-in.txt", "nada"]));
+  } catch (e) {
+    switch (e.kind) { case "FileFailed": print(e.path); break; case "ThreadFailed": break; }
+  }
+}\n`,
+    output: "16\nnada\n",
+  },
+});
 
 // O projeto da seção 1
 const project = join(folder, "project");

@@ -382,7 +382,7 @@ In the `kernel` profile, nothing happens hidden:
 
 `uses` is a check at compile time, not an isolation. In a common system, who limits the access at run time is still Windows or Linux.
 
-**Order of support:** x64 CPU first, then x64 kernel in a test virtual machine, GPU and, last, NPU. GPU and NPU depend on the interfaces of each maker, many of them closed, and an operating system of our own could not count on the existing drivers.
+**Order of support:** x64 CPU first, then ARM64 CPU, on Linux and later on macOS ([Types-6a](plano.md#types-6a-arm64)), x64 kernel in a test virtual machine, GPU and, last, NPU. GPU and NPU depend on the interfaces of each maker, many of them closed, and an operating system of our own could not count on the existing drivers.
 
 ## C, standard library and packages
 

@@ -2,8 +2,8 @@ import { checkAnswers } from "./answer.ty";
 import { effectsOf, errorsOf, failuresHere, isReading, passesOf } from "./check.ty";
 import { functionOf, isStored } from "./compound.ty";
 import {
-  CATCH_FORM,
   CALL_MADE,
+  CATCH_FORM,
   ERROR_MEMORY,
   ERROR_READ,
   E_AND,
@@ -35,6 +35,8 @@ import {
   E_WIDEN,
   E_WRITE,
   FUNCTION_LITERAL,
+  L_GIVEN,
+  L_OWNED,
   L_RUN,
   L_THROWN,
   NONE,
@@ -94,6 +96,7 @@ import { isBroken, isUnsure, keepRejection, spreadFailure } from "./recover.ty";
 import { mendOldFile, mendThrows, mendTried, mendTry, mendUses } from "./repair.ty";
 import { checkSameHere } from "./same.ty";
 import {
+  Capture,
   Compiler,
   Demand,
   ErrorScope,
@@ -994,7 +997,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
 // The bit of the own variable that a name refers to, or NONE.
 function ownBit(m: Compiler, n: Node): u64 {
   const symbol = symbolOf(n);
-  return symbol === null || symbol.broken ? NONE : symbol.bit;
+  return symbol === null || symbol.broken || symbol.owner !== m.func ? NONE : symbol.bit;
 }
 
 // Where the variable was consumed on some path that leads here, which the message will show.
@@ -1099,6 +1102,14 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
   const kind: u64 = n.kind;
   const a = n.first;
   const b = n.second;
+  if (kind === E_LAMBDA) {
+    for (let entry: Capture | null = calleeOf(n)!.captures; entry !== null; entry = entry.next) {
+      if (entry.taken !== null) {
+        const moved = entry.taken!;
+        try consume(ref m, ref moved, false);
+      }
+    }
+  }
   if (kind <= E_STRING || kind === E_LAMBDA || kind === E_TABLE) { // the body of a literal has its own turn
     return;
   }
@@ -1194,6 +1205,9 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
 // The call that a try before this expression is for, or null: the last one of a chain.
 function triedCall(m: Compiler, n: Node): Node | null {
   const kind: u64 = n.kind;
+  if (kind === E_CALL && n.value === L_OWNED) {
+    return triedCall(m, n.first!.first!);
+  }
   if (kind === E_CALL || kind === E_APPLY) {
     return n;
   }
@@ -1247,7 +1261,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
       try flowExpression(ref m, ref given);
     }
     checkPlaces(ref m, call);
-    errors = errorsOf(m, callOf(call)!);
+    errors = errorsOf(m, callOf(call)!) & ~m.hidden;
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
   } else if (name < W_MAIN) { // predefined function or conversion
@@ -1272,6 +1286,9 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     }
   } else if (name === L_RUN || name === L_THROWN) {
     return;
+  } else if (name === L_GIVEN && call.first!.first!.kind === E_NAME) {
+    const moved = call.first!.first!;
+    try consume(ref m, ref moved, false);
   } else if (calleeOf(call) === null) { // a conversion to a type parameter
     const argument = call.first!.first!;
     try flowExpression(ref m, ref argument);
@@ -1298,7 +1315,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     m.loose = loose;
     checkBorrows(ref m, call);
     checkPlaces(ref m, call);
-    errors = errorsOf(m, callOf(call)!);
+    errors = errorsOf(m, callOf(call)!) & ~m.hidden;
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
   }

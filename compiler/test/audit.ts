@@ -76,7 +76,7 @@ writeFileSync(file, `${names.map(([name, one], i) => `import { ${one} as Name${i
 const all = launch([compiler, "audit", file, "--json"]);
 expect("std: aceita", [all.exit, all.stderr], [0, ""]);
 const told = all.stdout.split("\n").filter(Boolean).slice(0, -1).map((line) => JSON.parse(line) as { function: string; at: string; reason: string | null });
-const systems = ["launch", "net", "system"].map((name) => `internal/${name}-${windows ? "windows" : "linux"}`);
+const systems = ["launch", "net", "system", "thread"].map((name) => `internal/${name}-${windows ? "windows" : "linux"}`);
 const written = [...modules, "internal/address", "internal/bytes", "internal/inside", "internal/test", ...systems].flatMap((name) =>
   readFileSync(join(std, `${name}.ty`), "utf8").split("\n").flatMap((line, i) => /^ *raw \{$/.test(line) ? [`std/${name}:${i + 1}:${line.indexOf("raw") + 1}`] : []));
 expect("std: cada raw está na lista", told.map((one) => one.at).sort(), written.sort());

@@ -3,6 +3,12 @@
 ; read: fill the u8 array in rax from standard input, until full or end of input.
 ; Returns rax = bytes read, or -1 on error.
 read:
+        mov     ecx, 1
+        call    turn_reader
+        call    read_now
+        xor     ecx, ecx
+        jmp     turn_reader
+read_now:
         push    rbx
         push    rbp
         mov     rbp, rsp
@@ -92,7 +98,9 @@ read:
 read_all:
         push    rbx
         mov     rbx, [rax+OBJ_LEN]
-        call    read
+        mov     ecx, 1
+        call    turn_reader
+        call    read_now
         cmp     rax, rbx                ; less is the end of the input, or an error
         jne     .r
         mov     rax, [D(D_INEND)]
@@ -104,7 +112,7 @@ read_all:
         lea     rax, [D(D_AHEAD)]
         mov     [D(D_INBUF)], rax
 .one:   mov     qword [rax+OBJ_LEN], 1
-        call    read
+        call    read_now
         test    rax, rax
         js      .r
         jz      .all
@@ -113,7 +121,9 @@ read_all:
 .left:  mov     rax, -2
         jmp     .r
 .all:   mov     rax, rbx
-.r:     pop     rbx
+.r:     xor     ecx, ecx
+        call    turn_reader
+        pop     rbx
         ret
 
 ; read_some: fills in the u8 array in rax with what standard input has now, waiting if there is

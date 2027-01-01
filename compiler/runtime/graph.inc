@@ -31,7 +31,13 @@ graph_copy:
         test    rax, rax
         jnz     .start
 .same:  ret
-.start: push    rbx
+.start: HEAP    rcx, .near, .kept
+        cmp     qword [rcx+HP_FOREIGN], 0
+        je      .own
+        SHARED  4                       ; cross_here: some of it can be of others, who may be reading it
+        ret
+        HEAP_FAR rcx, .near, .kept
+.own:   push    rbx
         push    rbp
         push    rsi
         push    rdi

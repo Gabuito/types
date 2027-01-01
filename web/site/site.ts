@@ -10,6 +10,8 @@ const here = import.meta.dirname;
 const root = join(here, "..", "..");
 const SITE = "https://gabuito.github.io/types/";
 const SOURCE = "https://github.com/Gabuito/types";
+/** Turns WebMCP on in Chrome for this site, while it is an origin trial. It is public, and ends on 25 May 2027. */
+const WEBMCP = "AhKkh/MA9rlVg4y26VQpLnVokoj5TEmkvPiHAmdwf295aWkIJpGDNvt/ADEGtNF5vUu+Gamu3gk4cfic0YkG2QUAAABReyJvcmlnaW4iOiJodHRwczovL2dhYnVpdG8uZ2l0aHViLmlvOjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MTEyMDMyMDB9";
 
 /** The examples of the playground, in order: the name of the file and the title. */
 const EXAMPLES = {
@@ -111,6 +113,7 @@ function layout(page: Page, version: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="origin-trial" content="${WEBMCP}">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>${escape(page.path === "" ? "Types: a language that compiles to native programs" : `Types: ${page.title.replace(/^Types: /, "")}`)}</title>
 <meta name="description" content="${escape(page.about)}">

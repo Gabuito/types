@@ -20,6 +20,8 @@ This plan divides the [specification 0.2](especificacao.md) into small stages af
 
 The test with agents comes after Types-5 because its tasks use modules, threads and network. If Types draws or loses, the next stages wait, and the work goes back to what was missing.
 
+After Types-6 there is also a [prototype of a system for agents](#prototype-a-system-for-agents), outside of the stages.
+
 ## Rules for all the stages
 
 1. **Text before the code.** Each stage has a normative document, at the level of detail of `types-0.md`, written before the implementation. Types-1 to Types-5 are like this. The sections below fix the content, the decisions and the criterion of the others.
@@ -210,6 +212,29 @@ The compiler repeats the random draws of the model before the stage closes.
 - `sendRequest` reads an `https` page on both systems and refuses a certificate that is expired, of another name or of an unknown authority.
 - A package kept outside of this repository, with a dependency on another, is installed and updated without changing the compiler. A content different from the hash is refused.
 - Each refused use of a `private` field has a test in two modules, and an accepted random program with `private` gives the same result without the word.
+
+## Prototype: a system for agents
+
+Agents in the cloud work inside a Linux environment. This prototype asks if that environment is better when what the agent uses to act is written in Types. It starts after Types-6 and is not a stage: it adds nothing to the language, and no stage waits for it.
+
+**The kernel is still Linux.** The agent needs `bash`, `git`, Python and Node, which are made for it, and the services that run agents receive an image, not a kernel. The `kernel` profile of [Types-8](#types-8-kernel) does not change, and its minimal kernel does not have to run programs of Linux.
+
+**What it has:** a Linux image with three programs in Types.
+
+1. One starts the others, collects the processes that end and turns the machine off. Some services do not run the first program of an image, so the other two also work without it.
+2. One runs the commands of the agent and records each one. A program in Types already declares its effects, such as `fs.read` and `net.connect`, and today only the compiler checks them. Here Linux blocks what the list does not allow, also in programs that are not in Types, which receive their list from who starts them.
+3. One makes a copy of a folder in which the agent tries something, and then keeps or throws away the result. What went out through the network cannot be undone.
+
+**What it needs from the earlier stages:** the tasks of [Types-5](types-5.md), and from [Types-6](#types-6-living-with-what-exists) the `raw` with pointers, for the calls to Linux that `std` does not have, `https` and packages.
+
+**What it does not promise:** fewer tokens, a faster start than the services already have, or isolation against hostile code. A defect of the kernel passes through these limits, so the virtual machine is still necessary.
+
+**It goes on only if** the same agent, with the same tasks, in a common Ubuntu image and in this one:
+
+- solves at least as many tasks in this one, without spending more tokens;
+- and every forbidden access of the test, to files, network and programs, is blocked in this one.
+
+The tasks, the number of attempts and the forbidden accesses are fixed in writing before the first attempt. If it passes, it becomes one of the projects of the phase [after version 1.0](#after-version-10). If not, the result is recorded and the work stops.
 
 ## Types-6a: ARM64
 

@@ -19,7 +19,7 @@ Read the manual before you write Types. The syntax is that of TypeScript, and th
 
 Every page of this site offers the same seven tools, in two ways.
 
-**With WebMCP**, the browser shows the tools to its agent by itself. WebMCP is a proposal that Chrome is still trying out, so most browsers do not have it yet.
+**With WebMCP**, the browser shows the tools to its agent by itself. WebMCP is a proposal that Chrome is trying out, and there it is on for this site. Other browsers may not have it yet.
 
 **With a script**, any agent that controls a browser can call them, in any browser:
 

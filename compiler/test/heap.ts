@@ -1,6 +1,6 @@
-// Compila e roda heap.c, o teste do coletor em quatro threads, no Linux ou no Wine: uma vez
-// sozinho e outra junto com a biblioteca C.
-// Uso: node compiler/test/heap.ts [--wine] [--rounds VOLTAS]
+// Compiles and runs heap.c, the test of the collector in four threads, on Linux or on Wine: once
+// alone and once together with the C library.
+// Usage: node compiler/test/heap.ts [--wine] [--rounds ROUNDS]
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

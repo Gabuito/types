@@ -38,11 +38,11 @@ test("um commit de uma linha própria só vira versão se estiver na main e desc
     check(git("rev-parse", "main"), "0.3.0", ["0.1.0", "0.2.0"]);
     assert.throws(() => check(early, "0.2.1", ["0.1.0", "0.2.0"]), /não descende da versão anterior, v0\.2\.0/);
 
-    // A próxima versão não pode sair de um commit que ainda não tem as correções da anterior.
+    // The next version cannot leave from a commit that does not have the fixes of the previous one yet.
     git("tag", "v0.2.1", fix);
     assert.throws(() => check(feature, "0.3.0", ["0.1.0", "0.2.0", "0.2.1"]), /não descende da versão anterior, v0\.2\.1/);
     check(git("rev-parse", "main"), "0.3.0", ["0.1.0", "0.2.0", "0.2.1"]);
-    // A primeira versão não tem anterior; uma tag que falta é um erro, e não uma aprovação.
+    // The first version has no previous one; a missing tag is an error, and not an approval.
     check(old, "0.1.0", []);
     assert.throws(() => check(fix, "0.2.2", ["0.2.1", "0.2.1-rc.9", "0.2.1-rc.10", "0.2.0", "0.2.2-rc.1"]), /merge-base/);
   } finally {

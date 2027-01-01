@@ -1,5 +1,5 @@
-// Compila e roda os programas de programs.txt, os limites e os usos do comando.
-// Uso: node compiler/test/programs.ts [--wine | --seed] [--work PASTA], em que --seed testa a semente.
+// Compiles and runs the programs of programs.txt, the limits and the uses of the command.
+// Usage: node compiler/test/programs.ts [--wine | --seed] [--work DIR], where --seed tests the seed compiler.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -8,9 +8,9 @@ import { compiler as current, exe, grew, root, wine, withoutCalls, workFolder } 
 const compiler = process.argv.includes("--seed") ? join(root, "build/seed/types0") : current;
 const folder = workFolder("programs");
 const input = "2".repeat(100);
-// O projeto do compilador, com o módulo que build.sh faz.
+// The project of the compiler, with the module that build.sh makes.
 const itself = join(root, "build/stages/compiler");
-// Com stress, uma coleta em cada alocação gerenciada. O Wine começa sem o ambiente de quem o chama.
+// With stress, a collection at each managed allocation. Wine starts without the environment of whoever calls it.
 const launch = (command: string[], stress = false, cwd?: string) => {
   const extra = stress ? ["TYPES_GC_STRESS=1"] : [];
   const line = wine ? [...wine.prefix, ...extra, wine.loader, ...command] : stress ? ["/usr/bin/env", ...extra, ...command] : command;
@@ -30,10 +30,10 @@ const names: Record<string, string> = {
   D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value", D0008: "invalid_argument", D0010: "array_grew",
 };
 
-const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"]; // a semente só conhece Types-0
+const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"]; // the seed compiler only knows Types-0
 for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1))) {
   const [, name, marked, code, output] = text.match(/^(.*)\n([^]*?)^--- (\w+)\n([^]*)$/m)!;
-  // Um espaço depois de § só separa a marca do operador.
+  // A space after § only separates the mark from the operator.
   const before = marked!.split("§")[0]!;
   const source = marked!.replace(/§ ?/, "");
   const file = join(folder, "case.ty");
@@ -57,11 +57,11 @@ for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname
   }
 }
 
-// ---------------------------------------------------------------- limites e programas grandes
+// ---------------------------------------------------------------- limits and large programs
 
 const main = (body: string) => `export function main(): void uses io.out { ${body} }\n`;
 
-// Quem não usa memória gerenciada não leva o coletor, mesmo que use f64 e print.
+// Whoever does not use managed memory does not carry the collector, even when using f64 and print.
 if (!process.argv.includes("--seed")) {
   const file = join(folder, "small.ty");
   const sizes = ["print(bitsOf(1.5));", "print(1.5 + f64(1));"].map((body) => {
@@ -72,7 +72,7 @@ if (!process.argv.includes("--seed")) {
   });
   expect(`binário sem coletor (${sizes.join(" e ")} bytes)`, sizes[0]! + 10_000 < sizes[1]!, true);
 
-  // Cada parte do fim do runtime só vai com quem a usa: a função de hash e a tabela de potências de dez.
+  // Each part of the end of the runtime only goes with whoever uses it: the hash function and the table of powers of ten.
   const parts: [string, string, string][] = [
     ["nenhuma", "const words = [text]; print(words[0]);", "ab\n"],
     ["hash de números", "const ages = new Map<u32, string>(); ages.set(7, text); print(ages.get(7) ?? text);", "ab\n"],
@@ -107,7 +107,7 @@ function check(name: string, source: string, exit: number, output?: string) {
 const list = (n: number, f: (i: number) => string, glue = "") => Array.from({ length: n }, (_, i) => f(i)).join(glue);
 
 if (!process.argv.includes("--seed")) {
-  // Cada variável que pode ser null tem o seu fato, também com muitas na mesma função.
+  // Each variable that can be null has its own fact, also with many in the same function.
   const pick = "function pick(i: u32): u32 | null { return i % 3 === 0 ? null : i; }\n";
   for (const n of [65, 1100]) {
     const declare = list(n, (i) => `let a${i} = pick(${i}); `);
@@ -120,8 +120,8 @@ if (!process.argv.includes("--seed")) {
   }
 }
 
-// Achados da revisão por pares: programas longos ou fundos que o compilador recusava, derrubava ou
-// demorava demais para conferir.
+// Findings of the peer review: long or deep programs that the compiler refused, crashed on or
+// took too long to check.
 if (!process.argv.includes("--seed")) {
   const nullable = (n: number) => list(n, (i) => `let a${i}: string | null = null; `);
   const backwards = (n: number) => list(n, (i) => `a${n - 1 - i} = "x"; `);
@@ -148,7 +148,7 @@ if (!process.argv.includes("--seed")) {
   check("soma longa no fundo de muitos switch", main(`${x}${"switch (x) { default: ".repeat(1990)}${sum}${" }".repeat(1990)}`), 0, "5901\n");
 
   for (const word of ["Error", "Effect"]) {
-    // Cada função recebida faz algo que só o último parâmetro de tipo diz.
+    // Each received function does something that only the last type parameter says.
     const passing = (n: number) => {
       const [does, leaf] = word === "Error" ? ["throws", "throws Bad"] : ["uses", "uses io.out"];
       return `class Bad extends Error {}\nfunction quiet(): u8 { return 1; }\nfunction last(): u8 ${leaf} { return 2; }\n`
@@ -159,7 +159,7 @@ if (!process.argv.includes("--seed")) {
     check(`limite: 33 parâmetros de tipo que são ${word}`, passing(33), 3);
   }
 
-  // Uma correção com os nomes de todos os parâmetros não pode passar do espaço da mensagem.
+  // A fix with the names of all the parameters cannot go past the space of the message.
   const long = join(folder, "long.ty");
   for (const [count, size, fixed] of [[4, 200, true], [4, 300, false], [270, 994, false]] as const) {
     const names = list(count, (i) => `p${i}${"x".repeat(size - 2 - String(i).length)}: u8`, ", ");
@@ -169,7 +169,7 @@ if (!process.argv.includes("--seed")) {
     expect(`correção com ${count} nomes de ${size} letras`, [exit, report.code, "fix" in report], [1, "T0302", fixed]);
   }
 
-  // O erro de número 60 em uma mensagem com --json.
+  // Error number 60 in a message with --json.
   const file = join(folder, "errors.ty");
   for (const last of [59, 60, 61]) {
     writeFileSync(file, `${list(last, (i) => `class E${i + 1} extends Error {}\n`)}${main(`try { throw new E${last}(); } catch (e) { switch (e.kind) { } }`)}`);
@@ -178,7 +178,7 @@ if (!process.argv.includes("--seed")) {
   }
 }
 
-// quadro de várias páginas: 3000 variáveis vivas até o fim
+// frame of several pages: 3000 variables alive until the end
 check("3000 variáveis", main(`${list(3000, (i) => `let a${i}: u64 = ${i};`)} let t: u64 = 0; ${list(3000, (i) => `t += a${i};`)} print(t);`), 0, "4498500\n");
 check("200 parâmetros", `function f(${list(200, (i) => `a${i}: u32`, ", ")}): u32 { return ${list(200, (i) => `a${i}`, " + ")}; }\n${main(`print(f(${list(200, String, ", ")}));`)}`, 0, "19900\n");
 check("expressão funda à direita", main(`const a: u32 = 1; print(${"(a + ".repeat(1500)}a${")".repeat(1500)});`), 0, "1501\n");
@@ -200,7 +200,7 @@ check("limite: arquivo", `${main("")}${" ".repeat(4 * 1024 * 1024)}`, 3);
 check("quase 4 MB", `${main('print("oi");')}${"// comentário\n".repeat(270_000)}`, 0, "oi\n");
 check("arquivo vazio", "", 1);
 
-// O estouro de pilha encerra o processo, sem código definido.
+// The stack overflow ends the process, without a defined exit code.
 writeFileSync(join(folder, "deep.ty"), `function f(n: u64): u64 { return f(n + 1) + 1; }\n${main("print(f(0));")}`);
 const overflow = launch([compiler, "run", join(folder, "deep.ty")]);
 expect("estouro de pilha", [overflow.stdout, overflow.exit === 0], ["", false]);
@@ -270,14 +270,14 @@ function used(): void { hidden(() => print("x")); hidden(() => { }); }
   expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}${f.waits ? " waits" : ""}\n`).join("")]);
   expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
 
-  // Um texto como tipo tem aspas, que o JSON escreve com \\.
+  // A string as a type has quotes, which JSON writes with \\.
   const quoted = join(folder, "quoted.ty");
   const signature = 'function f<T extends { readonly kind: "circle" }>(x: T, y: () => void): void';
   writeFileSync(quoted, `${signature} { }\n${main("")}`);
   expect("signatures --json com aspas", JSON.parse((command("signatures", quoted, "--json")[1] as string).split("\n")[0]!).signature, signature);
   expect("signatures com aspas", (command("signatures", quoted)[1] as string).split("\n")[0], `${quoted}:1:1: ${signature}`);
 
-  // Um literal que só passa adiante o que outra função lança, e um que muda um objeto novo, com um de fora dentro.
+  // A literal that only passes on what another function throws, and one that changes a new object, with an outer one inside.
   const passing = join(folder, "passing.ty");
   writeFileSync(passing, `interface P { n: u8; }
 interface G { owner: P; items: u32[]; }
@@ -289,7 +289,7 @@ ${main("")}`);
   const literal = (command("signatures", passing, "--json")[1] as string).split("\n").find((line) => line.includes("literal\":"))!;
   expect("signatures de um literal que passa erros, --json", [JSON.parse(literal).throws, JSON.parse(literal).uses, JSON.parse(literal).deduced], [["E"], ["F"], ["throws", "uses"]]);
 
-  // Os literais que alteram variáveis de fora, uma linha para cada forma de alterar.
+  // The literals that change variables from outside, one line for each form of changing.
   const literals = join(folder, "literals.ty");
   writeFileSync(literals, `interface P { n: u8; next: P | null; }
 function change(ref p: P): void { p.n = 1; }
@@ -325,7 +325,7 @@ export function main(): void { }
   expect("signatures com erro", command("signatures", bad), [1, ""]);
   expect("signatures com erro, --json", command("signatures", bad, "--json"), command("check", bad, "--json"));
   expect("signatures --debug-alloc", command("signatures", good, "--debug-alloc")[0], 2);
-  // Uma função que devolve outra e tem efeito próprio: a assinatura copiada não muda o programa.
+  // A function that returns another and has an effect of its own: the copied signature does not change the program.
   const returns = join(folder, "returns.ty");
   const returning = 'function pass(): () => void { print("x"); return () => { }; }\nexport function main(): void uses io.out { pass()(); }\n';
   writeFileSync(returns, returning);
@@ -333,7 +333,7 @@ export function main(): void { }
   expect("signatures de quem devolve uma função", copy, "function pass(): (() => void) uses io.out");
   writeFileSync(returns, returning.replace("function pass(): () => void", copy));
   expect("signatures de quem devolve uma função, copiada", [command("run", returns), (command("signatures", returns)[1] as string).split("\n")[0]], [[0, "x\n"], `${returns}:1:1: ${copy}`]);
-  // As funções internas do runtime só existem com --internal, que `run` não aceita.
+  // The internal functions of the runtime only exist with --internal, which `run` does not accept.
   const inner = join(folder, "inner.ty");
   const names = readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/^export const WORDS: string =\s+".*$/m)![0].match(/#\w+/g)!;
   expect("há funções internas a conferir", names.includes("#windows"), true);
@@ -347,12 +347,12 @@ export function main(): void { }
   }
   expect("run --internal", command("run", good, "--internal")[0], 2);
 
-  // Com as assinaturas no lugar dos cabeçalhos, o compilador e os programas de teste dão o mesmo binário.
+  // With the signatures in place of the headers, the compiler and the test programs give the same binary.
   const copied = join(folder, "copied");
   mkdirSync(copied);
   const programs = readdirSync(join(root, "tests/programs")).map((name) => join(root, "tests/programs", name, "main.ty"));
   for (const program of [itself, ...programs]) {
-    // O compilador é um projeto, e usa funções que os programas não têm.
+    // The compiler is a project, and uses functions that the programs do not have.
     const names = program === itself ? readdirSync(join(itself, "src")).map((name) => `src/${name}`) : ["main.ty"];
     const how = program === itself ? ["--internal"] : ["main.ty"];
     if (program === itself) cpSync(itself, copied, { recursive: true });
@@ -374,10 +374,10 @@ export function main(): void { }
       const first = Number(line) - 1;
       let last = first;
       while (!lines[last]!.includes("{")) last++;
-      if (!lines[last]!.endsWith("{")) continue; // mudaria a coluna do que vem depois
+      if (!lines[last]!.endsWith("{")) continue; // it would change the column of what comes after
       for (let at = first; at < last; at++) lines[at] = "";
       lines[last] = "{";
-      lines[first] = first === last ? `${signature} {` : signature; // o nome fica na mesma linha: o executável a guarda
+      lines[first] = first === last ? `${signature} {` : signature; // the name stays on the same line: the executable keeps it
     }
     expect(`${program} (assinaturas)`, [signatures.includes("main(): "), build().equals(original)], [true, true]);
     rmSync(copied, { recursive: true });
@@ -385,7 +385,7 @@ export function main(): void { }
   }
 }
 
-// Os dois compiladores geram os mesmos bytes para os dois sistemas, inclusive deles mesmos.
+// Both compilers generate the same bytes for both systems, themselves included.
 if (wine) {
   for (const [source, target] of [[[good], "linux-x64"], [[good], "windows-x64"], [["--internal"], "linux-x64"], [["--internal"], "windows-x64"]] as const) {
     const native = run([join(root, "build/linux-x64/types"), "build", ...source, "-o", join(folder, "a"), "--target", target], "", { cwd: itself });

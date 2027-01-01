@@ -1,6 +1,6 @@
-// O critério 5 de docs/types-3.md: ler e escrever três arquivos de 10 MB, com tipo conhecido, em até 2 vezes o tempo do
-// Node. Não entra em test.sh, porque mede tempo: rode com a máquina livre.
-// Uso: node compiler/test/json-speed.ts [--work PASTA]
+// Criterion 5 of docs/types-3.md: reading and writing three 10 MB files, with a known type, in at most 2 times the time of
+// Node. It is not in test.sh, because it measures time: run it with the machine free.
+// Usage: node compiler/test/json-speed.ts [--work DIR]
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";

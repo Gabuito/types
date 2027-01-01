@@ -1,8 +1,8 @@
-// A velocidade do servidor em Types, com as cargas de docs/marco-http.md, contra o Express e contra o
-// servidor mínimo em C. O resultado é intermediário: o marco só conta com várias threads.
-// Uso: node http/speed.ts [--only CARGA,CARGA] [--connections 64,1024] [--rounds 10] [--seconds 30]
-//   [--warm 10] [--seed 1] [--node ARQUIVO] [--oha ARQUIVO] [--out ARQUIVO.json]
-// Precisa do oha 1.17.0, do taskset e de 4 núcleos, sem mais nada rodando. Só Linux.
+// The speed of the server in Types, with the loads of docs/marco-http.md, against Express and against the
+// minimal server in C. The result is intermediate: the milestone only counts with several threads.
+// Usage: node http/speed.ts [--only LOAD,LOAD] [--connections 64,1024] [--rounds 10] [--seconds 30]
+//   [--warm 10] [--seed 1] [--node FILE] [--oha FILE] [--out FILE.json]
+// Needs oha 1.17.0, taskset and 4 cores, with nothing else running. Linux only.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, release, tmpdir } from "node:os";
@@ -72,7 +72,7 @@ must("gcc", ["-O2", "-pthread", join(here, "servers/minimal/server.c"), "-o", mi
 const express = join(here, "servers/express");
 if (!existsSync(join(express, "node_modules"))) must("npm", ["ci", "--silent", "--no-audit", "--no-fund"], express);
 
-// O servidor mínimo só conhece a resposta de uma carga.
+// The minimal server only knows the response of one load.
 function minimalArgs(load: Load): string[] {
   const file = join(folder, `resposta-${load.name}`);
   const head = `HTTP/1.1 200 OK\r\nDate: ${new Date().toUTCString()}\r\nContent-Type: ${load.type}\r\nContent-Length: ${load.answer.length}\r\n${load.closes ? "Connection: close\r\n" : ""}\r\n`;
@@ -111,12 +111,12 @@ async function stop(child: ChildProcess) {
 }
 
 interface Result { rate: number; p50: number; p99: number; wrong: string; load: number; memory: number }
-// Tempo de CPU de um processo, em segundos.
+// CPU time of a process, in seconds.
 function cpuOf(pid: number): number {
   const parts = readFileSync(`/proc/${pid}/stat`, "latin1").replace(/^.*\) /, "").split(" ");
   return (Number(parts[11]) + Number(parts[12])) / 100;
 }
-// A memória proporcional do processo e dos filhos, em bytes.
+// The proportional memory of the process and its children, in bytes.
 function memoryOf(pid: number): number {
   const own = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, "latin1"))![1]) * 1024;
   const children = readdirSync(`/proc/${pid}/task`).flatMap((task) => readFileSync(`/proc/${pid}/task/${task}/children`, "latin1").trim().split(" ").filter(Boolean));
@@ -136,7 +136,7 @@ async function measure(server: { child: ChildProcess; port: number }, load: Load
     try {
       busy = cpuOf(child.pid!);
       memory = Math.max(memory, memoryOf(server.child.pid!));
-    } catch {} // acabou entre uma leitura e outra
+    } catch {} // ended between one read and another
   }, 500);
   const exit = await new Promise((done) => child.once("close", done));
   clearInterval(watching);
@@ -146,8 +146,8 @@ async function measure(server: { child: ChildProcess; port: number }, load: Load
   const good = seen.statusCodeDistribution["200"] ?? 0;
   const wrong: Record<string, number> = { ...seen.statusCodeDistribution, ...seen.errorDistribution };
   delete wrong["200"];
-  delete wrong["aborted due to deadline"]; // o fim da rodada
-  // Todas as respostas têm o mesmo tamanho; o conteúdo é conferido antes e depois.
+  delete wrong["aborted due to deadline"]; // the end of the round
+  // All the responses have the same size; the contents are checked before and after.
   if (good > 0 && seen.summary.sizePerRequest !== load.answer.length) wrong[`corpo de ${seen.summary.sizePerRequest} bytes`] = 1;
   if (good === 0) wrong["nenhuma resposta"] = 1;
   const { p50, p99 } = seen.latencyPercentiles;
@@ -182,7 +182,7 @@ for (const load of loads) {
       return result;
     };
     for (let i = 0; i < rounds; i++) for (const row of shuffled(here)) row.rates.push((await round(row)).rate);
-    // O servidor mínimo só dá o teto da vazão.
+    // The minimal server only gives the ceiling of the throughput.
     const compared = here.filter((row) => row.server !== "minimal");
     const slowest = Math.min(...compared.map((row) => middle(row.rates)));
     for (let i = 0; i < rounds; i++) {
@@ -199,7 +199,7 @@ for (const load of loads) {
   }
 }
 
-// A média geométrica das razões nas combinações, com o intervalo de 95% que sorteia as rodadas com reposição.
+// The geometric mean of the ratios over the combinations, with the 95% interval from drawing the rounds with replacement.
 function compare(name: string, a: string, b: string, take: (row: Row) => number[], times = 100_000) {
   const pairs = rows.filter((row) => row.server === a).map((row) => [take(row), take(rows.find((one) => one.server === b && one.load === row.load && one.connections === row.connections)!)] as const);
   const mean = (list: number[]) => list.reduce((x, y) => x + y) / list.length;

@@ -19,7 +19,7 @@ function multiply(a: ref readonly f64[], b: ref readonly f64[], c: ref f64[], n:
   }
 }
 
-// 3: faltou memória
+// 3: out of memory
 export function main(): 0 | 3 uses io.out {
   const n: usize = 300;
   try {

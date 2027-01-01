@@ -1,8 +1,8 @@
-// Confere openInside, de std/fs, pela seção "Version 0.4.0" da norma do Types-4: cada motivo que o texto já dá, os
-// atalhos, o que não é um arquivo, o que o sistema recebe e as trocas no meio.
-// As trocas usam uma cópia de std/internal que para em cada ponto de openPart. Primeiro, cada troca é feita
-// com certeza em cada parada. Depois, dois processos trocam uma pasta e um arquivo sem parar, e um terceiro abre.
-// Uso: node compiler/test/inside.ts [--wine] [--count N] [--work PASTA] [--partial]
+// Checks openInside, of std/fs, against the "Version 0.4.0" section of the Types-4 specification: each reason that the text
+// already gives, the links, what is not a file, what the system receives and the swaps in the middle.
+// The swaps use a copy of std/internal that stops at each point of openPart. First, each swap is made for
+// certain at each stop. Then, two processes swap a directory and a file without stopping, and a third one opens.
+// Usage: node compiler/test/inside.ts [--wine] [--count N] [--work DIR] [--partial]
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ const at = process.argv.indexOf("--count");
 const count = at < 0 ? (windows ? 30_000 : 1_000_000) : Number(process.argv[at + 1]);
 const before = wine ? [...wine.prefix, wine.loader] : [];
 const folder = workFolder("inside");
-const real = windows && wine === null; // um Windows, e não o Wine
+const real = windows && wine === null; // a Windows, and not Wine
 let checks = 0;
 let failures = 0;
 const missing: string[] = [];
@@ -45,7 +45,7 @@ const link = (target: string, name: string, type: "file" | "dir" | "junction" = 
     symlinkSync(target, join(notes, name), type);
   } catch (error) {
     if (!real) throw error;
-    links = false; // o Windows pede uma permissão para isso
+    links = false; // Windows asks for a permission for this
   }
 };
 link("a.txt", "dentro");
@@ -73,7 +73,7 @@ if (!windows) {
   chmodSync(secret, 0);
 }
 
-// As respostas dos caminhos, em ordem.
+// The answers of the paths, in order.
 const ask = (list: (readonly [string, string, string?])[], cwd = folder, options: string[] = []) => {
   const done = run([...options, ...before, program], list.map((one) => `${one.join("\t")}\n`).join("").replaceAll("\0", "%00"), { cwd });
   if (done.exit !== 0) throw new Error(`código ${done.exit ?? done.failure} ${done.stderr}`);
@@ -85,12 +85,12 @@ const each = (title: string, cases: Record<string, string>, where = "notas") => 
   names.forEach((name, i) => {
     const wanted = cases[name]!;
     const actual = answers[i]!;
-    // sem número escrito, qualquer um serve
+    // without a number written, any one will do
     expect(`${title}: ${JSON.stringify(name)}`, /^ok|\d$/.test(wanted) ? actual : actual.replace(/ \d+$/, ""), wanted);
   });
 };
 
-// ---------------------------------------------------------------- o texto
+// ---------------------------------------------------------------- the text
 
 const outside = "outside caminho 0";
 const notFile = "notFile caminho 0";
@@ -103,7 +103,7 @@ each("nos dois sistemas", {
   "": notFile, ".": notFile, "./": notFile, "sub/..": notFile, "nada/..": notFile, "a.txt/": notFile, "a.txt/.": notFile, "nada/": notFile, "nada/.": notFile, "sub/x/..": notFile, "sub/": notFile,
   "nada": "notFound caminho", "sub/nada": "notFound caminho", "nada/nada": "notFound caminho", "sub": notFile,
 });
-// O que .. tira é um nome reservado, e o que sobra é o que se abre.
+// What .. removes is a reserved name, and what is left is what gets opened.
 each("um nome reservado que .. tira", { "NUL/../a.txt": "ok dentro", "x./../a.txt": "ok dentro", "CON/x/../../a.txt": "ok dentro" });
 
 const chosen = ["\\etc\\x", "..\\x", "sub\\b.txt", "a\\", "C:/x", "C:x", "a.txt:x", "10:30.md", ":", "a.txt::$DATA", "C:/../a.txt"];
@@ -131,7 +131,7 @@ expect("a pasta", answers.map((one, i) => i === 3 || i === 4 || i === 10 ? one.r
   "invalidPath pasta 0", "invalidPath pasta 0", "invalidPath pasta 0", "notFound pasta", "notDirectory pasta", outside, "ok dentro", "ok dentro", "ok dentro", "ok dentro",
   windows ? answers[10]!.replace(/ \d+$/, "") : "invalidPath caminho",
 ]);
-// Uma pasta escrita assim passa inteira ao sistema, e ali só a barra invertida separa pastas.
+// A directory written like this goes whole to the system, and there only the backslash separates directories.
 if (windows) {
   const raw = `\\\\?\\${wine ? `Z:${notes.replaceAll("/", "\\")}` : notes}`;
   expect("uma pasta com \\\\?\\", ask([[raw, "a.txt"], [raw, "sub/b.txt"], [raw, "../x"], [raw, "nada"]]), ["ok dentro", "ok sub", outside, "notFound caminho 2"]);
@@ -139,7 +139,7 @@ if (windows) {
 if (windows) expect("um nome longo demais", /^(invalidPath|notFound) caminho /.test(answers[10]!), true);
 if (existsSync(join(notes, "aqui"))) expect("a pasta é um atalho", ask([["notas/aqui", "a.txt"], ["notas/pasta", "b.txt"], ["notas/pasta", "../a.txt"]]), ["ok dentro", "ok sub", outside]);
 
-// fileResponse abre do mesmo jeito, mas tira as barras do começo, e o path do erro continua o pedido.
+// fileResponse opens in the same way, but removes the leading slashes, and the path of the error is still the requested one.
 expect("fileResponse", ask([["notas", "//a.txt", "r"], ["notas", "/nada", "r"], ["notas", "/../x", "r"], ["nada", "/a.txt", "r"], ["notas/a.txt", "/a.txt", "r"], ["", "/a.txt", "r"], ["notas", "/", "r"]]).map((one) => one.replace(/ \d+$/, "")),
   ["ok dentro", "notFound caminho", "outside caminho", "notFound pasta", "notDirectory pasta", "invalidPath pasta", "notFile caminho"]);
 
@@ -149,7 +149,7 @@ if (links) {
   each("atalhos", {
     "dentro": "ok dentro", "pasta/b.txt": "ok sub", "completa/b.txt": "ok sub", "aqui/aqui/a.txt": "ok dentro", "acima/notas/a.txt": "ok dentro", "acima/notas/pasta/b.txt": "ok sub", "aqui": notFile, "pasta": notFile,
     "sai": outside, "sai-inteiro": outside, "pasta-fora/x": outside, "pasta-fora": outside, "irma/x": outside, "acima": outside, "acima/fora/x": outside, "sai-pasta": outside, "sai-proibido": outside,
-    "pasta-fora/../a.txt": "ok dentro", // o texto, e não o vizinho de fora/
+    "pasta-fora/../a.txt": "ok dentro", // the text, and not the neighbour of fora/
     "quebrado": "notFound caminho", "pasta-fora/nada": "notFound caminho",
     "volta": "other caminho", "volta-1": "other caminho",
   });
@@ -168,13 +168,13 @@ if (real) {
   missing.push("junções e nomes curtos, que o Wine não tem");
 }
 
-// ---------------------------------------------------------------- o que não é um arquivo
+// ---------------------------------------------------------------- what is not a file
 
 if (!windows) {
   each("não é um arquivo", { "tubo": notFile, "aparelho": outside, "sai-tubo": outside, "segundo-nome": "ok fora", "a.txt/b": "notDirectory caminho 20" });
   const device = ask([["/dev", "zero"], ["/dev", "null"], ["/proc", "self/status"]]);
   expect("um aparelho dentro", device.slice(0, 3).map((one) => one.split(" ")[0]), ["notFile", "notFile", "ok"]);
-  if (process.getuid!() === 0) { // para o administrador, nada é proibido
+  if (process.getuid!() === 0) { // for the administrator, nothing is forbidden
     chmodSync(folder, 0o755);
     const closed = join(folder, "fechada");
     mkdirSync(join(closed, "sub"), { recursive: true });
@@ -208,7 +208,7 @@ if (!windows && run(["strace", "-V"]).exit === 0) {
 
 // ---------------------------------------------------------------- trocas
 
-// Uma cópia de std/internal com paradas. Só std pode importar std/internal.
+// A copy of std/internal with stops. Only std can import std/internal.
 const project = join(folder, "paradas");
 mkdirSync(project);
 const system = windows ? "system-windows" : "system-linux";
@@ -287,7 +287,7 @@ function isNamed(file: u64, folder: string, path: string): boolean {
 `;
 }
 copy = changed(copy, [START, `${START}  let exchanged = false;\n`]).replaceAll(/ofFolder: ([^}]+) }/g, "ofFolder: $1, exchanged: EXCHANGED }");
-// exchanged só existe no fim de openPart
+// exchanged only exists at the end of openPart
 copy = copy.replace(/EXCHANGED/g, "exchanged") + helpers;
 writeFileSync(join(project, `${system}.ty`), copy);
 writeFileSync(join(project, "bytes.ty"), changed(source("bytes"), ["  readonly ofFolder: boolean;", "  readonly exchanged: boolean;\n  readonly ofFolder: boolean;"]));
@@ -296,7 +296,7 @@ writeFileSync(join(project, "main.ty"), readFileSync(join(import.meta.dirname, "
 const stopping = join(project, `main${exe}`);
 build("main.ty", project, stopping, "--internal");
 
-// Inicia o programa das paradas. O Wine recebe um ambiente limpo, então a variável vai no comando.
+// Starts the program of the stops. Wine receives a clean environment, so the variable goes in the command.
 const stopped = (stop: string, args: string[]) => {
   const [file, ...rest] = [...(wine ? [...wine.prefix, `STOP=${stop}`, wine.loader] : []), stopping, ...args];
   const child = spawn(file!, rest, { cwd: scene, env: { ...process.env, STOP: stop }, stdio: ["ignore", "pipe", "inherit"], timeout: 900_000 });
@@ -307,7 +307,7 @@ const stopped = (stop: string, args: string[]) => {
   });
   return { child, ended };
 };
-// Troca place por outro, que fica com o nome old. No Windows, uma pasta com algo aberto dentro não muda de nome.
+// Replaces place by another, which keeps the name old. On Windows, a directory with something open inside is not renamed.
 const exchange = ([place, old, other]: readonly [string, string, string]): boolean => {
   try {
     renameSync(join(scene, place), join(scene, old));
@@ -325,10 +325,10 @@ const exchanges = {
   "uma pasta do caminho": ["d/sub", "d/velha", "nova-pasta"],
   "a própria pasta": ["d", "velha", "nova-raiz"],
 } as const;
-// O que se espera, por parada: 1, antes de achar o arquivo; 2, antes de perguntar onde ele está; 3, antes de perguntar
-// de novo onde está a pasta; 4, no Linux, antes de alcançar o arquivo a partir da pasta; a última, antes de abrir
-// para ler. No Linux, quem não alcança o mesmo arquivo recomeça. O Wine responde onde um arquivo está pelo nome com que
-// ele foi aberto, e não pelo arquivo: lá, depois de qualquer uma destas trocas, ele está fora.
+// What is expected, per stop: 1, before finding the file; 2, before asking where it is; 3, before asking again where
+// the directory is; 4, on Linux, before reaching the file from the directory; the last one, before opening for
+// reading. On Linux, whoever does not reach the same file starts again. Wine answers where a file is by the name it was
+// opened with, and not by the file: there, after any one of these swaps, it is outside.
 const wantedAt: Record<keyof typeof exchanges, string[]> = {
   "o arquivo": windows ? ["outside", "dentro", "dentro", "dentro"] : ["outside", "dentro", "outside", "outside", "dentro"],
   "uma pasta do caminho": windows ? ["outside", "dentro", "dentro", "dentro"] : ["outside", "dentro", "outside", "outside", "dentro"],
@@ -356,7 +356,7 @@ if (links) {
       writeFileSync(join(scene, "siga"), "");
       const said = (await ended).trim();
       const answer = KINDS[Number(said)] ?? said;
-      if (real && !isExchanged) { // o Windows não troca o nome de uma pasta com algo aberto dentro
+      if (real && !isExchanged) { // Windows does not rename a directory with something open inside
         expect(`${title}, parada ${stop}: sem a troca`, answer, "dentro");
       } else {
         expect(`${title}, parada ${stop}`, answer, wine ? "outside" : wantedAt[title][stop - 1]);
@@ -364,18 +364,18 @@ if (links) {
     }
   }
 
-  // ---------------------------------------------------------------- trocas ao acaso
+  // ---------------------------------------------------------------- random swaps
 
   prepare();
-  // Cada processo põe o atalho no lugar e desfaz, sem parar, até o arquivo `fim` existir.
+  // Each process puts the link in place and undoes it, without stopping, until the file `fim` exists.
   const exchanger = `
     const { renameSync, existsSync } = require("node:fs");
     const [end, place, old, link] = process.argv.slice(1);
     const move = (from, to) => { while (true) { try { renameSync(from, to); return; } catch { if (existsSync(end)) process.exit(); } } };
     const rest = () => { for (let i = Math.random() * 100_000; i > 0; i--); };
     for (let n = 0; n % 64 !== 0 || !existsSync(end); n++) { move(place, old); move(link, place); rest(); move(place, link); move(old, place); rest(); }`;
-  // Quem troca o arquivo trabalha de dentro da pasta de verdade: por raiz/p, ele mexeria também nos arquivos de fora.
-  // O Windows não deixa trocar o nome de uma pasta em que um processo está. Lá, raiz/p já começa como uma junção.
+  // Whoever swaps the file works from inside the real directory: through raiz/p, it would also touch the files outside.
+  // Windows does not allow renaming a directory that a process is in. There, raiz/p already starts as a junction.
   const inner = join(scene, real ? "raiz/verdadeira/sub" : "raiz/p/sub");
   mkdirSync(inner, { recursive: true });
   if (real) symlinkSync(join(scene, "raiz/verdadeira"), join(scene, "raiz/p"), "junction");
@@ -392,7 +392,7 @@ if (links) {
   Object.assign(total, JSON.parse(said));
   const rate = `${total.opened} abertos, ${total.outside} outside, ${total.exchanged} com a troca entre achar e reabrir, ${total.others} com outro motivo`;
   console.log(`${count} chamadas com trocas ao acaso, em ${Math.round((Date.now() - started) / 1000)} s: ${rate}`);
-  if (wine) { // pelo nome, um arquivo de fora parece de dentro se a troca é desfeita entre abrir e perguntar
+  if (wine) { // by its name, a file from outside looks like one from inside if the swap is undone between opening and asking
     console.log(`WINE: ${total.wrong} dos ${total.opened} abertos eram de fora, porque ele responde onde um arquivo está pelo nome. Aqui só se conta; no Linux e no Windows precisa ser zero`);
   } else {
     expect("nada de fora foi devolvido", total.wrong, 0);

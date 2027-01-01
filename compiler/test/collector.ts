@@ -1,5 +1,5 @@
-// O coletor em programas grandes: lixo com ciclos, memória que não cresce e uma lista longa.
-// Uso: node compiler/test/collector.ts [--wine] [--work PASTA]
+// The collector in large programs: garbage with cycles, memory that does not grow and a long list.
+// Usage: node compiler/test/collector.ts [--wine] [--work DIR]
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -8,8 +8,8 @@ import { compiler, exe, windows, wine, workFolder } from "./system.ts";
 const MIB = 1024;
 const programs = [
   {
-    // Cada volta deixa para trás três objetos que apontam uns para os outros, com um texto e um
-    // vetor: cerca de 1,5 KiB em cada uma das 9 milhões de voltas, com 512 trios em uso.
+    // Each round leaves behind three objects that point to each other, with a string and an
+    // array: about 1.5 KiB in each of the 9 million rounds, with 512 trios in use.
     name: "10 GiB de lixo com ciclos e até 1 MiB em uso",
     peak: 64 * MIB,
     output: "512 512\n",
@@ -78,8 +78,8 @@ export function main(): void uses io.out {
 ];
 
 const folder = workFolder("collector");
-// No Wine e no Windows o pico de memória teria o do sistema junto. Um computador que recebe o kit
-// pode não ter o time, que a validação do host exige. Sem o pico, só a saída é conferida.
+// On Wine and on Windows the peak memory would include the system's. A computer that receives the kit
+// may not have time, which the host validation requires. Without the peak, only the output is checked.
 const time = "/usr/bin/time";
 const measured = !windows && existsSync(time);
 if (!windows && !measured) console.log(`NÃO RODOU pico de memória: não há ${time}`);
@@ -98,9 +98,9 @@ for (const { name, peak, output, source } of programs) {
   if (!good) console.log(`  ${JSON.stringify([result.exit ?? result.failure, result.stdout.slice(0, 200), result.stderr.slice(0, 300)])}`);
 }
 
-// Sem espaço para um vetor, o coletor precisa tentar uma coleta antes de desistir, também quando
-// devolver um vetor antigo deixa a conta do que foi pedido desde a última coleta em zero. A conta
-// chega a zero em alguma destas voltas, que mudam onde a última coleta aconteceu.
+// With no room for an array, the collector has to try a collection before giving up, also when
+// freeing an old array leaves the count of what was requested since the last collection at zero. The
+// count reaches zero in some of these rounds, which change where the last collection happened.
 if (!windows) {
   const file = join(folder, "limited.ty");
   const binary = join(folder, "limited");

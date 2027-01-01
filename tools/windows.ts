@@ -1,7 +1,7 @@
-// A passada no Windows do GitHub, chamada por .github/workflows/windows.yml. Uso e limites: docs/contrato.md
-// node tools/windows.ts prepare SOMA   no Linux: monta o types.exe, exige a soma dada e compila o que o Windows não compila
-// node tools/windows.ts GRUPO SOMA     no Windows: um grupo de tools/lib/windows.ts
-// Os registros são públicos. Sem DETAILS=true, de uma falha só aparecem os nomes do teste e dos casos.
+// The run on GitHub's Windows, called by .github/workflows/windows.yml. Usage and limits: docs/contrato.md
+// node tools/windows.ts prepare SUM    on Linux: builds types.exe, demands the given sum and compiles what Windows does not
+// node tools/windows.ts GROUP SUM      on Windows: a group of tools/lib/windows.ts
+// The logs are public. Without DETAILS=true, only the names of the test and of the cases of a failure appear.
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { release } from "node:os";
@@ -26,7 +26,7 @@ function need(what: string, { exit, failure, stdout, stderr }: Outcome): void {
   if (failure || exit !== 0) throw new Error(`${what}: ${failure ?? `código ${exit}`}\n${stdout}${stderr}`);
 }
 
-// O binário testado é, byte por byte, o que a nuvem validou, ou nada roda.
+// The tested binary is, byte by byte, the one that the cloud validated, or nothing runs.
 function checkSum(): void {
   const sum = createHash("sha256").update(readFileSync(compiler)).digest("hex");
   if (sum !== wanted) throw new Error(`o types.exe montado aqui tem SHA-256 ${sum}, e o validado, ${wanted}`);
@@ -52,7 +52,7 @@ function prepare(): void {
 const isDetailed = process.env["DETAILS"] === "true";
 const hidden = "detalhes omitidos neste registro público";
 
-// Os nomes dos casos que falharam, que já estão no código do teste. O que cada um obteve fica de fora.
+// The names of the cases that failed, which are already in the code of the test. What each one got is left out.
 const cases = (text: string) => text.split("\n").filter((line) => line.startsWith("FALHOU ")).slice(0, 10).map((line) => `${line.slice(7, 160)}; `).join("");
 
 function report(line: string): void {
@@ -104,7 +104,7 @@ else {
   if (process.platform !== "win32") throw new Error("os grupos só rodam no Windows");
   checkSum();
   report(`Windows (máquina virtual do GitHub) ${release()}, Node ${process.version}`);
-  // O caminho curto (RUNNER~1) da pasta temporária de lá não é o que o Windows devolve.
+  // The short path (RUNNER~1) of the temporary directory there is not the one that Windows returns.
   const temporary = join(root, "out", "tmp");
   mkdirSync(temporary, { recursive: true });
   process.env["TMP"] = process.env["TEMP"] = temporary;

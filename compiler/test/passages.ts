@@ -1,7 +1,7 @@
-// Cada forma de passar por uma função, cruzada com um erro sem campos, um com campos, um efeito e um
-// parâmetro só de leitura, com tudo em um arquivo e com a função em outro. O programa que trata do
-// que passa é aceito e dá a mesma saída nos dois; o que esquece é recusado, pelo mesmo motivo.
-// Uso: node compiler/test/passages.ts [--wine]
+// Each form of passing through a function, crossed with an error without fields, one with fields, an effect and a
+// read-only parameter, with everything in one file and with the function in another. The program that handles
+// what passes is accepted and gives the same output in both; the one that forgets is refused, for the same reason.
+// Usage: node compiler/test/passages.ts [--wine]
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -10,8 +10,8 @@ import { compiler, wine, workFolder } from "./system.ts";
 const folder = workFolder("passages");
 const launch = (args: string[], cwd: string) => run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, ...args], "", { cwd, timeoutMs: 60_000 });
 
-// O que passa: o que o outro módulo declara e, na função que o usa, a marca, o parâmetro e a forma
-// de a chamar. Em act, `ref` só existe para o último.
+// What passes: what the other module declares and, in the function that uses it, the mark, the parameter and the form
+// of calling it. In act, `ref` only exists for the last one.
 type Load = { declares: string; mark: string; tried: string; output: (form: string) => string; act: string; imports: string[]; type: string; ref: string };
 const loads: Record<string, Load> = {
   "erro sem campos": {
@@ -31,7 +31,7 @@ const loads: Record<string, Load> = {
     imports: [], declares: "", mark: "", tried: "", type: "", ref: "ref ", output: () => "3\n10\n",
   },
 };
-// O corpo de use(x: Item): u32, e o que mais ele precisa.
+// The body of use(x: Item): u32, and what else it needs.
 const forms: Record<string, (load: Load) => { body: string; top?: string; library?: string; imports?: string[]; again?: boolean }> = {
   "chamada": ({ tried, ref }) => ({ body: `return ${tried}act(${ref}x);` }),
   "função como valor": ({ tried, ref }) => ({ body: `const f = act; return ${tried}f(${ref}x);` }),
@@ -69,7 +69,7 @@ for (const [what, load] of Object.entries(loads)) {
     const caught = what === "erro com campos" ? '`${e.kind} ${e.was}`' : "e.kind";
     const main = (n: number) => tried ? `  try { print(try use({ n: ${n} })); } catch (e) { switch (e.kind) { case "Bad": print(${caught}); break; } }`
       : ref ? `  const x${n}: Item = { n: ${n} }; print(use(ref x${n}));` : `  print(use({ n: ${n} }));`;
-    // declared: o que use declara; kept: o corpo, com ou sem try; own: se o parâmetro de use pode ser alterado
+    // declared: what use declares; kept: the body, with or without try; own: whether the parameter of use can be changed
     const user = (declared: string, kept: string, own: string) =>
       `${top}\nexport function use(${own}x: Item): u32${declared} { ${kept} }\nexport function main(): void uses io.out {\n${own === ref ? `${main(2)}\n${main(9)}` : "  print(use({ n: 2 }));"}\n}\n`;
     const place = (text: string) => ({
@@ -89,7 +89,7 @@ for (const [what, load] of Object.entries(loads)) {
     for (const [how, text, expected] of forgotten) for (const [where, files] of Object.entries(place(text))) check(`${what}, ${name}, ${where}, ${how}`, files, expected);
   }
 }
-// A resposta de serve e de simulate, que também passa pela rede: o efeito dela é o de quem a chama.
+// The answer of serve and of simulate, which also goes through the network: its effect is that of whoever calls it.
 for (const [what, call] of Object.entries({
   simulate: 'print(simulate("", {}, act).length);',
   serve: 'try { const l = try listen({ port: 0 }); try serve(l, {}, act); } catch (e) { switch (e.kind) { case "NetFailed": break; } }',
@@ -98,12 +98,12 @@ for (const [what, call] of Object.entries({
   const main = (uses: string) => `export function main(): void uses io.out, io.err, net.listen${uses} { ${call} }\n`;
   const names = `import { listen, NetFailed } from "std/net";\nimport { serve, simulate } from "std/http";\n`;
   for (const [how, uses, expected] of [["declarado", ", time.read", ""], ["sem declarar", "", /T0601/]] as const) {
-    const command = "check"; // serve não voltaria
+    const command = "check"; // serve would not return
     check(`resposta de ${what}, em um arquivo, ${how}`, { "main.ty": names + module + main(uses) }, expected, command);
     check(`resposta de ${what}, em outro módulo, ${how}`, { "main.ty": `${names}import { act } from "./lib.ty";\n${main(uses)}`, "lib.ty": module }, expected, command);
   }
 }
-// O corpo de um teste. O que ele escreve não precisa ser declarado, então o efeito aqui é outro.
+// The body of a test. What it writes does not have to be declared, so the effect here is another.
 for (const [what, load] of Object.entries(loads)) {
   const { imports, tried, ref } = load;
   const act = load.act.replace("uses io.out", "uses fs.read").replace('print("act"); ', "");

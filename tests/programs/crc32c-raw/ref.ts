@@ -1,5 +1,5 @@
-// O Node não dá acesso à instrução crc32. Esta referência usa uma tabela, um
-// terceiro algoritmo que precisa chegar ao mesmo resultado.
+// Node does not give access to the crc32 instruction. This reference uses a table, a
+// third algorithm that has to reach the same result.
 import { report } from "../../support/crc32c.ts";
 
 const table = Int32Array.from({ length: 256 }, (_, index) => {

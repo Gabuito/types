@@ -25,6 +25,6 @@ for (let i = 0; i < n; i++) {
   for (let j = 0; j < n; j++) total += c[i * n + j]! / 11;
 }
 
-// Mostra os 64 bits de cada valor, para comparar até o último.
+// Shows the 64 bits of each value, to compare down to the last one.
 const bits = new BigUint64Array(Float64Array.of(c[0]!, c[n * n - 1]!, trace, total).buffer);
 process.stdout.write(`${bits.join("\n")}\n`);

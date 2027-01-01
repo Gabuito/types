@@ -1,8 +1,8 @@
-// Testa o coletor sem o compilador: quatro threads do sistema, cada uma com a sua área
-// gerenciada e nenhuma trava, alocam, coletam e conferem os próprios dados ao mesmo tempo.
-// Com LIBRARY, as threads são da biblioteca C e também a usam, entre uma alocação e outra. Sem
-// isso, no Linux, não há biblioteca C e o registrador fs é do runtime, como nos programas da Types.
-// Uso: heap runtime.bin [voltas]
+// Tests the collector without the compiler: four system threads, each with its own managed
+// area and no lock, allocate, collect and check their own data at the same time.
+// With LIBRARY, the threads are from the C library and also use it, between one allocation and another. Without
+// it, on Linux, there is no C library and the fs register belongs to the runtime, as in Types programs.
+// Usage: heap runtime.bin [rounds]
 #ifdef LIBRARY
 #define _GNU_SOURCE
 #include <errno.h>
@@ -25,18 +25,18 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts lê de layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, PLAN_PARTS, PART_THREAD, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT e JOB_IMPORT.
+// heap.ts reads from layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, PLAN_PARTS, PART_THREAD, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT and JOB_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD, D_HELD = CONST_SIZE + HELD_FIELD };
 enum { NEW_OBJECT = 1, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = MANAGED_CODE + 2 };
-enum { AREA_ENTER = 9, AREA_LEAVE = 10 }; // na parte das threads
+enum { AREA_ENTER = 9, AREA_LEAVE = 10 }; // in the part with the threads
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8, HP_READY = 40 / 8, HP_GONE = 152 / 8, HP_STACKED = 104 / 8, HP_MARKEND = 240 / 8 };
 
 static unsigned char *text, *entries;
 static u64 rounds = 1000000;
 static volatile int finished[THREADS];
-static volatile u64 tables[THREADS]; // no Windows, a pilha de marcação e a página da tabela de blocos, que lá também contam
-static volatile u64 blocks[THREADS], returned[THREADS]; // o que cada área tem do sistema no fim, e quantas vezes devolveu
-static u64 expected[THREADS][SLOTS]; // o que cada lugar precisa conter, fora da área gerenciada
+static volatile u64 tables[THREADS]; // on Windows, the mark stack and the page of the block table, which also count there
+static volatile u64 blocks[THREADS], returned[THREADS]; // what each area holds from the system at the end, and how many times it gave back
+static u64 expected[THREADS][SLOTS]; // what each place has to contain, outside the managed area
 
 // ---------------------------------------------------------------- sistema
 #ifdef _WIN32
@@ -68,15 +68,15 @@ static void sayNumber(u64 x) {
 }
 static void fail(const char *what) { say("FALHOU: "); say(what); say("\n"); leave(1); }
 
-// ---------------------------------------------------------------- chamadas ao runtime
-// Argumentos em rax, rcx e rdx. O resultado vem em rax.
+// ---------------------------------------------------------------- calls to the runtime
+// Arguments in rax, rcx and rdx. The result comes in rax.
 static u64 enter(int entry, u64 a, u64 c, u64 d) {
   void *target = entries + entry * ENTRY_SIZE;
   __asm__ volatile("call *%3" : "+a"(a), "+c"(c), "+d"(d) : "r"(target)
     : "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "memory", "cc");
   return a;
 }
-// Objetos: { ref, ref, soma, valor }, em 0, 16, 24 e 32.
+// Objects: { ref, ref, sum, value }, at 0, 16, 24 and 32.
 typedef struct Node { struct Node *a; u64 kind; struct Node *b; u64 check, value; } Node;
 typedef struct { u64 length, kind; u64 *storage; u64 capacity; } Array;
 typedef struct { u64 length, kind; unsigned char bytes[]; } Text;
@@ -88,13 +88,13 @@ static u64 next(u64 *seed) {
 static u64 mix(u64 x) { return (x ^ x >> 31) * 0x9e3779b97f4a7c15u; }
 
 #ifdef LIBRARY
-// O estado do runtime é a única variável de thread deste executável, então fica logo antes de fs.
+// The state of the runtime is the only thread variable of this executable, so it sits right before fs.
 #ifndef _WIN32
 static __thread u64 stateOfThread[TH_SIZE / 8];
 #define heapOfThread stateOfThread[TH_SIZE / 8 - 1]
 #endif
-// O que a biblioteca C guarda para cada thread precisa continuar certo: errno, a memória que ela
-// reserva por thread e o texto de um número. Uma troca de fs derruba o programa ou muda isto.
+// What the C library keeps for each thread has to remain right: errno, the memory that it
+// reserves per thread and the text of a number. A change of fs crashes the program or alters this.
 static void useLibrary(int id, u64 r, char **kept) {
   if (errno != id + 1) fail("errno de outra thread");
   if (*kept && strtoull(*kept, 0, 16) % THREADS != (u64)id) fail("memória da biblioteca C trocada");
@@ -112,7 +112,7 @@ static void work(int id, u64 stackEnd) {
 #endif
   u64 *heap = (u64 *)enter(HEAP_NEW, stackEnd, 0, 0);
   if (!heap) fail("sem memória para a área");
-  heap[HP_STRESS] = heap[HP_CAREFUL] = 1; // coleta a cada alocação
+  heap[HP_STRESS] = heap[HP_CAREFUL] = 1; // collects at each allocation
   u64 seed = 88172645463325252u + id * 1000003;
   Array *volatile slots = (Array *)enter(NEW_ARRAY, SLOTS, 8, 3);
   for (int i = 0; i < SLOTS; i++) slots->storage[i + 2] = 0;
@@ -130,7 +130,7 @@ static void work(int id, u64 stackEnd) {
     u64 *wanted = &expected[id][r % SLOTS];
     switch (r >> 20 & 7) {
       case 0: *place = *wanted = 0; break;
-      case 1: { // um texto, de vez em quando grande
+      case 1: { // a string, now and then a large one
         u64 length = (r >> 24 & 1023) == 0 ? 100000 : r >> 40 & 255;
         Text *t = (Text *)enter(TEXT_NEW, length, 0, 0);
         for (u64 i = 0; i < length; i++) t->bytes[i] = (unsigned char)(length * 7 + i);
@@ -138,12 +138,12 @@ static void work(int id, u64 stackEnd) {
         *wanted = length;
         break;
       }
-      case 2: { // desfaz ciclos antigos, para que virem lixo
+      case 2: { // undoes old cycles, so that they become garbage
         Node *n = (Node *)*place;
         if (n && (n->kind & 255) == 1) n->a = 0;
         break;
       }
-      default: { // um objeto ligado a outros, com ciclos
+      default: { // an object linked to others, with cycles
         Node *n = (Node *)enter(NEW_OBJECT, 0, sizeof(Node), 2);
         u64 other = slots->storage[2 + (r >> 8) % SLOTS];
         n->a = (Node *)other;
@@ -155,7 +155,7 @@ static void work(int id, u64 stackEnd) {
         *wanted = r;
       }
     }
-    if ((r >> 34 & 2047) == 0) { // um pico: quando acaba, os blocos voltam para o sistema, e depois são pedidos de novo
+    if ((r >> 34 & 2047) == 0) { // a peak: when it ends, the blocks go back to the system, and later are requested again
       u64 length = (5 << 20) + (r >> 45), stride = 1 + length / 1024;
       Text *volatile big = (Text *)enter(TEXT_NEW, length, 0, 0);
       for (u64 i = 0; i < length; i += stride) big->bytes[i] = (unsigned char)(length + i);
@@ -166,7 +166,7 @@ static void work(int id, u64 stackEnd) {
       enter(TEXT_NEW, 8, 0, 0);
       if (heap[HP_GONE] > before) returned[id]++;
     }
-    // confere um caminho por dentro dos dados
+    // checks a path through the data
     Node *n = (Node *)slots->storage[2 + (r >> 50) % SLOTS];
     if (n && expected[id][(r >> 50) % SLOTS] != ((n->kind & 255) == 0 ? ((Text *)n)->length : n->value)) fail("objeto trocado por outro");
     for (int step = 0; n && step < 8; step++) {
@@ -191,8 +191,8 @@ static void work(int id, u64 stackEnd) {
   __atomic_store_n(&finished[id], 1, __ATOMIC_SEQ_CST);
 }
 
-// ---------------------------------------------------------------- partida
-// Depois de todas: a conta do que o processo tem do sistema, que todas mudam, é a soma das áreas.
+// ---------------------------------------------------------------- start
+// After all of them: the count of what the process holds from the system, which they all change, is the sum of the areas.
 static void checkHeld(unsigned char *region) {
   u64 total = 0;
   for (int i = 0; i < THREADS; i++) {
@@ -202,10 +202,10 @@ static void checkHeld(unsigned char *region) {
   if (*(u64 *)(region + D_HELD) != total) fail("a conta da memória não é a soma das áreas");
 }
 #if defined(_WIN32) || defined(LIBRARY)
-// Uma área com mais de 256 MiB, que no Windows usa outra página da tabela: ao fechar, a conta volta ao que era.
+// An area of more than 256 MiB, which on Windows uses another page of the table: on closing, the count goes back as it was.
 static void checkLarge(unsigned char *region, u64 stackEnd) {
   enter(HEAP_NEW, stackEnd, 0, 0);
-  enter(TEXT_NEW, 8, 0, 0); // no Linux, os primeiros blocos só vêm com o primeiro uso
+  enter(TEXT_NEW, 8, 0, 0); // on Linux, the first blocks only come with the first use
   const u64 before = *(u64 *)(region + D_HELD);
   unsigned char *all = entries;
   entries = text + *(uint32_t *)(region + PLAN_PARTS + PART_THREAD * 4);
@@ -214,14 +214,14 @@ static void checkLarge(unsigned char *region, u64 stackEnd) {
   entries = all;
   Array *big = (Array *)enter(NEW_ARRAY, 40 << 20, 8, 3);
   if (big->capacity < 40 << 20 || *(u64 *)(region + D_HELD) < before + (320 << 20)) fail("a área grande não conta");
-  u64 value = enter(TEXT_NEW, 8, 0, 0); // #leave(area, failed, value), com failed: fica só uma cópia dele, na área de antes
+  u64 value = enter(TEXT_NEW, 8, 0, 0); // #leave(area, failed, value), with failed: only one copy of it remains, in the previous area
   __asm__ volatile("push $1\n push %1\n call *%2\n add $16, %%rsp" : "+a"(value) : "r"(area), "r"(leaveArea)
     : "rcx", "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "memory", "cc");
   if (*(u64 *)(region + D_HELD) != before) fail("a conta não volta ao que era depois de uma área de mais de 256 MiB");
 }
 #endif
 static void prepare(unsigned char *region, u64 size) {
-  // O arquivo, constantes e código, foi lido para depois do espaço dos dados. Os dados ficam no meio.
+  // The file, constants and code, was read to after the space of the data. The data sits in the middle.
   unsigned char *file = region + DATA_SIZE;
   if (size < CONST_SIZE) fail("runtime inválido");
   for (u64 i = 0; i < CONST_SIZE; i++) region[i] = file[i], file[i] = 0;
@@ -245,7 +245,7 @@ static DWORD WINAPI threadMain(void *id) {
   work((int)(intptr_t)id, (u64)tib->StackBase);
   return 0;
 }
-// Quantos pedaços de mais de 64 MB este processo só reservou. O próprio Windows tem um, de 4 GB.
+// How many pieces of more than 64 MB this process only reserved. Windows itself has one, of 4 GB.
 static int largeReserves(void) {
   MEMORY_BASIC_INFORMATION part;
   int count = 0;
@@ -270,13 +270,13 @@ int main(int argc, char **argv) {
   imports[TLS_IMPORT] = GetProcAddress(kernel, "TlsSetValue");
   imports[JOB_IMPORT] = GetProcAddress(kernel, "QueryInformationJobObject");
 #ifdef LIBRARY
-  DWORD place = 0; // ocupa os 64 primeiros lugares, para o runtime receber um dos outros
+  DWORD place = 0; // takes the first 64 places, so that the runtime gets one of the others
   while (place < 63) if ((place = TlsAlloc()) == TLS_OUT_OF_INDEXES) fail("TlsAlloc");
 #endif
-  // O Windows sorteia, em cada processo, lugares abaixo de 3 TB para o que não pede endereço. Aqui há algo em todo GB até
-  // 4 TB, a partir do segundo MB, e as áreas crescem do mesmo jeito.
+  // Windows draws, in each process, places below 3 TB for what does not ask for an address. Here there is something in every GB
+  // up to 4 TB, from the second MB on, and the areas grow just the same.
   for (u64 at = 1 << 20; at < 4ULL << 40; at += 1 << 30) VirtualAlloc((void *)at, 65536, MEM_RESERVE, PAGE_NOACCESS);
-  *(u64 *)(region + D_TLS) = TlsAlloc(); // o lugar do endereço em cada thread, que a partida do programa escolhe
+  *(u64 *)(region + D_TLS) = TlsAlloc(); // the place of the address in each thread, which the start of the program chooses
 #ifdef LIBRARY
   if (*(u64 *)(region + D_TLS) < 64) fail("o runtime ficou com um dos 64 primeiros lugares");
 #else
@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
   for (int i = 0; i < THREADS; i++) if (!finished[i]) fail("uma thread não terminou");
   checkHeld(region);
   checkLarge(region, (u64)((NT_TIB *)NtCurrentTeb())->StackBase);
-  // Nenhuma área reserva endereços muito antes de precisar.
+  // No area reserves addresses long before it needs them.
   if (largeReserves() != reserved) fail("endereços demais reservados");
   sayNumber(THREADS); say(PLACE); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
   return 0;
@@ -310,12 +310,12 @@ int main(int argc, char **argv) {
   if (!file || region == MAP_FAILED) fail("não leu o runtime");
   size_t size = fread(region + DATA_SIZE, 1, 1 << 20, file);
   prepare(region, size);
-  *(u64 *)(region + D_TLS) = 1; // fs é da biblioteca C
+  *(u64 *)(region + D_TLS) = 1; // fs belongs to the C library
   pthread_t threads[THREADS];
   for (int i = 0; i < THREADS; i++) if (pthread_create(&threads[i], 0, threadMain, (void *)(intptr_t)i)) fail("pthread_create");
   for (int i = 0; i < THREADS; i++) if (pthread_join(threads[i], 0) || !finished[i]) fail("uma thread não terminou");
   checkHeld(region);
-  // A área de quem já terminou fica, e a desta thread é outra.
+  // The area of whoever has already ended stays, and that of this thread is another.
   pthread_attr_t attributes;
   void *low;
   size_t stack;

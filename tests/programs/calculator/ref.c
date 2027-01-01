@@ -89,7 +89,7 @@ static int calculate(const char *text, double *result) {
   return 1;
 }
 
-// O menor texto que, lido de volta, dá o mesmo valor. Basta para os valores daqui, sem expoente.
+// The shortest text that, read back, gives the same value. Enough for the values here, without an exponent.
 static void show(double x) {
   char text[400];
   for (int digits = 1; digits <= 17; digits++) {

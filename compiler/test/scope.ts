@@ -1,7 +1,7 @@
-// Cada opção de `scope` pergunta ao sistema o que fez: quantas threads há, em que núcleos elas rodam, com que prioridade
-// e com que pilha, e que nenhuma sobra no fim. O Wine não dá esses números: no Windows, é em uma máquina com ele.
-// Uso: node compiler/test/scope.ts [--speed]
-// Com --speed, só mede a soma com uma e com quatro threads, que pede quatro núcleos livres.
+// Each option of `scope` asks the system what it did: how many threads there are, on which cores they run, with what priority
+// and with what stack, and that none is left at the end. Wine does not give these numbers: for Windows, use a machine with it.
+// Usage: node compiler/test/scope.ts [--speed]
+// With --speed, only measures the sum with one and with four threads, which asks for four free cores.
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
@@ -53,7 +53,7 @@ export function main(): void uses io.out, thread.start, time.read {
   process.exit(best(1) >= 3 * best(4) ? 0 : 1);
 }
 
-// ---------------------------------------------------------------- o que o sistema diz de cada thread
+// ---------------------------------------------------------------- what the system says of each thread
 
 interface Thread { id: number; cores: string; level: number }
 const script = `
@@ -74,7 +74,7 @@ public static class Look {
 while ($p = [Console]::ReadLine()) { foreach ($t in [Diagnostics.Process]::GetProcessById([int]$p).Threads) { [Look]::At($t.Id, ALL) }; "fim" }
 `;
 const allCores = cpus().map((_, i) => i);
-// Um PowerShell só, que responde a cada número de processo: ligá-lo leva segundos.
+// A single PowerShell, which answers each process number: starting it takes seconds.
 let [shell, answer] = [null as ChildProcessWithoutNullStreams | null, ""];
 async function threadsOf(pid: number): Promise<Thread[]> {
   if (windows) {
@@ -100,7 +100,7 @@ async function threadsOf(pid: number): Promise<Thread[]> {
   });
 }
 
-// Três tarefas esperam, o sistema é olhado, uma linha da entrada as solta, e ele é olhado de novo.
+// Three tasks wait, the system is looked at, a line of the input releases them, and it is looked at again.
 async function look(name: string, options: string, errors: string[], ...command: string[]): Promise<[Thread[], Thread[], Thread[]]> {
   const program = build(name, `import { Atomic, scope, ThreadFailed${errors.map((one) => `, ${one}`).join("")} } from "std/thread";
 import { sleep } from "std/time";
@@ -140,7 +140,7 @@ export function main(): void uses thread.start, io.in, io.out, time.sleep {
   await ended;
   return [seen[0] ?? [], seen[1] ?? [], seen[2] ?? []];
 }
-// As threads que não havia antes.
+// The threads that were not there before.
 const added = (before: Thread[], now: Thread[]) => now.filter((one) => !before.some((other) => other.id === one.id));
 
 const last = allCores.length - 1;
@@ -161,13 +161,13 @@ for (const [name, options, errors, count, isRight] of cases) {
   expect(`${name}: a que o abriu não muda`, during.filter((one) => one.id === base.id), [base]);
   expect(`${name}: nenhuma sobra`, added(before, after), []);
 }
-if (!windows && process.getuid!() === 0) { // sem o direito, a prioridade alta é recusada, e nunca ignorada
+if (!windows && process.getuid!() === 0) { // without the right, the high priority is refused, and never ignored
   const program = join(folder, `alta${exe}`);
   const refused = spawnSync("setpriv", ["--reuid", "65534", "--clear-groups", "--inh-caps=-all", "--bounding-set=-all", program], { input: "\n\n\n", encoding: "utf8" });
   if (refused.error === undefined && !/setpriv/.test(refused.stderr)) expect("alta sem o direito", refused.stdout, "antes\nPermissionDenied\n");
 }
 
-if (!windows) { // em uma tarefa presa, um scope sem a opção volta aos núcleos do processo
+if (!windows) { // in a pinned task, a scope without the option goes back to the cores of the process
   const program = build("dentro", `import { FileFailed, readText } from "std/fs";
 import { InvalidCores, scope, ThreadFailed } from "std/thread";
 function cores(): string uses fs.read { try { const all = try readText("/proc/thread-self/status"); return all.split("Cpus_allowed_list:")[1].split("\\n")[0].trim(); } catch (e) { switch (e.kind) { case "FileFailed": return "?"; } } }
@@ -179,7 +179,7 @@ export function main(): void uses io.out, thread.start, fs.read { try { print(\`
   expect("dentro de uma tarefa presa", [pinned, inner, again], [String(last), whole, String(last)]);
 }
 
-// A pilha: a mesma conta cabe em uma grande e não em uma pequena.
+// The stack: the same computation fits in a large one and not in a small one.
 for (const [size, exit] of [[65_536, 101], [1_048_576, 101], [67_108_864, 0]] as const) {
   const program = build(`pilha${size}`, `import { scope, ThreadFailed } from "std/thread";
 function deep(n: u64): u64 { return n === 0 ? 0 : deep(n - 1) + n % 3; }

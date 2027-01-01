@@ -1,7 +1,7 @@
-// Lê os executáveis que o compilador escreve, para os dois sistemas, e o próprio types.exe, e
-// confere o formato: cabeçalho completo e verdadeiro, cada parte só com a permissão de que precisa,
-// nenhuma constante no código, e só as funções do Windows que o programa chama.
-// Uso: node compiler/test/images.ts
+// Reads the executables that the compiler writes, for both systems, and types.exe itself, and
+// checks the format: a complete and truthful header, each part with only the permission it needs,
+// no constant in the code, and only the Windows functions that the program calls.
+// Usage: node compiler/test/images.ts
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -20,18 +20,18 @@ function expect(name: string, actual: unknown, wanted: unknown) {
 }
 
 const always = ["AddVectoredExceptionHandler", "ExitProcess", "GetStdHandle", "SetThreadStackGuarantee", "TerminateProcess", "TlsAlloc", "TlsSetValue", "WriteFile"];
-// A primeira memória pedida lê o limite do conjunto de processos.
+// The first memory requested reads the limit of the process group.
 const memory = ["QueryInformationJobObject", "VirtualAlloc", "VirtualFree"];
 const managed = memory;
 const files = ["CloseHandle", "CreateFileW", "GetFileAttributesW", "GetFileInformationByHandle", "GetFileType", "GetFullPathNameW", "MultiByteToWideChar", "ReadFile", "WideCharToMultiByte"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
-// Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
+// No function that runs code that did not come from a file, such as VirtualProtect and MapViewOfFile.
 const running = [...always, ...memory, "CloseHandle", "CreateFileW", "MultiByteToWideChar", "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
   "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
 const ours = [...running, ...managed, ...args, ...files, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFinalPathNameByHandleW",
-  // as de replaceText, com que types format e types check --fix gravam
+  // those of replaceText, with which types format and types check --fix write
   "FlushFileBuffers", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity",
-  // as de types run --watch
+  // those of types run --watch
   "CreatePipe", "QueryPerformanceCounter", "QueryPerformanceFrequency"];
 
 const sockets = [...always, ...managed, "CloseHandle", "MultiByteToWideChar", "QueryPerformanceCounter", "QueryPerformanceFrequency", "WaitForSingleObject",
@@ -41,7 +41,7 @@ const waiting = [...sockets, "bind", "getsockname", "listen"];
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
 const phrase = "frase que o programa escreve";
-// Nome, programa, funções que ele importa e opções.
+// Name, program, functions that it imports and options.
 const programs: [string, string, string[], ...string[]][] = [
   ["escrever", main("io.out", `print("${phrase}");`), always],
   ["defeito", `export function main(): void { f(0); }\nfunction f(a: u64): void { const b: u64 = 1 / a; }`, always],
@@ -82,9 +82,9 @@ export function main(): void uses io.out { try { try f(1); } catch (e) { switch 
 
 const version = (JSON.parse(readFileSync(join(root, "version.json"), "utf8")) as { version: string }).version;
 const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
-// Textos que o runtime tem em todo programa, e que não são código.
+// Strings that the runtime has in every program, and that are not code.
 const texts = ["TYPES_FAIL_ALLOC", " index_out_of_bounds", "the system gave no random numbers", phrase];
-// Os números dos primeiros erros, cada um seguido de zero, em programas com catch.
+// The numbers of the first errors, each followed by zero, in programs with catch.
 const numbers = Buffer.from([1, 2, 3, 4].flatMap((n) => [n, 0, 0, 0, 0, 0, 0, 0]));
 const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
 
@@ -105,12 +105,12 @@ function checkPe(name: string, bytes: Buffer, imports: string[], hasVersion = fa
   say("nada fora de uso depois dos cabeçalhos", bytes.subarray(pe.header + 264 + pe.sections.length * 40, 0x400).every((byte) => byte === 0), true);
   let address = 0x1000;
   let offset = 0x400;
-  for (const s of pe.sections) { // sem espaço entre elas, sobreposição nem sobra
+  for (const s of pe.sections) { // with no gap between them, no overlap and nothing left over
     say(`lugar de ${s.name}`, [s.address, s.offset, s.stored % 512, s.stored === 0 || (s.stored >= s.size && s.stored - s.size < 512)], [address, s.stored ? offset : 0, 0, true]);
     address = Math.ceil((s.address + s.size) / 4096) * 4096;
     offset += s.stored;
   }
-  // Depois das seções, os símbolos e os nomes deles: ver walk.ts.
+  // After the sections, the symbols and their names: see walk.ts.
   const symbols = offset + bytes.readUInt32LE(pe.header + 16) * 18;
   say("símbolos depois das seções", bytes.readUInt32LE(pe.header + 12), offset);
   say("tamanho do arquivo", bytes.length, Math.ceil((symbols + bytes.readUInt32LE(symbols)) / 2) * 2);
@@ -127,8 +127,8 @@ function checkPe(name: string, bytes: Buffer, imports: string[], hasVersion = fa
   say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), ["kernel32.dll", ...(imports.includes("BCryptGenRandom") ? ["bcrypt.dll"] : []), ...(imports.includes("SetKernelObjectSecurity") ? ["advapi32.dll"] : []), ...(imports.includes("WSAStartup") ? ["ws2_32.dll"] : [])].toSorted());
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
-  // Cada chamada por .idata chega a uma função, e cada função é chamada. std lê o endereço (48 8b 05) e o entrega a
-  // quem faz a chamada.
+  // Each call through .idata reaches a function, and each function is called. std reads the address (48 8b 05) and hands it to
+  // whoever makes the call.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
   const called: string[] = [];
@@ -137,7 +137,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], hasVersion = fa
       const next = at + form.length + 4;
       if (next > code.length) break;
       const target = text.address + next + code.readInt32LE(next - 4);
-      // Pela segunda forma, o runtime também lê as constantes dele, que vêm depois da tabela de endereços.
+      // In the second form, the runtime also reads its own constants, which come after the address table.
       if (target >= 0x1000 && target < 0x2000 && (!whole || found.has(target))) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
     }
   }
@@ -165,7 +165,7 @@ function checkElf(name: string, bytes: Buffer) {
   say("constantes no código", [...texts, numbers].filter((value) => bytes.subarray(code.offset, code.offset + code.stored).includes(value)), []);
 }
 
-// Só um programa de types run --watch importa todas, sem a segunda lista, e aí os nomes têm de terminar antes das outras constantes do runtime.
+// Only a types run --watch program imports them all, without the second list, and then the names have to end before the other constants of the runtime.
 {
   const names = /"(ExitProcess [^"]+) "/.exec(readFileSync(join(root, "compiler/src/image.ty"), "utf8"))![1]!.split(" ");
   const libraries = ["kernel32.dll", "bcrypt.dll", "advapi32.dll", "ws2_32.dll", "api-ms-win-core-synch-l1-2-0.dll", "kernel32.dll"];
@@ -188,8 +188,8 @@ for (const [name, source, imports, ...options] of programs) {
   }
 }
 
-// Uma constante vai uma vez só para o executável, em quantos lugares for usada, e a mesma
-// compilação dá sempre os mesmos bytes.
+// A constant goes only once into the executable, however many places use it, and the same
+// compilation always gives the same bytes.
 const mark = "uma constante que aparece em muitos lugares";
 const uses = 60;
 const sizeWith = (count: number, target: string) => {
@@ -210,7 +210,7 @@ ${main("io.out", "let sum: u32 = 0; for (let i: usize = 0; i < 90; i++) { sum +=
   return bytes.length;
 };
 for (const target of ["windows-x64", "linux-x64"]) {
-  // O que cresce é só o código de cada uso, uns 215 bytes, e não mais uma cópia dos 2.000 do texto.
+  // What grows is only the code of each use, some 215 bytes, and not one more copy of the 2,000 of the text.
   const growth = (sizeWith(uses, target) - sizeWith(1, target)) / (uses - 1);
   expect(`constante, ${target}: até 400 bytes por uso, e não ${growth}`, growth < 400, true);
 }
@@ -218,7 +218,7 @@ for (const target of ["windows-x64", "linux-x64"]) {
 const itself = readFileSync(join(root, "build/windows-x64/types.exe"));
 checkPe("types.exe", itself, ours, true);
 checkElf("types", readFileSync(join(root, "build/linux-x64/types")));
-// Nome e versão verdadeiros, e um manifesto que não pede permissão especial.
+// Truthful name and version, and a manifest that asks for no special permission.
 function readVersion(bytes: Buffer): { kinds: number[]; info: Buffer; manifest: string; shown: Record<string, string> } {
   const pe = new Pe(bytes);
   const [resources, size] = pe.directory(2);
@@ -251,7 +251,7 @@ expect("types.exe: informações de versão", ofTypes.shown, { FileDescription: 
 expect("types.exe: versão em números", numbersOf(ofTypes.info), [ofTypes.info.length, 0xfeef04bd, major, minor, patch]);
 expect("types.exe: manifesto", /requestedExecutionLevel level="(\w+)" uiAccess="(\w+)"/.exec(ofTypes.manifest)?.slice(1), ["asInvoker", "false"]);
 
-// Um projeto tem o nome e a versão de types.json. Os programas de cima, sem projeto, não têm nada disso.
+// A project has the name and the version of types.json. The programs above, without a project, have none of this.
 for (const [name, number, words] of [["a", "1.2.3", [1, 2, 3]], [`servidor-${"x".repeat(55)}`, "10.20.65536", [10, 20, 0]]] as const) {
   writeFileSync(join(folder, "types.json"), JSON.stringify({ name, version: number, main: "programa.ty", effects: ["io.out"] }));
   writeFileSync(join(folder, "programa.ty"), main("io.out", `print("${phrase}");`));

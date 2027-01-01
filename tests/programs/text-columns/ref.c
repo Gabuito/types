@@ -14,7 +14,7 @@ static size_t characters(const char *text, size_t bytes) {
   return count;
 }
 
-// Escreve em `out` e devolve o tamanho. As palavras de `text` ficam separadas por um espaço só.
+// Writes to `out` and returns the length. The words of `text` are separated by a single space.
 static size_t layout(const char *text, char *out) {
   size_t size = strlen(text), count = 0;
   char *copy = take(size + 1), *to = copy;

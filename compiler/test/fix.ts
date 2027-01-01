@@ -1,7 +1,7 @@
-// `types check --fix`: os casos de fix.txt. Cada um diz o código de saída, os arquivos, como ficam e,
-// depois de "--- ", os erros que restam. Um arquivo sem "depois" não pode ser tocado, e cada caso roda
-// com LF e com CRLF. Depois, os comandos que não aceitam a opção e o arquivo que não pode ser gravado.
-// Uso: node compiler/test/fix.ts [--wine]
+// `types check --fix`: the cases of fix.txt. Each one says the exit code, the files, how they end up and,
+// after "--- ", the errors that remain. A file without "depois" may not be touched, and each case runs
+// with LF and with CRLF. Then, the commands that do not accept the option and the file that cannot be written.
+// Usage: node compiler/test/fix.ts [--wine]
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -49,7 +49,7 @@ for (const [number, text] of cases.entries()) {
     if (again.exit !== exit || again.stdout !== result.stdout) fail(title, `check diz outra coisa depois: ${again.stdout}`);
   }
 }
-// Um dos arquivos só pode ser lido: nenhum muda. O root poderia gravar, então o teste roda como outro.
+// One of the files can only be read: none changes. Root could write, so the test runs as another user.
 if (!windows) {
   const at = join(folder, "read-only");
   const [main, lib] = ["import { a } from \"./lib.ty\";\nexport function main(): void { a() }\n", "export function a(): void { const x: u32 = 1 }\n"];
@@ -64,7 +64,7 @@ if (!windows) {
   if (result.exit !== 2 || result.stdout !== "" || !/cannot write .*lib\.ty\n.*changed no file\n$/.test(result.stderr)) fail("só de leitura", `código ${result.exit ?? result.failure}: ${result.stdout}${result.stderr}`);
   if (readFileSync(join(at, "main.ty"), "utf8") !== main || readFileSync(join(at, "lib.ty"), "utf8") !== lib) fail("só de leitura", "um arquivo mudou");
 }
-// O arquivo é trocado inteiro, com as permissões e o atalho dele. Onde nada pode ser criado, o texto vai por cima.
+// The file is replaced whole, with its permissions and its link. Where nothing can be created, the text is written over it.
 if (!windows && !wine) {
   const at = join(folder, "troca");
   const [start, end] = ["export function main(): void { const x: u32 = 1 }\n", "export function main(): void { const x: u32 = 1; }\n"];
@@ -85,11 +85,11 @@ if (!windows && !wine) {
     rmSync(at, { recursive: true });
   }
 }
-// O disco acaba no meio da gravação: o texto antigo volta.
+// The disk fills up in the middle of the write: the old text comes back.
 if (!windows) {
   const file = join(folder, "full.ty");
   const start = "export function main(): void { const x: u32 = 1 }\n";
-  const text = `${start}//${" ".repeat(1021 - start.length)}\n`; // 1024 bytes, e um ; não cabe mais
+  const text = `${start}//${" ".repeat(1021 - start.length)}\n`; // 1024 bytes, and a ; no longer fits
   writeFileSync(file, text);
   const result = run(["bash", "-c", 'trap "" XFSZ; ulimit -f 1; exec "$0" "$@"', compiler, "check", file, "--fix"], "", { cwd: folder, timeoutMs: 60_000 });
   if (result.exit !== 2 || result.stderr !== `types: cannot write ${file}\n`) fail("disco cheio", `código ${result.exit ?? result.failure}: ${result.stderr}`);

@@ -25,7 +25,7 @@ function add(ref table: (Entry | null)[], word: string): void {
   table[place] = { word, count: 1, next: table[place] };
 }
 
-// Um milhão e meio de palavras, para medir.
+// A million and a half words, to measure.
 function sample(): string {
   const syllables = ["ba", "ce", "di", "fo", "gu", "la", "me", "ni", "po", "ru"];
   const words: string[] = [];
@@ -40,7 +40,7 @@ function sample(): string {
   return words.join(" ");
 }
 
-// 2: a entrada não pôde ser lida
+// 2: the input could not be read
 export function main(): 0 | 2 uses io.in, io.out {
   try {
     let text = try readAll();
@@ -57,7 +57,7 @@ export function main(): 0 | 2 uses io.in, io.out {
         }
       }
     }
-    // da mais frequente para a menos, e na mesma contagem em ordem alfabética
+    // from the most frequent to the least, and alphabetically within the same count
     const lines: string[] = [];
     for (const first of table) {
       let entry = first;

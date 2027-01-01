@@ -1,13 +1,13 @@
-// Chama cada função que std exporta em um programa que não faz mais nada. O compilador só leva ao
-// executável as partes do runtime que o programa usa, e uma que faltasse só apareceria aqui: em um
-// programa maior, outra coisa a traria.
-// Uso: node compiler/test/alone.ts [--wine] [--work PASTA]
+// Calls each function that std exports in a program that does nothing else. The compiler only takes into the
+// executable the parts of the runtime that the program uses, and a missing one would only show up here: in a
+// larger program, something else would bring it in.
+// Usage: node compiler/test/alone.ts [--wine] [--work DIR]
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, root, wine, workFolder } from "./system.ts";
 
-// A chamada, os efeitos e o que o programa responde: "" é terminar sem escrever nada.
+// The call, its effects and what the program answers: "" is to end without writing anything.
 type Call = [call: string, uses: string, answer?: string];
 const misused = "D0008 invalid_argument";
 const failed = "D0009 assertion_failed";

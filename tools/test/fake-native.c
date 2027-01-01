@@ -1,5 +1,5 @@
-// Compilador falso nativo, para testar o caminho do Wine. Correto, exceto se o
-// nome do arquivo contiver "crash". O "programa compilado" é uma cópia dele mesmo.
+// Native fake compiler, to test the Wine path. Correct, unless the
+// file name contains "crash". The "compiled program" is a copy of itself.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -1,7 +1,7 @@
-// Programas com um engano cada, de mistakes.txt, mistakes-std.txt, mistakes-out.txt e mistakes-ts.txt. O programa certo compila e escreve o esperado. O
-// errado tem exatamente um erro, no lugar marcado. Se há correção ou sugestão, aplicá-la, e as que o
-// compilador pedir em seguida, até duas, faz o programa escrever o mesmo que o certo.
-// Uso: node compiler/test/mistakes.ts [--wine] [--right], para conferir só os programas certos
+// Programs with one mistake each, from mistakes.txt, mistakes-std.txt, mistakes-out.txt and mistakes-ts.txt. The right program compiles and writes what is
+// expected. The wrong one has exactly one error, at the marked place. If there is a fix or suggestion, applying it, and those
+// that the compiler asks for next, up to two, makes the program write the same as the right one.
+// Usage: node compiler/test/mistakes.ts [--wine] [--right], to check only the right programs
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -16,8 +16,8 @@ const fail = (title: string, message: string) => {
 };
 const counts: Record<string, number> = { fix: 0, review: 0, none: 0 };
 const codes = new Map<string, number>();
-// Cada forma que uma mensagem manda escrever tem de aparecer, igual, em algum programa certo de mistakes-out.txt.
-// `...` vale por qualquer texto e, em mistakes-ts.txt, `T` por qualquer tipo. A chave é a mensagem com as formas trocadas por ``.
+// Each form that a message tells to write has to appear, equal, in some right program of mistakes-out.txt.
+// `...` stands for any text and, in mistakes-ts.txt, `T` for any type. The key is the message with the forms replaced by ``.
 const shown = new Map<string, { message: string; proved: boolean }>();
 const show = (message: string, right: string, any: boolean) => {
   const advice = message.indexOf("write `");

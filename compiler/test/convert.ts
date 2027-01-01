@@ -1,5 +1,5 @@
-// Passa um programa às formas da 0.3.0: aplica as correções e sugestões das que saíram, uma de cada
-// vez, da última para a primeira, até não restar nenhuma.
+// Brings a program to the forms of 0.3.0: applies the fixes and suggestions of those that left, one at
+// a time, from the last to the first, until none remains.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { applyFix, reportsOf, type Report } from "./system.ts";
@@ -9,10 +9,10 @@ const left = [
   /^`(read|write)(Text|File)` is now in `std\/fs`/,
 ];
 export const hasLeft = (report: Report) => left.some((one) => one.test(report.message));
-// Pedidas depois da troca do erro dos arquivos.
+// Asked for after the change of the file error.
 const follows = (report: Report) => ["T0502", "T0505"].includes(report.code) && report.fix?.insert.includes("FileFailed") === true;
 
-export type Converted = { text: string; rest: Report[] }; // o que nenhuma correção resolve
+export type Converted = { text: string; rest: Report[] }; // what no fix solves
 export function convert(command: string[], file: string, text: string): Converted {
   writeFileSync(file, text);
   for (;;) {
@@ -29,7 +29,7 @@ export function convert(command: string[], file: string, text: string): Converte
     };
     let end = Infinity;
     for (const [at, one] of fixes.map((one) => [placeOf(one), one] as const).sort(([a], [b]) => b - a)) {
-      if (at + one.fix!.remove > end || at === end) continue; // toca a outra: fica para a próxima volta
+      if (at + one.fix!.remove > end || at === end) continue; // touches the other one: left for the next round
       source = applyFix(source, one.fix!, file);
       end = at;
     }
@@ -37,7 +37,7 @@ export function convert(command: string[], file: string, text: string): Converte
   }
 }
 
-// O contrário, para sortear programas com as formas antigas: a cada vez, uma parte dos lugares muda.
+// The opposite, to draw programs with the old forms: each time, a part of the places changes.
 export function toOld(text: string, chance: () => boolean): string {
   const lines = text.replace(/(: |<|\| )f64\b(?!\()/g, (all, before: string) => (chance() ? `${before}number` : all)).split("\n");
   for (const [i, line] of lines.entries()) {
@@ -46,7 +46,7 @@ export function toOld(text: string, chance: () => boolean): string {
     const each = /^( *)for \(const (\w+) of ([\w.]+)\) \{$/.exec(line);
     if (!each || !chance()) continue;
     const end = lines.indexOf(`${each[1]}}`, i);
-    // Dentro da função, essas palavras não fariam o mesmo.
+    // Inside the function, these words would not do the same.
     if (end < 0 || lines.slice(i, end).some((one) => /\b(break|continue|return|throw|try)\b/.test(one))) continue;
     lines[i] = `${each[1]}${each[3]}.forEach((${each[2]}) => {`;
     lines[end] = `${each[1]}});`;

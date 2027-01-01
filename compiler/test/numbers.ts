@@ -1,6 +1,6 @@
-// Compara com o Node o texto de f64 e a leitura de números: valores sorteados pelos bits, casos
-// limite, textos longos, meios exatos entre dois f64, toFixed e inteiros.
-// Uso: node compiler/test/numbers.ts [--seed N] [--count MILHARES] [--wine]
+// Compares with Node the text of f64 and the reading of numbers: values drawn by their bits, limit
+// cases, long texts, exact midpoints between two f64, toFixed and integers.
+// Usage: node compiler/test/numbers.ts [--seed N] [--count THOUSANDS] [--wine]
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ function build(name: string, source: string): string {
   return binary;
 }
 
-// Cada linha tem uma letra, que diz o tipo, e o texto.
+// Each line has a letter, which says the type, and the text.
 const types = { d: "f64", a: "i8", b: "i16", c: "i32", l: "i64", A: "u8", B: "u16", C: "u32", L: "u64", S: "usize" };
 const program = build("numbers", `
 export function main(): 0 | 1 uses io.in, io.out {
@@ -53,7 +53,7 @@ export function main(): 0 | 1 uses io.in, io.out {
 
 let state = BigInt(options.seed) * 0x9e3779b97f4a7c15n & 0xffffffffffffffffn || 1n;
 let [high, low] = [Number(state >> 32n) >>> 0, Number(state & 0xffffffffn) >>> 0];
-function random32(): number { // xorshift128 com metade do estado fixa na largada
+function random32(): number { // xorshift128 with half of the state fixed at the start
   let t = high ^ (high << 11);
   t = (t ^ (t >>> 8)) >>> 0;
   high = low;
@@ -81,14 +81,14 @@ function check(lines: string[], wanted: string[]) {
   }
 }
 const same = (x: number) => (Object.is(x, -0) ? `0 ${bitsOf(x)}` : `${x} ${bitsOf(x)}`);
-// O que Types aceita como f64; o resto precisa dar null.
+// What Types accepts as f64; the rest has to give null.
 function read(text: string): string {
   if (!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(text)) return "null";
   const x = Number(text);
   return Number.isFinite(x) ? same(x) : "null";
 }
 
-// ---------------------------------------------------------------- casos limite
+// ---------------------------------------------------------------- limit cases
 
 const edges = [0, -0, 1, -1, 0.1, 0.3, 0.1 + 0.2, 1 / 3, 5e-324, 2.2250738585072014e-308, 2.225073858507201e-308,
   1.7976931348623157e308, 1e21, 1e20, 999999999999999900000, 1e-6, 1e-7, 123456789012345680000, 1.5e300, 4.35, 9007199254740993, 2 ** 53, 2 ** 63, 2 ** 64, 1e22, 1e23,
@@ -128,7 +128,7 @@ check(fixed.map(([n, x]) => `F${n} ${x}`), fixed.map(([n, x]) => x.toFixed(n)));
 
 // ---------------------------------------------------------------- sorteio
 
-// O ponto exato entre um f64 e o próximo, em decimal, e os vizinhos dele.
+// The exact point between an f64 and the next one, in decimal, and its neighbours.
 function halfWay(x: number): string[] {
   const bits = bitsOf(x);
   const exponent = Number(bits >> 52n);
@@ -142,7 +142,7 @@ function halfWay(x: number): string[] {
 const texts: string[] = [];
 for (let i = 0; i < 1000; i++) texts.push(...halfWay(fromBits(random(0x7ff00000), random32())));
 for (let i = 0; i < 300; i++) texts.push(...halfWay(fromBits(random(0x00200000), random32())));
-// Com até 19 algarismos, o mais perto possível desse ponto: a leitura rápida precisa saber de que lado está.
+// With up to 19 digits, as close as possible to that point: the fast reading has to know which side it is on.
 for (let i = 0; i < 20_000; i++) {
   const [text] = halfWay(fromBits(random(0x7ff00000), random32()));
   const [digits, power = "0"] = text!.split("e");
@@ -151,14 +151,14 @@ for (let i = 0; i < 20_000; i++) {
   const exponent = Number(power) + Math.max(digits!.length - kept, 0);
   texts.push(`${cut}e${exponent}`, `${cut + 1n}e${exponent}`);
 }
-// Com o valor em volta de cada potência de dois.
+// With the value around each power of two.
 for (let bit = 0n; bit <= 64n; bit++)
   for (let d = -3n; d <= 3n; d++) for (const power of [-292, -100, -23, 0, 1, 23, 55, 56, 200]) if ((1n << bit) + d > 0n) texts.push(`${(1n << bit) + d}e${power}`);
-// Exatamente nesse ponto, com uma potência de dez que cabe inteira na tabela: vence o par.
+// Exactly at that point, with a power of ten that fits whole in the table: the even one wins.
 for (let power = 1; power <= 23; power++) {
   const five = 5n ** BigInt(power);
   for (let i = 0; i < 200; i++) {
-    const odd = ((1n << 53n) + (BigInt(random32()) << 21n) + BigInt(random32() >>> 11)) / five | 1n; // vezes five, tem 54 bits
+    const odd = ((1n << 53n) + (BigInt(random32()) << 21n) + BigInt(random32() >>> 11)) / five | 1n; // times five, has 54 bits
     for (let value = odd; value < 10n ** 19n; value *= 2n) texts.push(`${value}e${power}`);
   }
 }

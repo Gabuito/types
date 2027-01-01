@@ -1,4 +1,4 @@
-// Exercita as funções que falam com o sistema. O primeiro argumento diz o que fazer.
+// Exercises the functions that talk to the system. The first argument says what to do.
 import { FileFailed, readFile, writeFile } from "std/fs";
 function argument(all: ref readonly u8[], n: u64): own u8[] throws OutOfMemory {
   let start: u64 = 0;
@@ -24,7 +24,7 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
     const none: own u8[] = try alloc<u8>(0);
     const size: usize = readArguments(ref none);
     if (size === 0) { print("nenhum"); return 0; }
-    // Um vetor pequeno recebe só o que cabe; um grande não é tocado depois do fim.
+    // A small array only receives what fits; a large one is not touched after the end.
     const few: own u8[] = try alloc<u8>(3);
     const all: own u8[] = try alloc<u8>(size + 1);
     all[size] = 77;
@@ -32,11 +32,11 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
     for (let i: u64 = 0; i < 3 && i < u64(size); i++) { if (few[i] !== all[i]) { return 5; } }
     const mode: u8 = all[0];
     if (mode === 97) { writeOutput(all); return 0; } // a: argumentos
-    if (mode === 101) { // e: as duas saídas, na ordem de cada uma
+    if (mode === 101) { // e: both outputs, in the order of each
       print("um"); writeError("dois\n"); write("três"); writeOutput(none); writeError("\x00quatro"); print("");
       return 104;
     }
-    if (mode === 122) { // z: byte zero no caminho
+    if (mode === 122) { // z: zero byte in the path
       try { print(try readFile("host\0.ty", ref few)); } catch (e) { switch (e.kind) { case "FileFailed": print("leitura"); break; } }
       try { try writeFile("host\0.ty", few, false); } catch (e) { switch (e.kind) { case "FileFailed": print("gravação"); break; } }
       return 0;
@@ -47,7 +47,7 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
       writeOutput(few);
       return 0;
     }
-    if (mode === 119) { writing = true; try writeFile(path, "novo", false); return 0; } // w: grava texto
+    if (mode === 119) { writing = true; try writeFile(path, "novo", false); return 0; } // w: writes text
     const data: own u8[] = try load(path);
     if (mode === 114) { // r: executa
       write("antes ");
@@ -57,7 +57,7 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
     }
     const to: own u8[] = try argument(all, 2);
     writing = true;
-    try writeFile(to, data, mode === 120); // x: copia como executável; c: só copia
+    try writeFile(to, data, mode === 120); // x: copies as an executable; c: only copies
     return 0;
   } catch (e) {
     switch (e.kind) {

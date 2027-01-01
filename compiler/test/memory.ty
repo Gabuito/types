@@ -1,4 +1,4 @@
-// Um caso por nome, para memory.ts.
+// One case per name, for memory.ts.
 import { matchPath, Request, Response, serve, ServerControl, textResponse } from "std/http";
 import { collectMemory, memoryStats } from "std/memory";
 import { listen, NetFailed } from "std/net";
@@ -13,7 +13,7 @@ interface Item {
   values: u32[];
 }
 
-// Muitos objetos pequenos, vivos ao mesmo tempo, e o que sobra de cada vetor que cresceu.
+// Many small objects, alive at the same time, and what is left of each array that grew.
 function build(size: u64): Item | null uses memory.read {
   let first: Item | null = null;
   while (memoryStats().usedBytes < size * MIB) {
@@ -41,7 +41,7 @@ function show(name: string): void uses io.out, memory.read {
   );
 }
 
-// Um pico que ninguém mais usa: com `seen`, uma coleta o viu ainda vivo.
+// A peak that nobody uses any more: with `seen`, a collection saw it still alive.
 function peak(size: u64, seen: boolean): void uses io.out, memory.read, memory.collect {
   const items = build(size);
   if (seen) {
@@ -57,7 +57,7 @@ interface Whole {
   values: u8[];
 }
 
-// 120 vetores de 1 MiB, dois de cada três soltos depois: livres, mas em pedaços menores que a cópia de 40 MiB.
+// 120 arrays of 1 MiB, two out of every three released later: free, but in pieces smaller than the 40 MiB copy.
 function holes(): void uses io.out {
   const whole: Whole = { values: new Array<u8>(40 * usize(MIB)).fill(7) };
   const all: (u8[] | null)[] = [];
@@ -82,9 +82,9 @@ function answer(
     peak(300, false);
   } else if (matchPath("/seen", request.path) !== null) {
     peak(300, true);
-  } else if (matchPath("/cache", request.path) !== null) { // muito que fica vivo
+  } else if (matchPath("/cache", request.path) !== null) { // a lot that stays alive
     cache.push(build(200));
-  } else if (matchPath("/little", request.path) !== null) { // 1 MiB que ninguém guarda
+  } else if (matchPath("/little", request.path) !== null) { // 1 MiB that nobody keeps
     return textResponse(
       200,
       `${new Array<u8>(usize(MIB)).fill(1).length + usize(memoryStats().collections)}`,
@@ -106,7 +106,7 @@ function server(): void
   try serve(listener, {}, (request, control) => answer(request, control, ref cache));
 }
 
-// Junta memória viva até não caber mais.
+// Accumulates live memory until no more fits.
 function hoard(): void uses io.out, memory.read {
   const parts: u64[][] = [];
   while (true) {
@@ -117,7 +117,7 @@ function hoard(): void uses io.out, memory.read {
   }
 }
 
-// Cria muito mais do que cabe, e não guarda nada.
+// Creates much more than what fits, and keeps nothing.
 function churn(): void uses io.out, memory.read {
   let total: u64 = 0;
   let most: u64 = 0;
@@ -129,7 +129,7 @@ function churn(): void uses io.out, memory.read {
   print(`${total} ${most}`);
 }
 
-// A memória de alloc, até faltar: é um erro que o programa trata, e o resto segue.
+// The memory of alloc, until it runs out: it is an error that the program handles, and the rest goes on.
 function manual(): void uses io.out {
   let total: u64 = 0;
   try {
@@ -150,7 +150,7 @@ function more(total: u64): u64 throws OutOfMemory uses io.out {
   return try more(total + 4 * MIB) + u64(part[0]);
 }
 
-// O que os números dizem antes e depois de criar, de coletar e de pedir memória a alloc.
+// What the numbers say before and after creating, collecting and asking alloc for memory.
 function stats(): void throws OutOfMemory uses io.out, memory.read, memory.collect {
   const before = memoryStats();
   const items = build(8);
@@ -186,7 +186,7 @@ function stats(): void throws OutOfMemory uses io.out, memory.read, memory.colle
   print(seen.processBytes >= seen.usedBytes && seen.processBytes < 200 * MIB);
 }
 
-// O que esperar por um pedaço de `wait`, com um pico antes dele.
+// What waiting for a piece of `wait` does, with a peak before it.
 function idle(
   kind: string,
   itself: string,
@@ -223,7 +223,7 @@ function idle(
 }
 
 export function main(): void
-  uses io.in, io.out, io.err, os.args, process.run, time.sleep, net.listen, memory.read, memory.collect { // de todos os casos
+  uses io.in, io.out, io.err, os.args, process.run, time.sleep, net.listen, memory.read, memory.collect { // of all the cases
   const a = args();
   try {
     switch (a[0]) {

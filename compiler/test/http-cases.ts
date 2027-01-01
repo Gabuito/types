@@ -1,10 +1,10 @@
-// Requisições escritas à mão a partir das RFCs 9110 e 9112, em bytes como texto em latin1, e as partes com
-// que http.ts e http/differ.ts as estragam.
+// Requests written by hand from RFCs 9110 and 9112, in bytes as latin1 text, and the parts with
+// which http.ts and http/differ.ts damage them.
 export const HOST = "Host: a\r\n";
 export const get = (line: string, headers = HOST) => `${line}\r\n${headers}\r\n`;
 export const post = (headers: string, body = "") => `POST / HTTP/1.1\r\n${HOST}${headers}\r\n${body}`;
 export const chunked = (body: string) => post("Transfer-Encoding: chunked\r\n", body);
-// O que cada um recebe: 100, 200 ou a recusa. Uma lista vazia é uma requisição que não terminou.
+// What each one receives: 100, 200 or the refusal. An empty list is a request that has not ended.
 export const cases: [string, string, number[]][] = [];
 const add = (name: string, input: string, ...wanted: number[]) => cases.push([name, input, wanted]);
 for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "QUERY", "get", "Get", "head", "options", "connects", "PROPFIND", "G", "GETS", "GE", "M-SEARCH", "!#$%&'*+-.^_`|~", "X".repeat(32)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 200);
@@ -47,7 +47,7 @@ add("sem a linha vazia", `GET / HTTP/1.1\r\n${HOST}`);
 add("metade do CR LF", `GET / HTTP/1.1\r\n${HOST}\r`);
 add("TLS", "\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03\n", 400);
 add("prefácio de HTTP/2", "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 505);
-// tamanho do corpo e contrabando
+// body size and smuggling
 add("Content-Length: 0", post("Content-Length: 0\r\n"), 200);
 add("Content-Length: 3", post("Content-Length: 3\r\n", "abc"), 200);
 add("Content-Length: 003", post("Content-Length: 003\r\n", "abc"), 200);
@@ -94,7 +94,7 @@ add("extensões demais", chunked(`1;${"a".repeat(16384)}\r\nx\r\n0\r\n\r\n`), 43
 add("extensões que somam demais", chunked(`1;${"a".repeat(999)}\r\nx\r\n`.repeat(17)), 431);
 add("campos no fim demais", chunked(`0\r\na: ${"b".repeat(17000)}\r\n\r\n`), 431);
 add("corpo no limite", post(`Content-Length: ${1 << 20}\r\n`, "x".repeat(1 << 20)), 200);
-// conexão, sequência e 100
+// connection, sequence and 100
 export const again = get("GET /2 HTTP/1.1");
 add("duas em sequência", get("GET /1 HTTP/1.1") + again, 200, 200);
 add("com corpo e outra", post("Content-Length: 3\r\n", "abc") + again, 200, 200);
@@ -119,7 +119,7 @@ add("100 em 1.0", `POST / HTTP/1.0\r\n${EXPECT}Content-Length: 1\r\n\r\nx`, 200)
 add("outro Expect", post("Expect: x\r\nContent-Length: 1\r\n", "x"), 200);
 add("Expect e Connection: close", post(`${EXPECT}Connection: close\r\nContent-Length: 1\r\n`, "x") + again, 100, 200);
 
-// ---------------------------------------------------------------- o que sai
+// ---------------------------------------------------------------- what comes out
 
 export const PIECES = ["GET", "POST", "HEAD", "OPTIONS", " ", "/", "*", "?", "%20", "%00", "%", "http://a", " HTTP/1.1", " HTTP/1.0", "\r\n", "\n", "\r", "Host: a\r\n", "Host: b:80\r\n", "Content-Length: 5\r\n", "Content-Length: ", "Transfer-Encoding: chunked\r\n", "Expect: 100-continue\r\n", "Connection: close\r\n", "Connection: keep-alive\r\n", ": ", ":", ";", ",", "0\r\n\r\n", "5\r\nabcde\r\n", "\t", "\0", "\x7f", "\xff", "x", "1", "a: b\r\n", "\"", "[::1]", "#", "+", "-"];
 export const START = cases.map((one) => one[1]).filter((one) => one.length < 600);

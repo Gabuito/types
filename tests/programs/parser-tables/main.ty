@@ -1,17 +1,17 @@
-// Gerador de tabelas LALR(1). Lê uma gramática, constrói os estados do analisador com os símbolos que
-// podem vir depois de cada regra, resolve os conflitos por precedência e analisa frases com a tabela.
+// LALR(1) table generator. Reads a grammar, builds the states of the parser with the symbols that
+// can come after each rule, solves the conflicts by precedence and parses sentences with the table.
 //
-//   %left + -            precedência, da menor para a maior: %left, %right ou %nonassoc
-//   soma -> soma + num | num      a primeira regra é a inicial, e uma alternativa pode ser vazia
-//   > num + num          uma frase para analisar
-//   ---                  começa outra gramática
+//   %left + -            precedence, from the lowest to the highest: %left, %right or %nonassoc
+//   sum -> sum + num | num        the first rule is the start, and an alternative can be empty
+//   > num + num          a sentence to parse
+//   ---                  starts another grammar
 type Side = "none" | "left" | "right" | "never";
 
 type Action =
   | { readonly kind: "shift"; readonly to: usize }
   | { readonly kind: "reduce"; readonly production: usize }
   | { readonly kind: "accept" }
-  | { readonly kind: "refuse" }; // por %nonassoc
+  | { readonly kind: "refuse" }; // by %nonassoc
 
 class BadGrammar extends Error {
   readonly line: usize;
@@ -23,37 +23,37 @@ interface Production {
   readonly right: usize[];
 }
 
-interface Mark { // de um símbolo com precedência
+interface Mark { // of a symbol with precedence
   readonly level: u32;
   readonly side: Side;
 }
 
-// O símbolo 0 é o fim da frase, e a produção 0 leva do símbolo que ninguém escreve ao inicial.
+// Symbol 0 is the end of the sentence, and production 0 leads from the symbol that nobody writes to the start one.
 interface Grammar {
   readonly names: string[];
   readonly places: Map<string, usize>;
   readonly marks: (Mark | null)[];
   readonly productions: Production[];
-  readonly byLeft: usize[][]; // as produções de cada símbolo, nenhuma se ele é terminal
+  readonly byLeft: usize[][]; // the productions of each symbol, none if it is a terminal
   readonly nullable: boolean[];
-  readonly first: u32[][]; // conjuntos de símbolos, um bit para cada
+  readonly first: u32[][]; // sets of symbols, one bit for each
 }
 
 interface Item {
   readonly production: usize;
-  readonly dot: usize; // quantos símbolos já vieram
-  readonly ahead: u32[]; // o que pode vir depois da produção inteira
+  readonly dot: usize; // how many symbols have already come
+  readonly ahead: u32[]; // what can come after the whole production
 }
 
 interface State {
   readonly kernel: Item[];
-  readonly moves: Map<usize, usize>; // para que estado vai com cada símbolo
-  waiting: boolean; // mudou, e os estados seguintes ainda não sabem
+  readonly moves: Map<usize, usize>; // which state each symbol leads to
+  waiting: boolean; // it changed, and the next states do not know yet
 }
 
 interface Table {
   readonly states: usize;
-  readonly actions: Map<usize, Action>[]; // de cada estado, por terminal
+  readonly actions: Map<usize, Action>[]; // of each state, by terminal
   readonly moves: Map<usize, usize>[];
   readonly conflicts: string[];
 }
@@ -77,7 +77,7 @@ function insert(ref set: u32[], symbol: usize): void {
   set[symbol / 32] = set[symbol / 32] | (1 << u32(symbol % 32));
 }
 
-// Devolve se mudou.
+// Returns whether it changed.
 function unite(ref set: u32[], more: readonly u32[]): boolean {
   let changed = false;
   for (let i: usize = 0; i < set.length; i++) {
@@ -104,7 +104,7 @@ function members(set: readonly u32[]): usize[] {
   return found;
 }
 
-// ---------------------------------------------------------------- a gramática
+// ---------------------------------------------------------------- the grammar
 
 function wordsOf(text: string): string[] {
   return text.split(" ").filter((word) => word !== "");
@@ -197,7 +197,7 @@ function isTerminal(grammar: Grammar, symbol: usize): boolean {
   return grammar.byLeft[symbol].length === 0;
 }
 
-// Que símbolos podem ser vazios, e com que terminais cada um pode começar.
+// Which symbols can be empty, and with which terminals each one can start.
 function findFirst(ref grammar: Grammar): void {
   const count = grammar.names.length;
   for (let symbol: usize = 0; symbol < count; symbol++) {
@@ -233,7 +233,7 @@ function canVanish(grammar: Grammar, right: readonly usize[], from: usize): bool
   return true;
 }
 
-// Junta os terminais com que estes símbolos podem começar. Devolve se mudou.
+// Joins the terminals with which these symbols can start. Returns whether it changed.
 function addFirst(ref set: u32[], grammar: Grammar, right: readonly usize[], from: usize): boolean {
   let changed = false;
   for (let i = from; i < right.length; i++) {
@@ -247,9 +247,9 @@ function addFirst(ref set: u32[], grammar: Grammar, right: readonly usize[], fro
   return changed;
 }
 
-// ---------------------------------------------------------------- os estados
+// ---------------------------------------------------------------- the states
 
-// Os não terminais que podem começar aqui, e o que pode vir depois de cada um.
+// The non-terminals that can start here, and what can come after each one.
 function closure(grammar: Grammar, kernel: readonly Item[]): Map<usize, u32[]> {
   const found = new Map<usize, u32[]>();
   const pending: usize[] = [];
@@ -311,7 +311,7 @@ function buildStates(grammar: Grammar): State[] {
   return states;
 }
 
-// Os itens a que cada símbolo leva.
+// The items that each symbol leads to.
 function targetsOf(grammar: Grammar, state: State): Map<usize, Item[]> {
   const targets = new Map<usize, Item[]>();
   for (const item of state.kernel) {
@@ -339,7 +339,7 @@ function addTarget(ref targets: Map<usize, Item[]>, grammar: Grammar, production
   }
 }
 
-// O estado com estes itens, sem contar o que vem depois deles: é o que diferencia LALR de LR.
+// The state with these items, not counting what comes after them: this is what tells LALR from LR.
 function stateFor(ref states: State[], ref known: Map<string, usize>, ref queue: usize[], items: readonly Item[]): usize {
   const name = items.map((item) => `${item.production}.${item.dot}`).sort().join(" ");
   const place = known.get(name);
@@ -354,7 +354,7 @@ function stateFor(ref states: State[], ref known: Map<string, usize>, ref queue:
   return created;
 }
 
-// Devolve se o estado passou a esperar algum símbolo a mais.
+// Returns whether the state came to expect some additional symbol.
 function learn(ref state: State, items: readonly Item[]): boolean {
   let changed = false;
   for (const mine of state.kernel) {
@@ -383,8 +383,8 @@ function describe(grammar: Grammar, action: Action): string {
   }
 }
 
-// Escolhe entre empilhar e reduzir pela precedência, que é a do último terminal da produção.
-// null se ela não decide.
+// Chooses between shifting and reducing by precedence, which is that of the last terminal of the production.
+// null if it does not decide.
 function choose(grammar: Grammar, current: Action, token: usize, reduce: Action, production: usize): Action | null {
   if (current.kind !== "shift") {
     return null;
@@ -447,7 +447,7 @@ function buildTable(grammar: Grammar): Table {
   return { states: states.length, actions, moves: states.map((state) => state.moves), conflicts };
 }
 
-// ---------------------------------------------------------------- análise
+// ---------------------------------------------------------------- parsing
 
 function branch(name: string, children: Tree[]): Tree {
   return {
@@ -532,9 +532,9 @@ function report(lines: readonly string[], firstLine: usize): void throws BadGram
   }
 }
 
-// ---------------------------------------------------------------- para medir
+// ---------------------------------------------------------------- to measure
 
-// Uma linguagem com muitos níveis de operadores e muitos tipos de comando.
+// A language with many levels of operators and many kinds of statement.
 function sample(levels: usize): string[] {
   const lines = ["programa -> comandos", "comandos -> comandos comando |", "comando -> id = e0 ; | { comandos } | se ( e0 ) comando senão comando"];
   for (let i: usize = 0; i < levels; i++) {
@@ -567,7 +567,7 @@ function measure(): void throws BadGrammar uses io.out {
   }
 }
 
-// 1: gramática inválida; 2: a entrada não pôde ser lida
+// 1: invalid grammar; 2: the input could not be read
 export function main(): 0 | 1 | 2 uses io.in, io.out {
   try {
     const text = try readAll();

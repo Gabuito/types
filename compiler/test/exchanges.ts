@@ -1,10 +1,10 @@
-// `[A, B] = [B, A]` sorteada entre variáveis, campos e elementos, que podem ter dois nomes, contra a
-// mesma linha em JavaScript, onde um `struct` é copiado à mão ao ser lido. O modelo da regra (norma do
-// Types-4, seção 5) diz qual troca é recusada, e em que lugar: o compilador tem que recusar as mesmas, e
-// as aceitas têm que deixar tudo como o JavaScript deixa.
-// Uso: node compiler/test/exchanges.ts [--seed N] [--count N] [--wine] [--rule NOME]
-// --rule tira uma parte da regra do modelo (sem-caminho, sem-ref, sem-readonly, sem-uniao, sem-limite,
-// sem-generico), para provar que o teste acha a diferença: aí ele tem que falhar.
+// `[A, B] = [B, A]` drawn among variables, fields and elements, which can have two names, against the
+// same line in JavaScript, where a `struct` is copied by hand when it is read. The model of the rule
+// (Types-4 specification, section 5) says which swap is refused, and in which place: the compiler has to
+// refuse the same ones, and the accepted ones have to leave everything as JavaScript does.
+// Usage: node compiler/test/exchanges.ts [--seed N] [--count N] [--wine] [--rule NAME]
+// --rule removes a part of the rule from the model (sem-caminho, sem-ref, sem-readonly, sem-uniao, sem-limite,
+// sem-generico), to prove that the test finds the difference: then it has to fail.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,10 +26,10 @@ function random(below: number): number {
 }
 const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 
-// n número; V vetor de números; W vetor de V; P e Q interfaces, com campos de mesmo nome; L vetor de P.
-// rV, rW e rL são os mesmos vetores vistos como readonly; rP e rQ, as mesmas interfaces; rM, um vetor readonly de rP. U é P | Q. X é um T extends { i } e Y é um
-// T extends { next }. E é um T sem limite, aqui um número, e G é T[], que pode ser o mesmo vetor que um V.
-// S é um struct { i: n; at: K }, K é [n; 3], Z é S[], D é um struct { s: S; m: S }, e F é ref n[].
+// n number; V array of numbers; W array of V; P and Q interfaces, with fields of the same name; L array of P.
+// rV, rW and rL are the same arrays seen as readonly; rP and rQ, the same interfaces; rM, a readonly array of rP. U is P | Q. X is a T extends { i } and Y is a
+// T extends { next }. E is a T without a constraint, here a number, and G is T[], which can be the same array as a V.
+// S is a struct { i: n; at: K }, K is [n; 3], Z is S[], D is a struct { s: S; m: S }, and F is ref n[].
 const FIELDS: Record<string, Record<string, string>> = {
   P: { i: "n", next: "P", other: "P", items: "V", of: "Q", s: "S" },
   Q: { i: "n", next: "P", items: "V", grid: "W", s: "S" },
@@ -67,14 +67,14 @@ function meets(x: string, y: string): boolean {
   return x.startsWith("element ") && y.startsWith("element ") && (x.endsWith("*") || y.endsWith("*"));
 }
 
-// O que se lê para achar o lugar, o que a gravação dele muda e as formas que ele usa.
+// What is read to find the place, what writing to it changes and the forms it uses.
 interface Place { text: string; reads: string[]; write: string[]; used: string[] }
 function place(want: string, depth: number, write: boolean): Place {
   const all: (() => Place)[] = Object.keys(VARIABLES).filter((x) => VARIABLES[x] === want).map((x) => () => ({ text: x, reads: [], write: [`var ${x}`], used: [want] }));
   if (depth > 0) {
-    // Passar por um lugar é lê-lo.
+    // Passing through a place is reading it.
     const base = (type: string): Place => {
-      const b = place(type, depth - 1, write && INLINE.has(type)); // o que está dentro por valor muda com quem o guarda
+      const b = place(type, depth - 1, write && INLINE.has(type)); // what is inside by value changes with whoever holds it
       return { text: type === "P" || type === "rP" ? `${b.text}!` : b.text, reads: [...b.reads, ...(without("sem-caminho") && INLINE.has(type) ? [] : b.write)], write: [], used: [...b.used, type] };
     };
     for (const type in FIELDS) for (const name in FIELDS[type]) {
@@ -167,13 +167,13 @@ function program(list: Exchange[]): { source: string; lines: number[] } {
     source += `${line(one)}\n${LAST}\n}\n`;
     calls.push(`  { const o = newWorld(${one.seed}); const x = o.${one.xs.toLowerCase()}s[roll(ref o, 2)]; const y = o.${one.ys.toLowerCase()}s[roll(ref o, 2)]; const e = roll(ref o, 3); const ea = pickV(ref o); const f: own usize[] = try alloc<usize>(3); f[0] = roll(ref o, 3); f[1] = roll(ref o, 3); f[2] = roll(ref o, 3); const eo: usize[] = [0]; t${n}(ref o, ref x, ref y, e, ref ea, ref f, ref eo); put(ref o, eo[0]); put(ref o, f[0]); put(ref o, f[1]); put(ref o, f[2]); free(f); print(o.hash); }\n`);
   }
-  // Uma função grande demais não ajuda: 20 chamadas em cada.
+  // A function that is too large does not help: 20 calls in each.
   for (let n = 0; n < calls.length; n += 20) source += `function go${n}(): void throws OutOfMemory uses io.out {\n${calls.slice(n, n + 20).join("")}}\n`;
   source += `export function main(): void uses io.out {\n  try {\n${calls.map((_, n) => (n % 20 === 0 ? `  try go${n}();\n` : "")).join("")}  } catch (e) { switch (e.kind) { case "OutOfMemory": print("memória"); break; } }\n}\n`;
   return { source, lines };
 }
 
-// O mesmo mundo em JavaScript, com os sorteios na mesma ordem.
+// The same world in JavaScript, with the random draws in the same order.
 const WORLD = `
   let state = seed;
   const roll = (n) => (state = (state * 48271 + 11) % 2147483647) % n;
@@ -262,7 +262,7 @@ function checkRefused(list: Exchange[], name: string): void {
 }
 
 for (let n = 0; n < accepted.length; n += 100) runAccepted(accepted.slice(n, n + 100), `run${n}`);
-// O compilador mostra no máximo 100 erros.
+// The compiler shows at most 100 errors.
 for (let n = 0; n < refused.length; n += 100) checkRefused(refused.slice(n, n + 100), `check${n}`);
 console.log(`semente ${options.seed}: ${accepted.length} trocas aceitas, ${refused.length} recusadas, ${failures} falhas; ${JSON.stringify(forms)}`);
 process.exitCode = failures === 0 ? 0 : 1;

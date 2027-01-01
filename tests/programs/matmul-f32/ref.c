@@ -10,7 +10,7 @@ static void fill_inputs(float *a, float *b, size_t n) {
     }
 }
 
-// Linha por linha de b, que é a ordem em que ela está na memória.
+// Row by row of b, which is the order in which it is in memory.
 static void multiply(const float *restrict a, const float *restrict b, float *restrict c, size_t n) {
   for (size_t i = 0; i < n; i++)
     for (size_t k = 0; k < n; k++) {
@@ -19,7 +19,7 @@ static void multiply(const float *restrict a, const float *restrict b, float *re
     }
 }
 
-// Mostra os 32 bits do valor, para comparar até o último.
+// Shows the 32 bits of the value, to compare down to the last one.
 static void show(float value) {
   uint32_t bits;
   memcpy(&bits, &value, sizeof bits);

@@ -1,7 +1,7 @@
-// Cada método predefinido, em um programa em que só ele precisa da biblioteca: com ".", com "?."
-// sobre um valor que existe e com "?." sobre null, que não avalia os argumentos. A lista de
-// métodos vem do compilador, e um método sem caso aqui reprova.
-// Uso: node compiler/test/methods.ts [--wine] [--compiler ARQUIVO] [--work PASTA]
+// Each predefined method, in a program where only it needs the library: with ".", with "?."
+// on a value that exists and with "?." on null, which does not evaluate the arguments. The list of
+// methods comes from the compiler, and a method without a case here fails the test.
+// Usage: node compiler/test/methods.ts [--wine] [--compiler FILE] [--work DIR]
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -15,7 +15,7 @@ const LIST = ["u32[]", "[3, 1, 2]"] as const;
 const TEXTS = ["string[]", '["b", "a"]'] as const;
 const MAP = ["Map<string, u32>", 'new Map<string, u32>()'] as const;
 const SET = ["Set<u32>", "new Set<u32>()"] as const;
-// receptor, chamada, como mostrar o resultado r, saída; sem mostrar, o método não devolve nada
+// receiver, call, how to show the result r, output; without showing, the method returns nothing
 const SHOW = "print(r);";
 const EACH = "for (const x of r) { print(x); }";
 const cases: [string, readonly [string, string], string, string | null, string][] = [
@@ -67,10 +67,10 @@ const cases: [string, readonly [string, string], string, string | null, string][
   ["values", SET, "values()", "print(r.length);", "0"],
 ];
 
-// Os nomes entre duas palavras da lista do compilador, com elas.
+// The names between two words of the compiler's list, with them.
 const words = /const WORDS: string =\s+"([^"]*)"/.exec(readFileSync(join(root, "compiler/src/defs.ty"), "utf8"))![1]!.split(" ");
 const between = (first: string, last: string) => words.slice(words.indexOf(first), words.indexOf(last) + 1);
-const others = ["size", "add", "forEach"]; // size é um campo; add é também uma instrução de x64; forEach saiu na 0.3.0
+const others = ["size", "add", "forEach"]; // size is a field; add is also an x64 instruction; forEach left in 0.3.0
 const known = [...between("slice", "toFixed"), ...between("map", "values").filter((name) => !others.includes(name)), "add"];
 const missing = known.filter((name) => !cases.some((one) => one[0] === name));
 const folder = workFolder("methods");
@@ -80,7 +80,7 @@ if (missing.length) console.log(`sem caso: ${missing.join(", ")}`);
 
 for (const [name, [type, value], call, show, output] of cases) {
   const size = type.startsWith("Map") || type.startsWith("Set") ? "size" : "length";
-  // note escreve quando é avaliada
+  // note writes when it is evaluated
   const note = `function note(n: usize): usize uses io.out { print("arg"); return n; }\n`;
   const args = call.includes("note(") ? "arg\n" : "";
   const plain = show === null
@@ -90,7 +90,7 @@ for (const [name, [type, value], call, show, output] of cases) {
   const v = get0();\n  ${show === null
     ? `v?.${call};\n  if (v !== null) { print(v.${size}); } else { print("null"); }`
     : `const r = v?.${call};\n  if (r !== null) { ${show.replace("r ?? 9", "r")} } else { print("null"); }`}\n}\n`;
-  const empty = show !== null && /\?\?/.test(show); // o resultado já pode ser null
+  const empty = show !== null && /\?\?/.test(show); // the result can already be null
   for (const [what, source, expected] of [
     [".", `${note}export function main(): void uses io.out {\n  ${plain}\n}\n`, args + output],
     ["?.", chain(value), args + (empty && output === "9" ? "null" : output)],

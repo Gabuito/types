@@ -1,13 +1,13 @@
-// `types check --fix` em programas certos, estragados ao acaso com enganos que têm correção: sem `;`,
-// sem `try` ou com um a mais, sem parte da assinatura, sem uma conversão, `==`, um `default` a mais, sem `ref`.
-//   1. Se o que fica compila, dá o mesmo resultado que o original. Só com um engano, que por si foi recusado.
-//      Se o engano o fez outra conta, dá o mesmo que esse texto na última versão publicada.
-//   2. Nada some: do que estava escrito, só saem `try`, `ref`, um `default` e o que ele tem.
-//   3. Não aparece nenhum erro de sintaxe, e os outros erros são menos do que eram.
-//   4. O arquivo só muda se algum erro sumiu.
-//   5. Um segundo erro na mesma instrução não faz `--fix` trazer um que ele esconde: sem o segundo, os que
-//      ficam já estavam lá.
-// Uso: node compiler/test/repairs.ts [--seed N] [--count N] [--compiler ARQUIVO] [--keep PASTA]
+// `types check --fix` in right programs, damaged at random with mistakes that have a fix: without `;`,
+// without `try` or with an extra one, without part of the signature, without a conversion, `==`, an extra `default`, without `ref`.
+//   1. If what it ends up as compiles, it gives the same result as the original. Only with a mistake refused by itself.
+//      If the mistake made it another computation, it gives the same as that text in the last published version.
+//   2. Nothing vanishes: of what was written, only `try`, `ref`, a `default` and what it has leave.
+//   3. No syntax error appears, and the other errors are fewer than they were.
+//   4. The file only changes if some error vanished.
+//   5. A second error in the same statement does not make `--fix` bring one that it hides: without the second, those
+//      that stay were already there.
+// Usage: node compiler/test/repairs.ts [--seed N] [--count N] [--compiler FILE] [--keep DIR]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -45,10 +45,10 @@ const old = join(folder, "published");
 mkdirSync(old);
 const published = rebuild(REFERENCE, old).before;
 
-// ------------------------------------------------------------------ programas
+// ------------------------------------------------------------------ programs
 
 const sources: string[] = [];
-const exhausting = new Set<string>(); // os que pedem de propósito mais memória do que há, e terminam com 105
+const exhausting = new Set<string>(); // those that ask on purpose for more memory than there is, and end with 105
 for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt"]) {
   for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) {
     const source = text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, "");
@@ -63,11 +63,11 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
   if (made.status !== 0) throw new Error(`${name}.ts falhou: ${made.stdout}`);
   for (const file of readdirSync(at)) if (file.endsWith(".ty")) sources.push(readFileSync(join(at, file), "latin1"));
 }
-// Contas entre tamanhos diferentes, em que a conversão no lugar errado muda o resultado.
+// Arithmetic between different sizes, in which the conversion in the wrong place changes the result.
 for (let i = 0; i < 400; i++) {
   const names = ["a", "b", "c"];
   const small = pick(["u8", "u16", "i8", "i16"]), wide = pick(small[0] === "u" ? ["u32", "u64", "i32"] : ["i32", "i64"]);
-  const field = pick(["x", "add", "same", "big"]); // também o nome de uma função, e de uma genérica
+  const field = pick(["x", "add", "same", "big"]); // also the name of a function, and of a generic one
   const leaf = (): string => pick([...names, `p.${field}`, "l[1]", "o?.[0]!", `(a > b ? p : q).${field}`, "same(a)", "(b)"]);
   const narrow = (depth: number): string => (depth === 0 || below(3) === 0 ? leaf() : `(${narrow(depth - 1)} ${pick(["+", "-", "*", "|", "&", "^"])} ${narrow(depth - 1)})`);
   const whole = (depth: number): string => {
@@ -90,7 +90,7 @@ function run(a: ${small}, b: ${small}, c: ${small}, p: P, q: P, l: ${small}[], o
 export function main(): void uses io.out { try { try run(${value()}, ${value()}, ${value()}, { ${field}: ${value()} }, { ${field}: ${value()} }, [1, ${value()}], [${value()}], ${below(4)}, ${below(4)}); } catch (e) { switch (e.kind) { case "Overflow": print("não cabe"); break; } } }
 `);
 }
-// Contas em mais de uma linha e blocos no fim do arquivo: sem o operador ou sem a chave, o que resta ainda parece um programa.
+// Arithmetic on several lines and blocks at the end of the file: without the operator or the brace, it still looks like a program.
 for (let i = 0; i < 400; i++) {
   const value = () => pick(["a", "next()", "x.f()", "twice(a)", "try odd(a)", "l.push(a)", "3", "g()", "(a)", "-a"]);
   const long = () => `${pick(["a", "next()", "x.f()", "twice(a)", "l.length"])}\n    ${pick(["+", "*", "-"])} ${value()}`;
@@ -142,34 +142,34 @@ const slips: [RegExp, (text: string, found: RegExpMatchArray) => string][] = [
   [/\bref (?=\w+: )/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
   [/(?<![.\w])[a-z]\w*(?=[,)])/g, (text, { index }) => `${text.slice(0, index)}ref ${text.slice(index)}`],
   [/\bswitch \([^{]*\{/g, (text, found) => { const end = close(text, found.index! + found[0].length - 1); return `${text.slice(0, end)} default: ${pick(["break;", "{ }", "{ break; }"])} ${text.slice(end)}`; }],
-  // Um nome antes de `(`, a `{` de um bloco solto ou de `default` e o `.` junto de uma quebra de linha.
+  // A name before `(`, the `{` of a loose block or of `default` and the `.` next to a line break.
   [/(?<![.\w]|function |new )(?!(?:if|for|while|switch|catch|checked|return|test)\b)[a-z]\w*(?=\()/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
   [/(?<=\n\s*|default: )\{(?=\s)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
-  // Os operadores de comparação de outra linguagem.
+  // The comparison operators of another language.
   [/===|!==/g, (text, { index }) => text.slice(0, index! + 2) + text.slice(index! + 3)],
-  // Uma barra a mais esconde o resto da linha.
+  // An extra slash hides the rest of the line.
   [/ \/(?= )/g, (text, { index }) => `${text.slice(0, index)} //${text.slice(index! + 2)}`],
   [/(?<=\n\s*)\.(?=\w)|\.(?=\n\s*\w)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
 ];
-// Um erro a mais em uma função que declara os seus: quem a chama pode não ter um `case` para ele.
+// One more error in a function that declares its own: whoever calls it may have no `case` for it.
 const throwMore = (text: string): string => {
   const found = [...text.matchAll(/^(?:export )?function \w+[^\n]*\) ?:[^\n]* throws [^\n]*\{/gm)];
   if (!found.length) return text;
   const at = ((one) => one.index + one[0].length)(pick(found));
   return `${text.slice(0, at)} if (zero_ === 1) { throw new More_(); } ${text.slice(at)}class More_ extends Error {}\nconst zero_: u32 = 0;\n`;
 };
-// Um nome que não existe em uma instrução que chama algo que lança.
+// A name that does not exist in a statement that calls something that throws.
 const hide = (text: string): { text: string; was: string } | null => {
   const found = [...text.matchAll(/^(?!.*["`]).*\btry (?!\{).*$/gm)].flatMap((line) => [...line[0].matchAll(/(?<=[-+*(,=] ?)(\d+|[a-z]\w*)(?=[;),]| [-+*])/g)].map((one) => [line.index + one.index, one[0]] as const));
   if (!found.length) return null;
   const [at, was] = pick(found);
   return { text: `${text.slice(0, at)}missing_${text.slice(at + was.length)}`, was };
 };
-// Sem os parênteses, uma conta ao lado de outro operador pode ser outra: `a * u64(b + c)` vira `a * b + c`. O conserto
-// responde pelo que está escrito, e o que ele escreve é comparado com o mesmo texto na última versão publicada.
+// Without the parentheses, an operation beside another operator can be another one: `a * u64(b + c)` becomes `a * b + c`. The
+// repair answers for what is written, and what it writes is compared with the same text in the last published version.
 const regrouped = new Set<string>();
 const ORDER = [["?"], ["??"], ["||"], ["&&"], ["|"], ["^"], ["&"], ["===", "!=="], ["<", ">", "<=", ">="], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]];
-const order = (sign: string | undefined) => ORDER.findIndex((level) => level.includes(sign ?? "")); // -1: não é de uma conta
+const order = (sign: string | undefined) => ORDER.findIndex((level) => level.includes(sign ?? "")); // -1: does not belong to an operation
 function regroups(before: string, inside: string, after: string): boolean {
   let flat = inside;
   for (let last = ""; last !== flat;) [last, flat] = [flat, flat.replace(/\([^()]*\)|\[[^[\]]*\]/g, "_")];
@@ -182,7 +182,7 @@ for (const [before, inside, after, answer] of [
   ["a * 31 + ", "b ^ c", ");", true], ["a - ", "b + c", ";", true], ["", "b + c", " * d", true], ["-", "b + c", ";", true], ["", "c ? a : b", " + d", true],
   ["a + ", "b * c", ";", false], ["", "b * c", " + d", false], ["a = ", "b ^ c", ";", false], ["f(", "b ^ c", ")", false], ["a * ", "(b ^ c)", ";", false], ["c ? ", "a + b", " : d", false], ["a += ", "b ^ c", ";", false],
 ] as [string, string, string, boolean][]) if (regroups(before, inside, after) !== answer) throw new Error(`regroups errou: ${before}${inside}${after}`);
-// Tira os nomes de tipo de uma conversão, com ou sem os parênteses. É o engano com mais formas.
+// Removes the type names of a conversion, with or without the parentheses. It is the mistake with the most forms.
 const unconvert = (text: string, found: RegExpMatchArray) => {
   const open = found.index! + found[0].length - 1;
   const end = close(text, open);
@@ -192,18 +192,18 @@ const unconvert = (text: string, found: RegExpMatchArray) => {
   if (isBare && regroups(text.slice(0, found.index), inside, text.slice(end + 1))) regrouped.add(now);
   return now;
 };
-// Tira as conversões dos dois lados de uma conta: ninguém sabe se faltam nos lados ou no resultado.
+// Removes the conversions of both sides of an operation: nobody knows whether they are missing on the sides or on the result.
 const both = /\b([iu](?:16|32|64))\(([^()]*(?:\([^()]*\))?[^()]*)\) (\*|\+|-|<<|>>|,) \1\((\w+)\)/g;
 const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
 const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0, found.index)}${found[2]} ${found[3]} ${found[4]}${text.slice(found.index! + found[0].length)}`;
-// `a.slice(0, end)` sem o fim é a lista toda: o consertado faz o que está escrito, e não o que o original fazia.
+// `a.slice(0, end)` without the end is the whole list: the repaired one does what is written, and not what the original did.
 const losesEnd = (before: string, after: string) => /\.slice\(0, $/.test(before) && after.startsWith(")");
-const endless = new Set<string>(); // os que perderam esse fim: só eles podem bater no teto de memória
-// Tira um elemento qualquer, até operadores e chaves: nem todos têm correção, e a que houver não pode mudar o resultado.
+const endless = new Set<string>(); // those that lost that end: only they can hit the memory ceiling
+// Removes any element, even operators and braces: not all have a fix, and the one that exists cannot change the result.
 const drop = (text: string): string => {
   const found = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*|\w+(?:\.\d\w*)?|[-+*/%&|^<>=!?.]+|\S/g)].filter(([word]) => !/^["`]|^\/\//.test(word));
   const [word, at] = ((one) => [one[0], one.index] as const)(pick(found));
-  // Um operador que some junto de uma quebra de linha deixa duas instruções que parecem inteiras.
+  // An operator that vanishes together with a line break leaves two statements that look whole.
   const now = text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
   if (losesEnd(text.slice(0, at), text.slice(at + word.length))) regrouped.add(now), endless.add(now);
   return now;
@@ -216,7 +216,7 @@ const spoil = (text: string): string => {
   return found.length ? change(text, pick(found)) : text;
 };
 
-// ------------------------------------------------------------------ conferência
+// ------------------------------------------------------------------ checking
 
 const tokens = (text: string) => text.match(/"(?:\\.|[^"\\\n])*"|\w+|\s+|[^]/g)!.filter((word) => !/^\s/.test(word));
 const loose = new Set(["try", "ref", "default", ":", "break", ";", "{", "}"]);
@@ -230,8 +230,8 @@ function missing(before: string, after: string): string | null {
   }
   return null;
 }
-// A primeira palavra que a correção perdeu. Só na linha em que a mensagem mandou escrever `[...a]`, `a.slice(0)` ou `a.slice(0, )` pode
-// virar `[...a]`, com o mesmo `a`: os dois contam como uma palavra só, para que ele não seja achado em outro lugar.
+// The first word that the fix lost. Only on the line where the message told to write `[...a]` can `a.slice(0)` or `a.slice(0, )`
+// become `[...a]`, with the same `a`: both count as a single word, so that it is not found in another place.
 function lostWord(before: string, after: string, told: string): string | null {
   const lost = missing(before, after);
   const at = new Set([...told.matchAll(/\.ty:(\d+):\d+: T0305 \w+: for a new array with the same elements/g)].map((m) => Number(m[1])));
@@ -240,7 +240,7 @@ function lostWord(before: string, after: string, told: string): string | null {
   const asked = before.split("\n").map((line, i) => at.has(i + 1) ? line.replace(/(?<![\w.])(\w+(?:\.\w+)*)\.slice\(0(?:,\s*)?\)/, "[...$1]") : line);
   return missing(whole(asked.join("\n")), whole(after));
 }
-{ // a própria conferência: a troca pedida passa, e perder ou trocar o que se copia, ou trocar em outra linha, não
+{ // the check itself: the requested replacement passes; losing or changing what is copied, or replacing elsewhere, does not
   const told = (line: number) => `x.ty:${line}:9: T0305 type_mismatch: for a new array with the same elements, write \`[...a]\``;
   const rest = ", c);\ng(a.b, d);\n";
   const cases: [string, number, boolean][] = [
@@ -251,21 +251,21 @@ function lostWord(before: string, after: string, told: string): string | null {
     if ((lostWord(before, after, told(line)) === null) !== wanted) throw new Error(`a conferência errou com a mensagem na linha ${line}: ${after}`);
   }
 }
-// O original acaba com D0004 em uma conversão, e o engano foi tirar essa mesma conversão: no programa estragado ela não
-// existe, nem o defeito dela. O consertado vai adiante e acaba bem ou com um defeito da linguagem, e o que saiu até ali é igual.
+// The original ends with D0004 in a conversion, and the mistake was to remove that conversion: in the damaged program it does
+// not exist, nor does its defect. The repaired one goes on and ends well or with a language defect, and the output so far is equal.
 function isUnmade(base: string, before: string, wanted: Outcome, got: Outcome): boolean {
   const [, line, column] = /^defect D0004 conversion_out_of_range at .*:(\d+):(\d+)\n/m.exec(wanted.stderr) ?? [];
   if (line === undefined || wanted.exit !== 101 || !got.stdout.startsWith(wanted.stdout)) return false;
   const isDefined = got.exit === 0 || got.exit === 101 && /^defect D\d{4} \w+ at /m.test(got.stderr);
-  if (!isDefined) return false; // uma queda, um sinal ou outro código
+  if (!isDefined) return false; // a crash, a signal or another exit code
   const at = base.split("\n").slice(0, Number(line) - 1).reduce((sum, one) => sum + one.length + 1, 0) + Number(column) - 1;
   const conversion = /^(?:[iu](?:8|16|32|64)|usize)\(/.exec(base.slice(at))?.[0];
   if (conversion === undefined) return false;
-  let same = 0; // o que os dois textos têm de igual no começo
+  let same = 0; // what the two texts have in common at the start
   while (same < before.length && base[same] === before[same]) same++;
   return same >= at && same < at + conversion.length;
 }
-{ // a própria conferência: outra conversão, outro defeito, outro engano ou outra saída continuam reprovando
+{ // the check itself: another conversion, another defect, another mistake or another output still fail the test
   const base = "const a = u8(x) === y;\nconst b = u16(z);\n";
   const ends = (code: string, place: string, stdout = "1\n"): Outcome => ({ exit: 101, stdout, stderr: `defect ${code} at /w/run.ty:${place}\n` });
   const [out, fine]: Outcome[] = [ends("D0004 conversion_out_of_range", "1:11"), { exit: 0, stdout: "1\n2\n", stderr: "" }];
@@ -293,7 +293,7 @@ function fail(number: number, detail: string, before: string, after: string): vo
 }
 const lines = (text: string) => text.replace(/(\.ty:\d+):\d+/g, "$1").replace(/count=\d+/g, ""); // as colunas mudam
 const original = new Map<string, Outcome | null>();
-// Um programa que se chama sem fim, com uma lista nova a cada vez, para neste teto e não esgota a máquina.
+// A program that calls itself without end, with a new list each time, stops at this ceiling and does not exhaust the machine.
 const MOST_KB = 2 * 1024 * 1024;
 const isFull = (one: Outcome) => one.exit === 105 || one.exit === "SIGKILL";
 const behaviour = async (text: string, worker: number, limit?: number, by = compiler): Promise<Outcome | null> => {
@@ -305,8 +305,8 @@ const behaviour = async (text: string, worker: number, limit?: number, by = comp
   const result = await start(["/bin/sh", "-c", `ulimit -v ${MOST_KB}; exec "$0"`, program], limit);
   return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
 };
-// Um programa consertado que só esgotou o tempo, com os outros rodando ao lado, roda de novo sozinho, no fim, com
-// mais tempo. Uma resposta errada nunca se repete, e mais de SLOW_LIMIT deles é uma lentidão que não se esconde.
+// A repaired program that only ran out of time, with the others running beside it, runs again alone, at the end, with
+// more time. A wrong answer is never repeated, and more than SLOW_LIMIT of them is a slowness that is not hidden.
 const SLOW_LIMIT = 5;
 const slow: { number: number; before: string; after: string; wanted: Outcome; told: string }[] = [];
 function compare(number: number, before: string, after: string, wanted: Outcome, got: Outcome, told: string): void {
@@ -335,7 +335,7 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   if (now.length >= then.length || syntax(now) > syntax(then)) return fail(number, `eram ${first.stderr}\nsão ${outcome.stderr}`, before, after);
   if (outcome.exit !== 0) return void counts["em parte"]++;
   counts.consertados++;
-  if (!isAlone) return; // um segundo engano pode ser aceito sem erro, e aí o programa já é outro
+  if (!isAlone) return; // a second mistake can be accepted without an error, and then the program is already another one
   if (regrouped.has(before)) {
     counts["outra conta"]++;
     const [there, here] = [await behaviour(after, worker, undefined, published), await behaviour(after, worker)];
@@ -351,7 +351,7 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   counts.comparados++;
   if (!original.has(base)) original.set(base, await behaviour(base, worker));
   let wanted = original.get(base);
-  if (wanted?.exit === "SIGTERM") original.set(base, wanted = await behaviour(base, worker, 60_000)); // com mais tempo, porque há outros ao lado
+  if (wanted?.exit === "SIGTERM") original.set(base, wanted = await behaviour(base, worker, 60_000)); // with more time, because there are others beside it
   if (!wanted) {
     counts["já com outro erro antes"]++;
     return;
@@ -360,7 +360,7 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
-  // Só o de um caso que termina com 105 de propósito pode terminar com 105, e igual. Nos outros, é o teto.
+  // Only that of a case that ends with 105 on purpose can end with 105, and equal. In the others, it is the ceiling.
   if ((isFull(got) || isFull(wanted)) && !(exhausting.has(base) && got.exit === 105 && wanted.exit === 105)) {
     counts["no teto de memória"]++;
     return fail(number, `bateu no teto de memória; o original saiu com ${wanted.exit}`, before, after);
@@ -374,7 +374,7 @@ async function testHidden(number: number, worker: number, before: string): Promi
   const file = join(folder, `case-${worker}.ty`);
   writeFileSync(file, before, "latin1");
   const known = messagesOf(await start([compiler, "check", file]));
-  if (known.length === 0 || known.some((one) => one < "T0200" || one.startsWith("T0204"))) return; // a sintaxe esconde outros
+  if (known.length === 0 || known.some((one) => one < "T0200" || one.startsWith("T0204"))) return; // the syntax hides others
   writeFileSync(file, hidden.text, "latin1");
   const outcome = await start([compiler, "check", file, "--fix"]);
   const after = readFileSync(file, "latin1");
@@ -383,13 +383,13 @@ async function testHidden(number: number, worker: number, before: string): Promi
   writeFileSync(file, after.replace("missing_", hidden.was), "latin1");
   const last = await start([compiler, "check", file]);
   const now = messagesOf(last);
-  // Só os de erros lançados: um efeito a mais em quem chama tem correção, e o resto pode estar calado
-  // porque depende de uma variável da instrução errada.
+  // Only those of thrown errors: one more effect in the caller has a fix, and the rest may be silent
+  // because it depends on a variable of the wrong statement.
   const isFresh = (one: string) => one.startsWith("T050") && !known.includes(one);
   const fresh = now.find(isFresh);
   if (fresh === undefined) return;
-  // O nome escondido pode ser o da própria função corrigida: o texto que o compilador leu não a cita ali.
-  // Então os erros novos têm de estar na instrução com esse nome ou na declaração que mudou.
+  // The hidden name can be that of the fixed function itself: the text that the compiler read does not cite it there.
+  // So the new errors have to be in the statement with that name or in the declaration that changed.
   const header = (text: string) => new RegExp(`^(?:export )?function ${hidden.was}\\b[^\\n]*?\\{`, "m").exec(text);
   const [old, changed] = [header(hidden.text), header(after)];
   const lineAt = (at: number) => after.slice(0, at).split("\n").length;
@@ -402,9 +402,9 @@ async function testHidden(number: number, worker: number, before: string): Promi
     counts["cita a função corrigida"]++;
     return;
   }
-  // Um erro à vista também pode esconder outros. Se eles aparecem, com o mesmo texto e na mesma linha, ao consertar
-  // o programa sem o segundo erro, não era este que os escondia. É uma rodada de cada vez, porque `--fix` corrigiria
-  // também os que aparecem.
+  // A visible error can also hide others. If they appear, with the same text and on the same line, when the program is
+  // repaired without the second error, that one was not what hid them. It is one round at a time, because `--fix` would
+  // also fix those that appear.
   const placed = (one: Outcome) => one.stderr.split("\n").flatMap((line) => /:(\d+):\d+: (T\d{4}) \w+: (.*)/.exec(line)?.slice(1).join(" ") ?? []);
   const left = new Set(placed(last).filter((one) => isFresh(one.slice(one.indexOf(" ") + 1).replace(/line \d+/g, "line"))));
   let text = before;
@@ -428,12 +428,12 @@ const plans = Array.from({ length: Number(options.count) }, () => {
   for (let n = slipsHere; n > 0; n--) before = spoil(before);
   return { base, before, isAlone: slipsHere === 1 };
 });
-{ // da semente 16492116: o consertado dá o que está escrito, e não o que o original dava
+{ // from seed 16492116: the repaired one gives what is written, and not what the original gave
   const base = readFileSync(join(root, "tests/programs/binary-heap/main.ty"), "latin1");
   const before = base.replace("sum * 31 + u64(event.time ^ event.id)", "sum * 31 + event.time ^ event.id");
   regrouped.add(before);
   await test(-1, 0, { base, before, isAlone: true });
-  // da semente 13496998: sem o fim, a função se chama com a lista toda, até acabar a memória
+  // from seed 13496998: without the end, the function calls itself with the whole list, until memory runs out
   const sorting = readFileSync(join(root, "tests/programs/merge-sort/main.ty"), "latin1");
   const cut = sorting.replace("values.slice(0, middle)", "values.slice(0, )");
   if (!losesEnd("  const left = sorted(values.slice(0, ", "));") || losesEnd("sorted(values.slice(", "));")) throw new Error("losesEnd errou");

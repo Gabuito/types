@@ -1,8 +1,8 @@
-// Programas sorteados com tarefas, `region`, `Shared`, `copy`, `own` e erros, com coletas no meio. Um modelo das regras
-// diz quais linhas o compilador tem de aceitar e recusar, e o que cada programa aceito escreve. A compilação de depuração
-// ainda acusa, em cada coleta, a referência que sai da sua área.
-// Uso: node compiler/test/areas.ts [--seed N] [--count PROGRAMAS] [--every QUANTOS POR ARQUIVO] [--keep] [--wine]
-// [--compiler ARQUIVO]
+// Random programs with tasks, `region`, `Shared`, `copy`, `own` and errors, with collections in between. A model of the
+// rules says which lines the compiler has to accept and refuse, and what each accepted program writes. The debug build
+// also reports, at each collection, a reference that leaves its area.
+// Usage: node compiler/test/areas.ts [--seed N] [--count PROGRAMS] [--every HOW MANY PER FILE] [--keep] [--wine]
+// [--compiler FILE]
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
@@ -23,23 +23,23 @@ const rnd = (n: number): number => {
 };
 const pick = <T>(list: T[]): T => list[rnd(list.length)]!;
 
-// ---------------------------------------------------------------- o que os programas têm
+// ---------------------------------------------------------------- what the programs have
 
 interface Item { id: number; o: Item | null; r: Item | null; s: number | null; h: Item | null }
 // "mutex" is a Mutex of an object, and "cells" and "cellh" are of a text and of a Shared, each with its value now.
 type Kind = "obj" | "view" | "text" | "shared" | "own" | "mutex" | "cells" | "cellh";
 type Value = Item | number | null;
 interface Name { text: string; kind: Kind; value: Value; place: Place; changes: boolean; gone: boolean }
-// Uma tarefa, uma region, o corpo de um scope ou a função inteira.
+// A task, a region, the body of a scope or the whole function.
 interface Place {
   kind: "main" | "scope" | "spawn" | "region" | "lock";
   outer: Place | null;
   names: Name[];
-  at: number; // a linha que o abre, que depende do que há dentro: o que ele pode lançar
+  at: number; // the line that opens it, which depends on what is inside: what it can throw
   open: (place: Place) => string;
   close: (place: Place) => string[];
-  canFail: boolean; // lança ThreadFailed
-  canMiss: boolean; // e OutOfMemory
+  canFail: boolean; // throws ThreadFailed
+  canMiss: boolean; // and OutOfMemory
 }
 
 const types: Record<Kind, string> = { obj: "Item | null", view: "readonly Item | null", text: "string | null", shared: "Shared<Item> | null", own: "own u8[]", mutex: "Mutex<Item>", cells: "Mutex<string>", cellh: "Mutex<Shared<Item>>" };
@@ -114,7 +114,7 @@ const orOne = (value: Value, kind: Kind): Value => value ?? (kind === "text" || 
 
 // ---------------------------------------------------------------- as regras
 
-// Os literais entre esta variável e quem a usa.
+// The literals between this variable and whoever uses it.
 function borders(name: Name, place: Place): string[] {
   const found: string[] = [];
   for (let one: Place | null = place; one !== null && one !== name.place; one = one.outer) if (one.kind === "spawn" || one.kind === "region" || one.kind === "lock") found.push(one.kind);
@@ -123,12 +123,12 @@ function borders(name: Name, place: Place): string[] {
 function canRead(name: Name, place: Place, copied = false): boolean {
   if (name.gone) return false;
   const between = borders(name, place);
-  if (name.kind === "own") return name.place === place; // nenhum literal o vê, fora a tarefa que fica com ele
+  if (name.kind === "own") return name.place === place; // no literal sees it, except the task that keeps it
   if (between.length === 0) return true;
   if (between.includes("spawn") && name.changes) return false;
   return (name.kind !== "obj" && name.kind !== "view") || (copied && !between.includes("spawn"));
 }
-// Uma tarefa fica com o que é de quem a abriu, no corpo do mesmo scope.
+// A task keeps what belongs to whoever opened it, in the body of the same scope.
 const canTake = (name: Name, place: Place) => !name.gone && place.kind === "spawn" && name.place === place.outer;
 // Who has a Mutex, or is called by who has one, cannot wait.
 const isHeld = (place: Place | null): boolean => place !== null && (place.kind === "lock" || isHeld(place.outer));
@@ -136,7 +136,7 @@ const isHeld = (place: Place | null): boolean => place !== null && (place.kind =
 const isAlone = (name: Name, place: Place) => !name.gone && !borders(name, place).includes("spawn");
 const canChange = (name: Name, place: Place) => !name.gone && borders(name, place).length === 0;
 
-// ---------------------------------------------------------------- os programas
+// ---------------------------------------------------------------- the programs
 
 interface Program { lines: string[]; sum: number; refused: { lines: string[]; at: number; waits: boolean } | null; uses: Record<string, number> }
 
@@ -149,13 +149,13 @@ function program(number: number): Program {
   const say = (line: string, what: string) => { lines.push(line); uses[what] = (uses[what] ?? 0) + 1; };
   const all = (): Name[] => { const found: Name[] = []; for (let one: Place | null = place; one; one = one.outer) found.push(...one.names); return found; };
   const some = (kind: Kind, ...others: Kind[]): Name | null => {
-    // O nome do que uma tarefa pegou é, dentro dela, o que é dela.
+    // The name of what a task took is, inside it, what belongs to it.
     const left = all().filter((one, _, names) => !one.gone || !names.some((other) => other.text === one.text && !other.gone));
     const found = left.filter((one) => (one.kind === kind || others.includes(one.kind)) && (!one.gone || rnd(12) === 0));
     const here = found.filter((one) => one.place === place);
     return found.length === 0 ? null : here.length > 0 && rnd(3) > 0 ? pick(here) : pick(found);
   };
-  // Uma linha que o compilador tem de recusar, no fim do que já há: fica uma por programa, qualquer uma delas.
+  // A line that the compiler has to refuse, at the end of what is already there: one stays per program, any of them.
   const refuse = (line: string, waits = false) => {
     if (rnd(++tried) !== 0) return;
     const all = [...lines, line];
@@ -175,7 +175,7 @@ function program(number: number): Program {
     place.names.push(name);
     return name;
   };
-  // Declara se as regras deixam, e se não deixam guarda a linha recusada.
+  // Declares it if the rules allow, and if they do not, keeps the refused line.
   const attempt = (isRight: boolean, kind: Kind, code: string, value: () => Value, what: string) => {
     if (isRight) declare(kind, code, value(), what);
     else refuse(`const v0: ${types[kind]} = ${code};`);
@@ -184,7 +184,7 @@ function program(number: number): Program {
 
   const fill = (size: number, depth: number) => {
     for (let i = 0; i < size; i++) step(depth);
-    // O que sobra conta.
+    // What is left over counts.
     for (const one of place.names) {
       if (one.gone || rnd(3) === 0) continue;
       if (one.kind === "obj" || one.kind === "view") { say(`add(total, sumOf(${one.text}, 4));`, "sum"); sum += sumOf(item(one), 4); }
@@ -203,7 +203,7 @@ function program(number: number): Program {
     const x = a?.text, c = rnd(30);
     if (c < 3) { const id = 1 + rnd(50000); declare("obj", `maybe(${id})`, { id, o: null, r: null, s: null, h: null }, "new"); }
     else if (c === 3) { const n = 1 + rnd(99999); declare("text", `textOf(${n})`, n, "text"); }
-    else if (c < 8) { // um campo muda
+    else if (c < 8) { // a field changes
       const at = c === 7 && v ? v : a;
       const [field, from] = pick<[keyof Item, Name | null]>([["o", b], ["s", s], ["h", h], ["r", v], ["r", a], ["o", v]]);
       if (!at || !from) return;
@@ -213,10 +213,10 @@ function program(number: number): Program {
         const held = item(at);
         if (held) (held as unknown as Record<string, Value>)[field] = from.value;
       } else refuse(line);
-    } else if (c < 11) { // um campo é lido
+    } else if (c < 11) { // a field is read
       const from = v && rnd(2) ? v : a;
       if (!from) return;
-      if (a && rnd(4) === 0) { // dois campos de uma vez
+      if (a && rnd(4) === 0) { // two fields at once
         const [one, two] = [`v${++names}`, `v${++names}`];
         const line = `const { o: ${one}, s: ${two} } = orNew(${a.text});`;
         if (!canRead(a, place)) return refuse(line);
@@ -233,7 +233,7 @@ function program(number: number): Program {
     } else if (c === 11) {
       const from = v && rnd(2) ? v : a;
       if (from) attempt(canRead(from, place, true), "obj", `copy ${from.text}`, () => copyOf(item(from)), "copy");
-    } else if (c === 12 && rnd(3) === 0) { // só esta referência segura a área
+    } else if (c === 12 && rnd(3) === 0) { // only this reference holds the area
       const id = 1 + rnd(50000), none = { o: null, r: null, s: null, h: null };
       declare("view", `viewOf(${id})`, { ...none, id, o: { ...none, id: id + 1 }, s: id }, "view");
     } else if (c === 12) { if (h) attempt(canRead(h, place), "view", `read(${h.text})`, () => h.value, "read"); }
@@ -247,12 +247,12 @@ function program(number: number): Program {
       const line = `add(total, u64(${o.text}.length));`;
       if (canRead(o, place) || canTake(o, place)) { say(line, "use"); sum += o.value as number; if (o.place !== place) { taken(o); } } else refuse(line);
     } else if (c === 16) say("collectMemory();", "collect");
-    else if (c === 17) { // uma variável, muitas vezes de fora, muda
+    else if (c === 17) { // a variable, often from outside, changes
       const to = pick([...all().filter((one) => one.changes), null]);
       const other = to && pick([...all().filter((one) => one.changes && one.kind === to.kind && one !== to), null]);
       const from = other ?? (to && some(to.kind));
       if (!to || !from || from === to) return;
-      if (from.changes && !(from.text + to.text).includes("q")) { // as duas trocam
+      if (from.changes && !(from.text + to.text).includes("q")) { // both change
         const line = `[${to.text}, ${from.text}] = [${from.text}, ${to.text}];`;
         if (!canChange(to, place) || !canChange(from, place) || !canRead(to, place) || !canRead(from, place)) return refuse(line);
         say(line, "exchange");
@@ -285,7 +285,7 @@ function program(number: number): Program {
       else inRegion(depth);
     }
   };
-  // O que a tarefa pegou é dela até o fim, e de ninguém mais.
+  // What the task took belongs to it until the end, and to nobody else.
   const taken = (one: Name) => { one.gone = true; place.names.push({ ...one, place, gone: false }); };
 
   const enter = (kind: Place["kind"], open: Place["open"], close: Place["close"]) => {
@@ -302,7 +302,7 @@ function program(number: number): Program {
     return inner;
   };
   const rest = (from: Place) => `${from.canFail ? ' case "ThreadFailed": throw e;' : ""}${from.canMiss ? ' case "OutOfMemory": throw e;' : ""}`;
-  // O erro que sai de outra área leva um texto e um Shared.
+  // The error that leaves another area carries a string and a Shared.
   const lose = () => {
     const [s, h] = [some("text"), some("shared")];
     const [text, shared] = [s && canRead(s, place) ? s : null, h && canRead(h, place) ? h : null];
@@ -316,7 +316,7 @@ function program(number: number): Program {
   const caught = (number: number, from: Place) => `} catch (e) { switch (e.kind) { case "Lost": s${number} = e.s; h${number} = e.h; break;${rest(from)} } }`;
 
   const inScope = (depth: number) => {
-    if (rnd(4) === 0) { // uma tarefa lança, e quem está fora do scope recebe
+    if (rnd(4) === 0) { // a task throws, and whoever is outside the scope receives it
       const number = ++calls;
       lines.push(`let s${number}: string | null = null; let h${number}: Shared<Item> | null = null;`, "try {");
       const end = (from: Place) => [`}); ${caught(number, from)}`];
@@ -326,7 +326,7 @@ function program(number: number): Program {
       fill(1 + rnd(5), depth + 1);
       const thrown = lose();
       leave("});");
-      // Quem espera por ela, também em outro scope, não passa dali, nem com um catch em volta.
+      // Whoever waits for it, in another scope too, does not get past that point, not even with a catch around it.
       const after = `add(total, ${1 + rnd(1000)});`;
       const way = rnd(6);
       if (way === 1) lines.push(`z${number}.join();`, after);
@@ -355,7 +355,7 @@ function program(number: number): Program {
       const hidden = pick([...place.outer!.names.filter((one) => one.kind === "own"), null]);
       if (hidden) { say(`{ const ${hidden.text}: u64 = 9; add(total, ${hidden.text}); }`, "hide"); sum += 9; }
       const twice = some("obj");
-      if (twice && canRead(twice, place) && rnd(4) === 0) { // duas cópias do mesmo, e ele muda entre elas
+      if (twice && canRead(twice, place) && rnd(4) === 0) { // two copies of the same thing, and it changes between them
         const x = twice.text;
         refuse(`return { id: 6, o: copy ${x}, r: ${x}, s: null, h: null };`);
         const o = copyOf(item(twice));
@@ -475,7 +475,7 @@ async function batch(first: number, size: number): Promise<void> {
   for (const one of made) for (const [what, times] of Object.entries(one.uses)) seen[what] = (seen[what] ?? 0) + times;
   const here = join(folder, String(first));
   mkdirSync(here);
-  // As recusadas vão juntas. O compilador mostra cem erros, e aqui há um por função.
+  // The refused ones go together. The compiler shows a hundred errors, and here there is one per function.
   // A wait with a lock held is only looked for in a file without other errors, so those go in files of their own.
   const refusals = made.flatMap((one) => (one.refused ? [one.refused] : []));
   const files = [false, true].flatMap((waits) => { const rejected = refusals.filter((one) => one.waits === waits); return Array.from({ length: Math.ceil(rejected.length / 90) }, (_, i) => {

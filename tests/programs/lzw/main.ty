@@ -1,6 +1,6 @@
-// Compressão LZW. O dicionário leva de um código e do byte seguinte ao código dos dois juntos, e
-// recomeça quando chega ao limite. Quem descomprime refaz o mesmo dicionário só com os códigos.
-const FIRST: u32 = 256; // os códigos menores são os próprios bytes
+// LZW compression. The dictionary leads from a code and the next byte to the code of the two together, and
+// starts again when it reaches the limit. Decompressing rebuilds the same dictionary from the codes alone.
+const FIRST: u32 = 256; // the smaller codes are the bytes themselves
 const LIMIT: u32 = 65536;
 
 function compress(text: string): u32[] {
@@ -31,7 +31,7 @@ function compress(text: string): u32[] {
   return codes;
 }
 
-// null se um código não pode estar ali
+// null if a code cannot be there
 function expand(codes: readonly u32[], bytes: readonly string[]): string | null {
   const parts: string[] = [];
   let known = [...bytes];
@@ -41,13 +41,13 @@ function expand(codes: readonly u32[], bytes: readonly string[]): string | null 
     if (usize(code) < known.length) {
       part = known[code];
     } else if (usize(code) === known.length && before !== "") {
-      part = before + before.slice(0, 1); // o que ainda ia entrar no dicionário
+      part = before + before.slice(0, 1); // what was still going to enter the dictionary
     } else {
       return null;
     }
     if (before !== "") {
       if (known.length === usize(LIMIT)) {
-        known = [...bytes]; // aqui o dicionário de compress recomeçou, e este código é um byte
+        known = [...bytes]; // here the dictionary of compress started again, and this code is a byte
       } else {
         known.push(before + part.slice(0, 1));
       }
@@ -58,14 +58,14 @@ function expand(codes: readonly u32[], bytes: readonly string[]): string | null 
   return parts.join("");
 }
 
-// Texto com palavras que se repetem de forma desigual, para medir.
+// Text with words that repeat unevenly, to measure.
 function sample(): string {
   const syllables = ["ba", "ce", "di", "fo", "gu", "la", "me", "ni", "po", "ru"];
   const words: string[] = [];
   let seed: u64 = 1;
   for (let i: u32 = 0; i < 1700000; i++) {
     seed = seed * 48271 % 2147483647;
-    const wide: u64 = seed % 7 === 0 ? 10 : 3; // poucas sílabas na maior parte das palavras
+    const wide: u64 = seed % 7 === 0 ? 10 : 3; // few syllables in most of the words
     const a = syllables[seed / 10 % wide];
     const b = syllables[seed / 100 % wide];
     const c = syllables[seed / 1000 % wide];
@@ -78,7 +78,7 @@ function checksum(codes: readonly u32[]): u64 {
   return codes.reduce((sum, code) => (sum * 31 + u64(code)) % 1000000007, u64(7));
 }
 
-// "#97 256" traz os códigos já prontos
+// "#97 256" brings the codes already made
 function expandText(text: string, bytes: readonly string[]): string {
   const codes: u32[] = [];
   for (const word of text.trim().slice(1).split(" ")) {
@@ -91,7 +91,7 @@ function expandText(text: string, bytes: readonly string[]): string {
   return expand(codes, bytes) ?? "código fora de lugar";
 }
 
-// Um texto para cada byte.
+// One string for each byte.
 function allBytes(): string[] throws OutOfMemory {
   const one: own u8[] = try alloc<u8>(1);
   const bytes: string[] = [];
@@ -102,7 +102,7 @@ function allBytes(): string[] throws OutOfMemory {
   return bytes;
 }
 
-// 1: o texto não voltou igual; 2: a entrada não pôde ser lida; 3: faltou memória
+// 1: the text did not come back equal; 2: the input could not be read; 3: out of memory
 export function main(): 0 | 1 | 2 | 3 uses io.in, io.out {
   try {
     const bytes = try allBytes();

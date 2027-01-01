@@ -1,10 +1,10 @@
-// A mesma chamada, a uma função comum, à mesma função genérica e a ela guardada como uma que recebe mais: o que se empresta com `ref` é conferido do mesmo
-// jeito, e o programa aceito faz o mesmo. Cada programa sorteia o que se passa (variável, parâmetro, elemento,
-// campo, o que uma função guardada usa), o tipo, os outros argumentos, o corpo da função e o lugar da chamada.
-//   1. Todas são aceitas, ou todas são recusadas, com o mesmo primeiro erro, na mesma linha e coluna.
-//   2. Aceitas, todas dão a mesma saída, também com `--debug-alloc`.
-// O nome da função e os tipos dela ficam sozinhos no fim de uma linha, para as colunas serem as mesmas.
-// Uso: node compiler/test/lent.ts [--seed N] [--count N] [--compiler ARQUIVO]
+// The same call, to a common function, to the same generic function and to it stored as one that receives more: what is lent with `ref` is checked in the
+// same way, and the accepted program does the same. Each program draws what is passed (variable, parameter, element,
+// field, what a stored function uses), the type, the other arguments, the body of the function and the place of the call.
+//   1. All are accepted, or all are refused, with the same first error, at the same line and column.
+//   2. When accepted, all give the same output, also with `--debug-alloc`.
+// The name of the function and its types stand alone at the end of a line, so that the columns are the same.
+// Usage: node compiler/test/lent.ts [--seed N] [--count N] [--compiler FILE]
 import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,7 +28,7 @@ const below = (n: number) => {
 };
 const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 
-// O que a função muda, o que ela faz com aquilo e o que se pode escrever no lugar. N é o tipo dos números.
+// What the function changes, what it does with it and what can be written in its place. N is the type of the numbers.
 type Form = "common" | "written" | "deduced" | "kept";
 type Lent = { type: string; change: string; places: string[] };
 const lent: Lent[] = [
@@ -43,15 +43,15 @@ const lent: Lent[] = [
   { type: "N[]", change: "x.push(N(4));", places: ["l", "l", "look", "o.l", "o.in.l", "lists[0]", "keptL", "w"] },
   { type: "O", change: "x.n += N(3);", places: ["o", "o", "objects[0]", "keptO", "s"] },
 ];
-// O tipo que só a genérica recebe como T, e um valor dele que o deduz.
+// The type that only the generic one receives as T, and a value of it from which it is inferred.
 const others: [type: string, value: string][] = [["u8", "u8(1)"], ["f64", "half"], ["string", '"a"'], ["P", "one"], ["N[]", "l2"], ["O", "o2"], ["boolean", "true"]];
 
 function draw(): { text: (generic: Form) => string } {
   const number = pick(["u32", "u32", "u8", "i64", "f64", "f32", "usize"]);
   const first = pick(lent);
   const second = below(3) === 0 ? pick(lent) : null;
-  const grows = below(3) === 0; // a função muda o vetor e o objeto por outro caminho
-  const shares = below(4) === 0; // e lê o vetor que talvez tenha emprestado
+  const grows = below(3) === 0; // the function changes the array and the object by another path
+  const shares = below(4) === 0; // and reads the array that it may have lent
   const [type, value] = pick(others);
   const inList = below(4) === 0;
   const throws = below(4) === 0;
@@ -73,7 +73,7 @@ function draw(): { text: (generic: Form) => string } {
   }
   params.push(`other: ${inList ? "TYPE[]" : "TYPE"}`);
   given.push(inList ? "many" : value);
-  if (below(4) === 0) { // o que diz o tipo pode vir antes
+  if (below(4) === 0) { // what tells the type can come before
     params.unshift(params.pop()!);
     given.unshift(given.pop()!);
   }
@@ -96,7 +96,7 @@ function draw(): { text: (generic: Form) => string } {
     return lines;
   };
   const isHostGeneric = below(6) === 0;
-  const early = below(2) === 0; // a função guardada vem antes ou depois da chamada
+  const early = below(2) === 0; // the stored function comes before or after the call
   const uses = ["const use = (): void => {", "  kept += N(1);", "  keptS.a += N(1);", "  keptW[0] += N(1);", "  keptL.push(N(1));", "  keptO.n += N(1);", "};", "use();"];
   const result = answers ? "N" : "void";
   const text = (generic: Form) => {
@@ -209,7 +209,7 @@ async function test(number: number, text: ReturnType<typeof draw>["text"], worke
       const made = await start([compiler, "build", file, "-o", program]);
       const ran = made.exit === 0 ? await start([program]) : made;
       const watched = await start([compiler, "run", file, "--debug-alloc"]);
-      if (ran.exit !== 0 || watched.exit !== 0) { // todos mortos por um sinal, ou pelo prazo, não são todos iguais
+      if (ran.exit !== 0 || watched.exit !== 0) { // all killed by a signal, or by the timeout, are not all equal
         failures++;
         console.log(`FALHOU ${options.seed}-${number}, ${kind}: saídas ${ran.exit} e ${watched.exit} ${ran.stderr}${watched.stderr}`);
       }
@@ -220,7 +220,7 @@ async function test(number: number, text: ReturnType<typeof draw>["text"], worke
     }
     if (kind === "common") counts[checked.exit === 0 ? "aceitos" : "recusados"]++;
   }
-  // A mensagem para a guardada não diz o nome da função.
+  // The message for the stored one does not say the name of the function.
   const code = (one: string) => one.match(/^T\d{4} \S+/)?.[0] ?? one;
   if (answers[1] === answers[0] && answers[2] === answers[0] && code(answers[3]!) === code(answers[0]!)) return;
   failures++;

@@ -1,8 +1,8 @@
-// Cada otimização precisa estar certa em cada lugar que um programa pode mudar, dentro e fora de laço. Sorteia funções
-// em que as somas, as trocas e as escolhas ficam em variáveis, campos de `struct`, elementos de `[T; N]`, elementos de
-// vetor, campos de objeto, parâmetros `ref`, variáveis que uma função tomou e memória `own`, e roda cada uma com muitos
-// argumentos, com e sem o otimizador. Exige a mesma saída, o mesmo defeito e a mesma lista de quem chamou.
-// Uso: node compiler/test/places.ts [--seed N] [--count N] [--runs N] [--compiler ARQUIVO] [--work PASTA]
+// Each optimization has to be right in each place that a program can change, inside and outside a loop. Draws functions
+// in which the additions, the swaps and the choices are in variables, fields of `struct`, elements of `[T; N]`, elements of
+// an array, fields of an object, `ref` parameters, variables that a function captured and `own` memory, and runs each with many
+// arguments, with and without the optimizer. Demands the same output, the same defect and the same list of callers.
+// Usage: node compiler/test/places.ts [--seed N] [--count N] [--runs N] [--compiler FILE] [--work DIR]
 import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,7 +20,7 @@ const { values: options } = parseArgs({
 });
 const compiler = resolve(options.compiler);
 const folder = workFolder("places");
-const RUNS = Number(options.runs); // de cada programa
+const RUNS = Number(options.runs); // of each program
 
 let state = 0;
 function below(n: number): number { // mulberry32
@@ -34,13 +34,13 @@ const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 
 const types = ["u8", "u16", "u32", "u32", "u64", "usize", "i8", "i32", "i64", "f64", "f32"] as const;
 type Type = (typeof types)[number];
-let type: Type = "u32"; // dos números do programa
+let type: Type = "u32"; // of the numbers of the program
 let real = false;
-let counters: string[] = []; // `usize`, dos laços em volta
+let counters: string[] = []; // `usize`, of the loops around
 let made = 0;
-let left = 0; // quantos passos ainda cabem
+let left = 0; // how many steps still fit
 
-// Onde está o elemento de algo com esse tamanho: quase sempre dentro.
+// Where the element of something with this length is: almost always inside.
 function at(length: number): string {
   if (counters.length === 0 || chance(35)) return String(below(length));
   const name = pick(counters);
@@ -53,8 +53,8 @@ function at(length: number): string {
   return name;
 }
 
-// Cada lugar, com o que ele é. Os vetores do programa começam com 6 elementos.
-const absent = ["maybe!.n", "box.next!.n", "cb!.n", "boxes[k & 1]!.n"]; // às vezes `null`
+// Each place, with what it is. The arrays of the program start with 6 elements.
+const absent = ["maybe!.n", "box.next!.n", "cb!.n", "boxes[k & 1]!.n"]; // sometimes `null`
 const kinds: Record<string, () => string> = {
   local: () => pick(["v", "w"]),
   struct: () => pick(["s.x", "s.x", "s.y", "s.p.u", "s.p.v", "p.u", "p.v"]),
@@ -65,13 +65,13 @@ const kinds: Record<string, () => string> = {
   capture: () => pick(["c", "c", "cs.x", "cs.p.u", `cf[${at(3)}]`]),
   own: () => `o[${at(6)}]`,
 };
-// Estes só são lidos e mudados número a número, então podem ficar em registradores.
+// These are only read and changed number by number, so they can stay in registers.
 const alone = () => pick(["q.u", "q.u", "q.v", "z.x", "z.p.v", "g[0]", "g[2]"]);
 const names = [...Object.keys(kinds), "alone"];
 kinds.alone = alone;
-let near: string[] = []; // o programa volta sempre aos mesmos poucos lugares, que é onde há o que otimizar
+let near: string[] = []; // the program always comes back to the same few places, which is where there is something to optimize
 
-let isShort = false; // o programa só tem contas no limite, cada uma na sua função
+let isShort = false; // the program only has arithmetic at the limit, each operation in its own function
 function place(): string {
   if (isShort) return pick(["v", "v", "w", "q.u", "q.v", "g[0]", "f[k % 5]", "list[1]", "box.n", "rn"]);
   if (near.length > 0 && chance(70)) return pick(near);
@@ -81,7 +81,7 @@ function place(): string {
   return one;
 }
 
-// O que pode ir com `ref`: o que não está em um objeto, em um vetor ou em uma função guardada.
+// What can go with `ref`: what is not in an object, in an array or in a stored function.
 function lent(): string {
   const known = near.filter((one) => /^(v|w|p\.|s\.|f\[|ps\[|rn|rs|rf)/.test(one));
   return known.length > 0 ? pick(known) : pick([kinds.local!, kinds.struct!, kinds.fixed!, () => "rn"])();
@@ -95,7 +95,7 @@ function value(depth = 2): string {
   const roll = below(100);
   if (depth === 0 || roll < 40) return chance(72) ? place() : chance(50) ? pick(["n", "m"]) : chance(50) ? small() : counter();
   if (roll < 62) return wrapped(`${value(depth - 1)} ${pick(["+", "+", "-", "*"])} ${value(depth - 1)}`);
-  if (roll < 68) return `(${value(0)} ${pick(["+", "-", "*"])} ${value(0)})`; // pode passar do limite
+  if (roll < 68) return `(${value(0)} ${pick(["+", "-", "*"])} ${value(0)})`; // can go past the limit
   if (roll < 74) return real ? `(${value(0)} / ${value(0)})` : `(${value(0)} ${pick(["/", "%"])} ${chance(60) ? 1 + below(7) : value(0)})`;
   if (roll < 80) return real ? value(0) : `(${value(0)} ${pick(["&", "|", "^"])} ${value(0)})`;
   if (roll < 84) return real ? value(0) : `(${value(0)} ${pick(["<<", ">>"])} ${chance(60) ? `(${value(0)} & 7)` : below(8)})`;
@@ -111,11 +111,11 @@ function condition(): string {
   return `${value(0)} ${pick(["<", ">", "<=", ">=", "===", "!=="])} ${value(0)}`;
 }
 
-// Uma condição que torna certa a conta seguinte, que então não precisa de conferência, e às vezes não torna.
+// A condition that makes the next operation safe, which then needs no check, and sometimes does not.
 function guarded(): string {
   const [a, b, to] = [place(), place(), place()];
   if (real) return `if (${a} > ${b}) { ${to} = (${a} - ${b}); }`;
-  const spare = chance(25) ? `${b} = ${value(0)}; ` : ""; // o lugar pode mudar entre a condição e a conta
+  const spare = chance(25) ? `${b} = ${value(0)}; ` : ""; // the place can change between the condition and the operation
   return pick([
     () => `if (${a} < ${20 + below(60)}) { ${spare}${to} = (${a} + ${1 + below(40)}); }`,
     () => `if (${a} ${pick([">", ">="])} ${b}) { ${spare}${to} = (${a} - ${b}); }`,
@@ -125,12 +125,12 @@ function guarded(): string {
     () => `if (${b} ${pick(["<", "<="])} ${pick([5, 7, 8])} && ${b} >= 0) { ${spare}${to} = (${a} ${pick(["<<", ">>"])} ${b}); }`,
     () => `if (${b} <= 100 && ${b} >= 0) { ${spare}${to} = ${type}(u8(${b}) >> 1); }`,
     () => `${to} = ${type}(u8(${b} & 63));`,
-    () => `if (m ${pick(["!== 0", "> 0"])}) { ${to} = ${wrapped(`${to} + n ${pick(["/", "%"])} m`)}; }`, // igual em todas as voltas
+    () => `if (m ${pick(["!== 0", "> 0"])}) { ${to} = ${wrapped(`${to} + n ${pick(["/", "%"])} m`)}; }`, // equal in all the rounds
     () => { const list = pick(["list", "o", "rl", "f", "box.list"]); return `if (${b} >= 0 && usize(${b}) < ${list}.length) { ${spare}${to} = ${list}[usize(${b})]; }`; },
   ])();
 }
 
-// Contas bem no limite do que uma condição garante: algumas cabem sempre, e outras passam por um.
+// Arithmetic right at the limit of what a condition guarantees: some always fit, and others go over by one.
 function edge(): string {
   if (real) return step(0, false);
   if (chance(isShort ? 40 : 15)) return crossed();
@@ -145,7 +145,7 @@ function edge(): string {
   return pick([
     () => `if (${a} ${less} ${b}) { ${to} = ${a} + ${by}; }`,
     () => `if (${a} ${less} ${b}) { ${to} = ${b} - ${a} - ${by}; }`,
-    () => `if (${a} ${less} ${b}) { const few = ${narrow}(${a}); print(few + ${by}); }`, // o que se sabe de um tipo não vale para o outro
+    () => `if (${a} ${less} ${b}) { const few = ${narrow}(${a}); print(few + ${by}); }`, // what is known of one type does not hold for the other
     () => `if (${a} ${less} ${b}) { const few = ${narrow}(${b}); print(few - ${by}); }`,
     () => { const limit = most - BigInt(below(100)); return `if (${a} ${less} ${limit}) { ${to} = ${a} + ${most - limit + BigInt(by)}; }`; },
     () => `if (${a} ${less === "<" ? ">" : ">="} ${by}) { ${to} = ${a} - ${by + below(2)}; }`,
@@ -162,8 +162,8 @@ function edge(): string {
   ])();
 }
 
-// Uma comparação depois de uma conversão, perto do limite de um dos dois tipos, e uma conta no tipo de antes: o que ela
-// garante de um não garante do outro, sobretudo entre um tipo com sinal e um sem.
+// A comparison after a conversion, close to the limit of one of the two types, and an operation in the previous type: what it
+// guarantees of one it does not guarantee of the other, above all between a signed type and an unsigned one.
 const whole = ["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64"] as const;
 const widthOf = (one: string) => (one === "usize" ? 64 : Number(one.slice(1)));
 const mostOf = (one: string) => (1n << BigInt(widthOf(one) - (one.startsWith("i") ? 1 : 0))) - 1n;
@@ -180,7 +180,7 @@ function crossed(): string {
   return `if (${test}) { ${sum()} } else { ${sum()} }`;
 }
 
-// O mesmo valor que pode ser `null`, duas vezes: a segunda conferência só sobra se ele pode ter mudado.
+// The same value that can be `null`, twice: the second check only remains if it may have changed.
 function twicePresent(): string {
   const one = pick(absent);
   const object = one.slice(0, one.indexOf("!"));
@@ -188,27 +188,27 @@ function twicePresent(): string {
   return `if (${object} !== null) { ${one} = ${wrapped(`${one} + ${value(0)}`)}; ${change} ${place()} = ${one}; }`;
 }
 
-// A mesma conta duas vezes, com uma mudança no meio: a segunda só pode ser a primeira se nada do que ela lê mudou.
+// The same operation twice, with a change in between: the second can only be the first if nothing that it reads changed.
 function again(): string {
   const text = value(2);
   const change = pick([() => "", () => `${place()} += ${small()};`, () => `bump(${small()});`, () => `touch(ref ${lent()}, ${small()});`, () => "mix(ref box);", () => "far(ref s, 1);", () => `if (${condition()}) { ${place()} = ${value(0)}; }`])();
   return `${place()} = ${text}; ${change} ${place()} = ${wrapped(`${text} + ${place()}`)};`;
 }
 
-// Uma função que muda o que recebeu por `ref` e às vezes termina com um erro: a mudança fica nos dois casos.
+// A function that changes what it received by `ref` and sometimes ends with an error: the change stays in both cases.
 function failing(): string {
   const to = lent();
   return `try { try risky(ref ${to}, ${value(0)}, k); } catch (e) { switch (e.kind) { case "Fail": ${place()} = ${wrapped(`${to} + ${small()}`)}; } }`;
 }
 
-// Uma função guardada recebe um `struct` e muda o lugar de onde ele veio: o que ela recebeu não muda.
+// A stored function receives a `struct` and changes the place it came from: what it received does not change.
 function held(): string {
   const from = pick(["cs", "kept[0]", "kept[k & 1]"]);
   const change = pick([`${from}.x = ${wrapped(`${from}.x + by`)};`, `${from} = kept[1];`, `cs = kept[0]; kept[k & 1].x = by;`]);
   return `{ const change = (one: S, by: ${type}): ${type} => { ${change} return ${wrapped("one.x * 3 + one.p.u")}; }; ${place()} = change(${pick([from, from, "cs", "kept[0]"])}, ${value(0)}); }`;
 }
 
-// Dois elementos que às vezes são o mesmo, e um vetor que muda de lugar quando cresce: ler de novo não pode dar o antigo.
+// Two elements that are sometimes the same, and an array that moves when it grows: reading again cannot give the old one.
 function both(): string {
   const [list, length, part] = pick([["list", 6, ""], ["o", 6, ""], ["rl", 6, ""], ["box.list", 6, ""], ["f", 5, ""], ["rf", 5, ""], ["cf", 3, ""], ["ps", 3, ".u"], ["ss", 3, ".x"], ["s.a", 4, ""]] as const);
   const [one, other] = [at(length), at(length)].map((index) => `${list}[${index}]${part}`);
@@ -217,7 +217,7 @@ function both(): string {
   return `${one} = ${value(0)}; ${change} ${one} = ${wrapped(`${one} + ${small()}`)}; ${place()} = ${wrapped(`${one} * 3 + ${other}`)};`;
 }
 
-// Uma linha de um vetor: o começo dela não muda no laço.
+// A row of an array: its start does not change in the loop.
 function row(): string {
   const list = pick(["list", "o", "rl", "box.list", "f", "rf"]);
   const index = pick([`line + ${counters.at(-1)}`, `${counters.at(-1)} + line`, counters.at(-1)!]);
@@ -239,7 +239,7 @@ function step(depth: number, inLoop: boolean): string {
   if (roll < 24) return `${place()} ${pick(["+=", "+=", "+=", "-=", "*="])} ${chance(60) ? small() : value(0)};`;
   if (roll < 44) { const to = place(); return `${to} = ${wrapped(`${to} ${pick(["+", "*", "-"])} ${value(1)}`)};`; }
   if (roll < 54) return `${place()} = ${value()};`;
-  if (roll < 57) { // ler, mudar e ler de novo: a segunda leitura não pode ser a primeira
+  if (roll < 57) { // read, change and read again: the second read cannot be the first
     const to = place();
     const name = `t${made++}`;
     return `const ${name} = ${to}; ${to} = ${value(1)}; ${place()} = ${wrapped(`${name} * 3 + ${to}`)};`;
@@ -283,7 +283,7 @@ function loop(depth: number): string {
 
 const CASES = 12;
 
-// Cada conta no limite em uma função, e um argumento escolhe qual roda, para que um defeito não esconda os outros.
+// Each operation at the limit in a function, and an argument chooses which one runs, so that a defect does not hide the others.
 function short(): string {
   type = pick(types.filter((one) => !one.startsWith("f")));
   real = false;
@@ -427,16 +427,16 @@ export function main(): 0 | 9 uses io.out, os.args {
 function given(): string[] {
   const bits = type === "usize" ? 64 : Number(type.slice(1));
   const most = real ? 0n : (1n << BigInt(type.startsWith("i") ? bits - 1 : bits)) - 1n;
-  const narrowMost = () => (1n << BigInt(pick([7, 8, 15, 16, 31, 32, 63].filter((one) => 1n << BigInt(one) <= most)))) - BigInt(below(3)); // o fim de um tipo menor
+  const narrowMost = () => (1n << BigInt(pick([7, 8, 15, 16, 31, 32, 63].filter((one) => 1n << BigInt(one) <= most)))) - BigInt(below(3)); // the end of a smaller type
   const number = () => (real ? pick(["0.5", "3.0", "7.25", "-2.0", "1.0"]) : chance(10) ? "0" : isShort && chance(10) ? String(most) : type.startsWith("i") && chance(12) ? String(pick([-1n, -2n, 1n - mostOf(type), -1n - mostOf(type)])) : isShort && bits > 8 && chance(25) ? String(narrowMost()) : chance(isShort ? 40 : 70) ? String(below(12)) : chance(isShort ? 20 : 50) ? String(100 + below(27)) : String(most - BigInt(below(4))));
   const first = number();
-  // às vezes um ao lado do outro
+  // sometimes one beside the other
   const second = real || !isShort || chance(50) ? number() : String([BigInt(first) + BigInt(below(3))].map((one) => (one > most ? most : one))[0]);
   return [first, second, String(pick([0, 1, 2, 3, 3, 4, 5, 6, 7]))];
 }
 
 const finals: Record<string, number> = {};
-const did: Record<string, number> = {}; // em quantos programas o otimizador fez cada coisa
+const did: Record<string, number> = {}; // in how many programs the optimizer did each thing
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");

@@ -12,7 +12,7 @@ static void push(list *to, uint32_t item) {
   to->items[to->count++] = item;
 }
 
-// Endereçamento aberto. O código 0 marca um lugar vazio, pois os do dicionário começam em 256.
+// Open addressing. Code 0 marks an empty place, because those of the dictionary start at 256.
 static uint32_t keys[PLACES], values[PLACES], size;
 
 static uint32_t place_of(uint32_t key) {
@@ -45,7 +45,7 @@ static list compress(const uint8_t *text, size_t length) {
   return codes;
 }
 
-// Cada entrada é um pedaço da própria saída. Devolve o tamanho, ou -1 se um código está fora de lugar.
+// Each entry is a piece of the output itself. Returns the length, or -1 if a code is out of place.
 static int64_t expand(const list *codes, uint8_t **out) {
   static size_t starts[LIMIT], lengths[LIMIT];
   uint32_t known = FIRST;

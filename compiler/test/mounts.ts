@@ -1,8 +1,8 @@
-// Confere no Linux que fileResponse e openInside só devolvem um arquivo que se alcança a partir da pasta, pelas pastas que o
-// contêm: com montagens dentro da pasta, com processos que veem outras montagens ou outra raiz, com nomes que não
-// são comuns, com um arquivo trocado durante a chamada e sem /proc. As montagens são feitas com `unshare`, em um
-// espaço próprio, e não aparecem no resto da máquina.
-// Uso: node compiler/test/mounts.ts [--work PASTA] [--partial]
+// Checks on Linux that fileResponse and openInside only return a file that can be reached from the directory, through the directories
+// that contain it: with mounts inside the directory, with processes that see other mounts or another root, with names that
+// are not common, with a file swapped during the call and without /proc. The mounts are made with `unshare`, in a
+// space of their own, and do not appear in the rest of the machine.
+// Usage: node compiler/test/mounts.ts [--work DIR] [--partial]
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, mkdirSync, openSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +35,7 @@ symlinkSync("../fora/a.txt", join(pages, "sai"));
 symlinkSync(".", join(pages, "aqui"));
 const ask = (where: string, times: number, ...paths: string[]) => written(run([program, where, String(times), ...paths], "", { cwd: folder })).trimEnd().split("\n");
 
-// ---------------------------------------------------------------- atalhos e nomes
+// ---------------------------------------------------------------- links and names
 
 expect("atalhos", ask("pasta", 1, "a.txt", "perto", "inteiro/funda/b.txt", "volta", "sai", "aqui", "aqui/a.txt", "sub", "nada"),
   ["ok dentro 1", "ok fundo 1", "ok fundo 1", "ok dentro 1", "outside 1", "notFile 1", "ok dentro 1", "notFile 1", "notFound 1"]);
@@ -49,21 +49,21 @@ for (const name of ["com espaço", "x (deleted)", "linha\nnova", "aspas'\"", "�
 expect("a raiz", ask("/", 1, join(pages, "a.txt").slice(1), "", "."), ["ok dentro 1", "notFile 1", "notFile 1"]);
 expect("a pasta /proc", ask("/proc", 1, "self/status")[0]!.startsWith("ok Name:"), true);
 
-// Um atalho que leva, por um arquivo aberto, a ele mesmo: está dentro da pasta, mas não há o que ler.
+// A link that leads, through an open file, to itself: it is inside the directory, but there is nothing to read.
 const next = openSync(join(pages, "a.txt"), "r");
 closeSync(next);
 symlinkSync(`/proc/${process.pid}/fd/${next}`, join(pages, "si-mesmo"));
-const itself = openSync(join(pages, "si-mesmo"), 0x220000); // O_PATH e O_NOFOLLOW: o atalho, e não o que ele diz
+const itself = openSync(join(pages, "si-mesmo"), 0x220000); // O_PATH and O_NOFOLLOW: the link, and not what it says
 expect("o atalho aberto", [itself, readlinkSync(`/proc/self/fd/${itself}`)], [next, join(pages, "si-mesmo")]);
 expect("um atalho para ele mesmo", ask("pasta", 3, "si-mesmo"), ["notFile 3"]);
 closeSync(itself);
 
-// Com poucos arquivos abertos ao mesmo tempo permitidos, um que ficasse aberto a cada erro acabaria com eles.
+// With few files allowed open at the same time, one that stayed open at each error would use them up.
 expect("nenhum arquivo fica aberto", written(run(["bash", "-c", 'ulimit -n 16; "$0" pasta 200 sai nada sub aqui a.txt perto', program], "", { cwd: folder })), "outside 200\nnotFound 200\nnotFile 200\nnotFile 200\nok dentro 200\nok fundo 200\n");
 
-// ---------------------------------------------------------------- um arquivo trocado durante a chamada
+// ---------------------------------------------------------------- a file swapped during the call
 
-// Quem publica um arquivo escreve ao lado e troca de nome. Quem lê recebe um dos dois, e nunca um erro.
+// Whoever publishes a file writes beside it and renames. Whoever reads receives one of the two, and never an error.
 const publisher = spawn(process.execPath, ["-e", 'const fs = require("node:fs"); while (!fs.existsSync("fim")) for (let i = 0; i < 100; i++) { fs.writeFileSync("novo", "dentro"); fs.renameSync("novo", "pasta/a.txt"); }'], { cwd: folder });
 const published = ask("pasta", 200_000, "a.txt");
 writeFileSync(join(folder, "fim"), "");
@@ -140,9 +140,9 @@ for (const user of root ? ["administrador", "usuário"] : ["usuário"]) {
   ], ""]);
 }
 
-// ---------------------------------------------------------------- uma pasta que o sistema não deixa abrir
+// ---------------------------------------------------------------- a directory that the system does not allow opening
 
-// O atalho leva, por um arquivo que outro processo já abriu, para dentro de uma pasta fechada depois.
+// The link leads, through a file that another process has already opened, into a directory closed later.
 const shut = join(folder, "fechada");
 mkdirSync(join(shut, "pasta/dentro"), { recursive: true });
 writeFileSync(join(shut, "pasta/dentro/x.txt"), "dentro");

@@ -1,10 +1,10 @@
-// Uma declaração sem uso não muda a resposta do resto do programa. Acrescenta uniões, interfaces e
-// outros tipos sem uso, feitos com os tipos que o programa já tem, e exige o mesmo erro na mesma
-// posição ou os mesmos bytes no executável. Se os bytes mudam, porque o executável leva os textos
-// dos tipos de literais, exige a mesma saída. Os programas são os dos outros testes e sorteados: os
-// sorteados guardam, separam por caso e alteram o que veio de parâmetros só de leitura. Os
-// aceitos também rodam, e nenhum parâmetro pode ter mudado.
-// Uso: node compiler/test/unused.ts [--seed N] [--count N] [--wine] [--compiler ARQUIVO] [--work PASTA]
+// An unused declaration does not change the answer of the rest of the program. Adds unused unions, interfaces and
+// other types, made with the types that the program already has, and demands the same error at the same
+// position or the same bytes in the executable. If the bytes change, because the executable carries the texts
+// of the literal types, it demands the same output. The programs are those of the other tests and random ones: the
+// random ones store, separate by case and change what came from read-only parameters. The
+// accepted ones also run, and no parameter can have changed.
+// Usage: node compiler/test/unused.ts [--seed N] [--count N] [--wine] [--compiler FILE] [--work DIR]
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -39,9 +39,9 @@ function fail(name: string, detail: string, text: string): void {
   if (failures <= 5) console.log(`FALHOU ${name}\n${detail}\n${text}\n`);
 }
 
-// ------------------------------------------------------------------ declarações sem uso
+// ------------------------------------------------------------------ unused declarations
 
-// Interfaces escritas em uma forma simples, com um só campo que as separa.
+// Interfaces written in a simple form, with a single field that tells them apart.
 function tagged(text: string): { name: string; tag: string; value: string }[] {
   const found = [];
   for (const [, name, body] of text.matchAll(/^interface (\w+) \{([^{}]*)\}/gm)) {
@@ -54,7 +54,7 @@ function tagged(text: string): { name: string; tag: string; value: string }[] {
 function unused(text: string): string {
   const cases = tagged(text);
   const lines = ['interface Zq1 { readonly zk: "a"; n: u32; }', 'interface Zq2 { readonly zk: "b"; n: u32; }', "type Zq3 = Zq1 | Zq2;", "interface Zq4 { all: Zq3[]; }"];
-  // Um caso de uma união genérica não pode ganhar o tipo de um uso que está em outro lugar.
+  // A case of a generic union cannot gain the type of a use that is somewhere else.
   for (const [, name, list] of text.matchAll(/^(?:export )?type (\w+)<([\w, ]+)> =/gm)) {
     if (!list!.includes(" extends ")) lines.push(`interface Zq8${name} { it: ${name}<${list!.split(",").map(() => "u32").join(", ")}>; }`);
   }
@@ -87,7 +87,7 @@ let refused = 0;
 function compare(name: string, text: string): Answer {
   const whole = text.endsWith("\n") ? text : `${text}\n`;
   const before = answer(whole);
-  // Um erro que só aparece no fim do arquivo muda de lugar com qualquer texto acrescentado.
+  // An error that only appears at the end of the file moves with any added text.
   const lines = whole.split("\n").length;
   const line = Number(/:(\d+):\d+: /.exec(before.text)?.[1] ?? 0);
   if (!before.ok && line >= lines) return before;
@@ -100,7 +100,7 @@ function compare(name: string, text: string): Answer {
   return before;
 }
 
-// ------------------------------------------------------------------ programas sorteados
+// ------------------------------------------------------------------ random programs
 
 const kinds = ["Circle", "Square", "Dot", "Line"] as const;
 type Kind = (typeof kinds)[number];
@@ -132,7 +132,7 @@ class Body {
     this.names = names;
   }
 
-  // Um caminho que começa em um nome, com o tipo.
+  // A path that starts at a name, with the type.
   paths(from: Name[] = this.names): { text: string; type: string; root: Name; whole: boolean }[] {
     const found: { text: string; type: string; root: Name; whole: boolean }[] = [];
     const visit = (text: string, type: string, at: Name, whole: boolean) => {
@@ -144,8 +144,8 @@ class Body {
     return found;
   }
 
-  // Um valor do tipo. Um objeto com outros dentro nunca é uma segunda variável do mesmo objeto
-  // local, que é uma das saídas conhecidas: vem de um parâmetro ou é novo.
+  // A value of the type. An object with others inside is never a second variable of the same local
+  // object, which is one of the known exits: it comes from a parameter or is new.
   value(type: string, depth = 0): string {
     const flat = casesOf(type).length > 0;
     const known = this.paths().filter((path) => fits(path.type, type) && (flat || path.root.param));
@@ -160,7 +160,7 @@ class Body {
 
   change(indent: string): void {
     const places = this.paths().filter((path) => casesOf(path.type).length > 0);
-    const local = places.filter((path) => !path.root.param); // alterar um parâmetro direto é a recusa mais simples
+    const local = places.filter((path) => !path.root.param); // changing a parameter directly is the simplest refusal
     const place = pick(local.length > 0 && chance(97) ? local : places);
     const cases = casesOf(place.type);
     const by = 1 + below(9);
@@ -188,7 +188,7 @@ class Body {
     if (what < 4) {
       const type = pick(types);
       const name = `v${this.count++}`;
-      if (casesOf(type).length > 0 && chance(25)) { // sempre com valor, porque n é 2
+      if (casesOf(type).length > 0 && chance(25)) { // always with a value, because n is 2
         this.lines.push(`${indent}const ${name}: ${type} | null = n > 1 ? ${this.value(type)} : null;`);
         this.names.push({ name, type, param: false, changes: false, maybe: true });
         return;
@@ -220,7 +220,7 @@ function fresh(type: string): string {
   return `{ ${Object.entries(holders[type]!).map(([field, inner]) => `${field}: ${fresh(inner)}`).join(", ")} }`;
 }
 
-// O que se vê do valor: a soma de cada número dele, em ordem, com pesos diferentes.
+// What is seen of the value: the sum of each of its numbers, in order, with different weights.
 function digests(): string[] {
   const lines = [];
   for (const [name, cases] of Object.entries(unions)) {
@@ -254,7 +254,7 @@ function generate(): string {
     `  print(${params.map((param) => see(param.name, param.type)).join(" + ")});`,
     "}",
   ];
-  // Só os tipos e as funções que o programa usa. Uma união a menos já é outro programa.
+  // Only the types and functions that the program uses. One union fewer is already another program.
   let text = code.join("\n");
   let left = [...header, ...digests()];
   for (let grows = true; grows;) {
@@ -269,7 +269,7 @@ function generate(): string {
   return `${text}\n`;
 }
 
-// ------------------------------------------------------------------ comparação
+// ------------------------------------------------------------------ comparison
 
 let corpus = 0;
 if (!wine) {
@@ -306,7 +306,7 @@ for (let i = 0; i < count; i++) {
   if (ran.exit !== 0 || before !== after || rest.length !== 1 || rest[0] !== "") fail(`sorteado ${i}`, `  um parâmetro só de leitura mudou: ${ran.exit} ${ran.stdout}${ran.stderr}`, text);
   safe++;
 }
-// Sem os dois lados, o sorteio não mostraria nada.
+// Without both sides, the random draw would show nothing.
 if (safe < count / 5 || readOnly < count / 5) fail("sorteio", `  ${safe} aceitos e ${readOnly} com T0203, de ${count}`, "");
 if (!failures) rmSync(folder, { recursive: true, force: true });
 console.log(`${corpus} programas dos testes e ${count} sorteados (${safe} aceitos, ${readOnly} com T0203), ${accepted} aceitos e ${refused} recusados ao todo: ${failures} falhas`);

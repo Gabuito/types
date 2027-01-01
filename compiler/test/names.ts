@@ -1,7 +1,7 @@
-// Um nome do programa pode ser o de uma função predefinida, ou raw, own, ref, throws ou uses. Troca por eles
-// os nomes de um programa que os declara de todo jeito, em um arquivo e dividido em dois, e os de programas dos
-// outros testes, sorteados: a saída, o código e a memória que sobra têm de ser os do original.
-// Uso: node compiler/test/names.ts [--seed N] [--count N] [--compiler ARQUIVO] [--work PASTA]
+// A name of the program can be that of a predefined function, or raw, own, ref, throws or uses. Replaces by them
+// the names of a program that declares them in every way, in one file and split in two, and those of random programs of
+// the other tests: the output, the exit code and the memory left over have to be those of the original.
+// Usage: node compiler/test/names.ts [--seed N] [--count N] [--compiler FILE] [--work DIR]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,7 +35,7 @@ let failures = 0;
 function same(title: string, files: Files, wanted: string): void {
   checks++;
   let got = outcome(files);
-  if (got === wanted) { // com o estilo de format, é o mesmo programa
+  if (got === wanted) { // with the style of format, it is the same program
     const { status, stdout, stderr } = spawnSync(options.compiler, ["format", ...Object.keys(files)], { cwd: folder, encoding: "latin1", timeout: 60_000 });
     files = Object.fromEntries(Object.keys(files).map((name) => [name, readFileSync(join(folder, name), "latin1")]));
     got = status === 0 && stderr === "" ? outcome(files) : `format: ${status} ${stdout}${stderr}`;
@@ -46,9 +46,9 @@ function same(title: string, files: Files, wanted: string): void {
   if (failures <= 5) console.log(`FALHOU ${title}\n  esperado: ${wanted.slice(0, 500)}\n  obtido:   ${got.slice(0, 500)}\n${Object.values(files).join("\n----\n").slice(0, 3000)}`);
 }
 
-// ------------------------------------------------------------------ cada lugar de um nome
+// ------------------------------------------------------------------ each place of a name
 
-// NAME é o nome. show, make e drop usam as predefinidas que o programa não cobre.
+// NAME is the name. show, make and drop use the predefined ones that the program does not shadow.
 const roles: Record<string, [lib: string, main: string]> = {
   "função": ["export function NAME(a: own u8[], ref n: u32[]): u32 { n.push(1); a[0] = 7; return u32(a[0]) + u32(n.length); }", "const n: u32[] = []; show(NAME(make(), ref n)); show(u32(n.length)); { const x = make(); show(NAME(x, ref n) + 1); }"],
   "função que recebe e lança": [`export class Odd extends Error {}\nexport function NAME(x: u32): u32 throws Odd { if (x === 3) { throw new Odd(); } return x * 2; }`, `for (let i: u32 = 0; i < 5; i++) { try { const kept = make(); show(try NAME(i)); show(u32(kept[0])); } catch (e) { switch (e.kind) { case "Odd": show(99); break; } } }`],
@@ -75,7 +75,7 @@ const roles: Record<string, [lib: string, main: string]> = {
   "a predefinida, depois do bloco que a cobre": ["", "{ const NAME: u32 = 1; show(NAME); } AFTER { const f = (NAME: u32) => NAME + 1; show(f(2)); } AFTER for (const NAME of [u32(5)]) { show(NAME); } AFTER"],
   "a predefinida, onde nada a cobre": ["", "{ const NAME: u32 = 1; show(NAME); } const a = make(); a[0] = 3; show(u32(a[0])); drop(a); showText(`x`);"],
 };
-// A função predefinida, chamada onde o nome do programa já não vale. O resultado não depende de qual é.
+// The predefined function, called where the program's name no longer holds. The result does not depend on which one it is.
 const after: Record<string, string> = {
   print: 'print("ok");', write: 'write("ok\\n");',
   free: '{ const a = make(); free(a); showText("ok"); }',
@@ -86,7 +86,7 @@ const after: Record<string, string> = {
 function program(name: string, [lib, main]: [string, string], divided: boolean, like = name): Files {
   const covers = (word: string) => name === word;
   const line = covers("print") ? "write(`${x}\\n`);" : "print(x);";
-  // Se o programa cobre alloc ou free no arquivo todo, estas funções moram em outro.
+  // If the program shadows alloc or free in the whole file, these functions live in another one.
   const helpers = [
     `export function showText(x: string): void uses io.out { ${line} }`,
     `export function show(x: u32): void uses io.out { ${line} }`,
@@ -105,7 +105,7 @@ function program(name: string, [lib, main]: [string, string], divided: boolean, 
   const more = declared.length > 0 ? `import { ${declared.join(", ")} } from "./lib.ty";\n` : "";
   return { "main.ty": `${head}${more}${body}`, "helpers.ty": helpers, "lib.ty": `${set(lib)}\n` };
 }
-// Tudo em um arquivo só, com as funções de ajuda, se o nome não é o de uma que elas usam e o papel cobre no arquivo.
+// Everything in a single file, with the helpers, if the name is not one that they use and the role shadows it in the file.
 function alone(name: string, [lib, main]: [string, string]): Files | null {
   const files = program(name, [lib, main], false);
   const isGlobal = /^export (?:function|const) NAME/m.test(lib);
@@ -129,7 +129,7 @@ for (const [role, texts] of Object.entries(roles)) {
   }
 }
 
-// ------------------------------------------------------------------ programas dos outros testes
+// ------------------------------------------------------------------ programs of the other tests
 
 const sources = ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"].flatMap((file) =>
   readFileSync(join(import.meta.dirname, file), "latin1").replaceAll("\r\n", "\n").split(/^=== /m).slice(1).map((text) => {
@@ -137,9 +137,9 @@ const sources = ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3
     return { name: `${file}: ${text.slice(0, end)}`, text: text.slice(end + 1).split(/^--- /m)[0]! };
   }),
 );
-// Um nome que também vem depois de um ponto pode ser o de um método, e fica. Os textos e comentários ficam como estão, menos o que há em ${ }, que aqui não se troca: um programa com o nome ali é pulado.
+// A name that also comes after a dot can be that of a method, and stays. The strings and comments stay as they are, except what is in ${ }, which is not replaced here: a program with the name there is skipped.
 const pieces = /\/\/[^\n]*|\/\*[^]*?\*\/|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|[^]/g;
-// Um argumento que começa com ref (...) e acaba em um campo ou elemento. Em if (ref(a).b), [1, ref(a).b] e outros, não é um argumento.
+// An argument that starts with ref (...) and ends in a field or element. In if (ref(a).b), [1, ref(a).b] and others, it is not an argument.
 function isMarked(text: string): boolean {
   for (const { index } of text.matchAll(/(?<=[(,]\s*)ref ?(?=\()/g)) {
     let depth = 0;
@@ -170,17 +170,17 @@ for (let i = 0; i < Number(options.count); i++) {
   for (let n = 1 + below(3); n > 0 && declared.length > 0; n--) swap.set(declared.splice(below(declared.length), 1)[0]!, free.pop()!);
   if ([...swap.values()].some((word) => placed.includes(word) && new RegExp(`"${word}"`).test(text))) continue;
   const before = outcome({ "main.ty": text });
-  // Em `copy b`, `copy` é a palavra da linguagem, e não o nome que o programa declarou.
+  // In `copy b`, `copy` is the word of the language, and not the name that the program declared.
   const isWord = (at: number): boolean => parts[at] === "copy" && /^ +[A-Za-z_]/.test(parts.slice(at + 1, at + 9).join("")) && !/\b(?:const|let) +$/.test(parts.slice(Math.max(0, at - 9), at).join(""));
   const after = parts.map((one, at) => (isWord(at) ? one : swap.get(one) ?? one)).join("");
-  // O nome pode aparecer em uma mensagem ou no texto de uma função genérica: só contam os que rodam.
+  // The name can appear in a message or in the text of a generic function: only those that run count.
   if (!/"status":(0|101)/.test(before)) continue;
   renamed++;
-  // Com uma função chamada ref, f(ref(a).x) é a marca: a mensagem tem de dizer isso.
+  // With a function called ref, f(ref(a).x) is the mark: the message has to say so.
   if ([...swap.values()].includes("ref") && isMarked(after)) {
     checks++;
     const told = outcome({ "main.ty": after });
-    // Se o ref do programa é uma variável, pode não estar à vista ali, e então a marca vale.
+    // If the program's ref is a variable, it may not be visible there, and then the mark holds.
     const isGlobal = /^(?:export )?(?:function|const) ref\b/m.test(after);
     if (!told.includes("this can be read in two ways") && (isGlobal || told !== before)) {
       failures++;

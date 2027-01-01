@@ -1,13 +1,13 @@
-// Um programa gerado de cem mil linhas, em cem módulos, para medir o compilador em um projeto grande: o tempo, a
-// memória e o trabalho dele. O texto é sempre o mesmo, e o teste calcula o que o programa tem de escrever.
+// A generated program of a hundred thousand lines, in a hundred modules, to measure the compiler in a large project: its
+// time, memory and work. The text is always the same, and the test computes what the program has to write.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const largeName = "compile-100k";
 const MODULES = 100;
-const BLOCKS = 20; // de 50 linhas, em cada módulo
+const BLOCKS = 20; // of 50 lines, in each module
 
-// O que um programa comum tem: interfaces, uniões, erros, textos, vetores, Map e laços. Só os números mudam.
+// What a common program has: interfaces, unions, errors, strings, arrays, Map and loops. Only the numbers change.
 const block = (n: number, k: number): string => `
 // ---- parte ${n}
 
@@ -64,7 +64,7 @@ const resultOf = (k: number, limit: number): number => {
   return total + parts[2]! + k;
 };
 
-// Escreve o programa na pasta. Devolve o arquivo principal, o que ele escreve e quantas linhas são.
+// Writes the program in the directory. Returns the main file, what it writes and how many lines there are.
 export function writeLarge(folder: string): { file: string; stdout: string; lines: number } {
   mkdirSync(folder, { recursive: true });
   let lines = 0;

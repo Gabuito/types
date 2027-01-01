@@ -1,6 +1,6 @@
-// Faz um projeto com o próprio servidor de std/http sobre uma rede de mentira, que corta as leituras e os envios onde
-// o sorteio mandar, também com o lugar das leituras cheio: http-net.ty e http-cut.ty. Em uma rede de verdade, quem
-// envia não escolhe os cortes.
+// Makes a project with the std/http server itself over a fake network, which cuts the reads and the sends wherever
+// the random draw says, also with the read buffer full: http-net.ty and http-cut.ty. On a real network, the
+// sender does not choose the cuts.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,7 +12,7 @@ const CHANGES = [
   ["send(c.socket, addressOfText(c.body) + u64(c.sent - first), u64(total - c.sent), false)", "send(ref h.poller, c.body, c.sent - first)", 1],
 ] as const;
 
-// Compile a pasta com --internal. O programa principal importa "./http.ty".
+// Compile the directory with --internal. The main program imports "./http.ty".
 export function cutProject(folder: string, main: string, target: string): void {
   mkdirSync(folder, { recursive: true });
   let text = readFileSync(join(here, "../std/http.ty"), "utf8");
@@ -21,7 +21,7 @@ export function cutProject(folder: string, main: string, target: string): void {
     if (parts.length !== times + 1) throw new Error(`std/http.ty mudou: ${from}`);
     text = parts.join(to);
   }
-  // Só std pode importar std/internal, e só o que é exportado aparece no que é exportado.
+  // Only std can import std/internal, and only what is exported appears in what is exported.
   const system = target === "windows-x64" ? "system-windows" : "system-linux";
   const moved = (source: string) => source.replace(/"std\/internal\/(\w+)"/g, (_, name) => `"./${name === "system" ? system : name}.ty"`);
   const opened = text.replace(/^(interface|type) /gm, "export $1 ");

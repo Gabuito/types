@@ -42,7 +42,7 @@ The rules and the criterion are in [`types-3.md`](types-3.md): modules, `types.j
 
 The [order](types-3.md#order) puts first everything that the pilot with agents needs: modules, errors with a correction, files, JSON, tests and the guide. The pilot has not run yet, because no spending on an API was approved: it stays for before the test with agents. `types query` and `types edit` did not meet the goal of tokens and leave in 0.4.0.
 
-**Reading of `f64`:** up to 0.2.x, it follows the code of Wuffs, under Apache 2.0, and who distributes a program that uses it must take a copy of the license along. From 0.3.0 on, it is code of our own, made from the published algorithm, and [no compiled program requires a notice](../THIRD-PARTY.md#nos-programas-que-você-compila). fast_float, the previous choice, says that it contains a part adapted from Wuffs, without saying which, so there was no way to separate what only has the Boost license.
+**Reading of `f64`:** up to 0.2.x, it follows the code of Wuffs, under Apache 2.0, and who distributes a program that uses it must take a copy of the license along. From 0.3.0 on, it is code of our own, made from the published algorithm, and [no compiled program requires a notice](../THIRD-PARTY.md#in-the-programs-that-you-compile). fast_float, the previous choice, says that it contains a part adapted from Wuffs, without saying which, so there was no way to separate what only has the Boost license.
 
 ## Types-4: performance
 

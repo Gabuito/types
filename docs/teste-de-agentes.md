@@ -1,343 +1,345 @@
-# Teste de agentes
+# Test with agents
 
-Este teste decide se Types cumpre o objetivo: ser uma linguagem em que agentes de IA criam programas melhor do que em TypeScript, Rust e C. As regras foram escritas em 24 de dezembro de 2026, antes de existir qualquer resultado.
+This test decides whether Types meets its goal: to be a language in which AI agents create programs better than in TypeScript, Rust and C. The rules were written on December 24, 2026, before any result existed.
 
-## Compromissos
+They were written in Portuguese and translated into English on January 1, 2027, without changing any rule, number or task. The [original](https://github.com/Gabuito/types/blob/d3a288150a4f2dd020128ae0accb86ca3c840c67/docs/teste-de-agentes.md) stays in the history.
 
-1. As medidas, os limites, a contagem e as 100 tarefas abaixo não mudam depois que este documento entra na `main`. Há três exceções, todas antes do congelamento: tornar uma regra mais difícil para Types; trocar tarefas pela [regra de dificuldade](#regra-de-dificuldade), que não olha para os resultados de Types; e retirar uma vantagem que Types já teve, nunca uma desvantagem, com cada caso registrado em [Trocas feitas](#trocas-feitas).
-2. Uma tarefa nunca é trocada porque Types não tem um recurso. Se falta o recurso, a linguagem precisa ganhá-lo.
-3. Tudo é publicado, inclusive se Types perder: enunciados, testes, conversas, soluções, tokens e custos.
-4. Quem escreve o `types guide`, a biblioteca ou o compilador não usa as tarefas como exemplo, teste ou medida. O guia não cita nenhuma delas. A revisão de cada pull request confere que nenhum programa novo repete uma tarefa.
-5. A lista de temas é pública, então favorecer um tema na linguagem é possível. Por isso os enunciados completos e os testes ocultos só são abertos no fim, e os dados de entrada não aparecem em lugar nenhum antes disso.
+## Commitments
 
-## Congelamento
+1. The measures, the limits, the counting and the 100 tasks below do not change after this document enters `main`. There are three exceptions, all before the freeze: making a rule harder for Types; replacing tasks by the [difficulty rule](#difficulty-rule), which does not look at the results of Types; and removing an advantage that Types already had, never a disadvantage, with each case recorded in [Replacements made](#replacements-made).
+2. A task is never replaced because Types lacks a feature. If the feature is missing, the language has to gain it.
+3. Everything is published, even if Types loses: statements, tests, conversations, solutions, tokens and costs.
+4. Whoever writes the `types guide`, the library or the compiler does not use the tasks as an example, test or measure. The guide does not cite any of them. The review of each pull request checks that no new program repeats a task.
+5. The list of themes is public, so favoring a theme in the language is possible. For that reason the complete statements and the hidden tests are only opened at the end, and the input data does not appear anywhere before that.
 
-Antes do congelamento, pelo menos uma pessoa sem ligação com o projeto revisa os enunciados, os testes ocultos e os projetos da categoria J, e o parecer é publicado no fim. Quem faz a linguagem não pode ser o único a escrever a prova dela.
+## Freeze
 
-Antes da primeira execução, um commit registra:
+Before the freeze, at least one person with no connection to the project reviews the statements, the hidden tests and the projects of category J, and the opinion is published at the end. Those who make the language cannot be the only ones to write its exam.
 
-- o SHA-256 de um arquivo com os enunciados completos, os testes ocultos, as soluções de referência e o programa que conduz o teste;
-- a versão de Types, o texto do guia e as versões de Node, TypeScript, Rust e `clang`, que são as estáveis mais recentes naquele dia;
-- o identificador exato dos três modelos;
-- as sementes que sorteiam a ordem das execuções e o cálculo da incerteza, e o programa que faz esse cálculo.
+Before the first run, a commit records:
 
-O arquivo fica fora do repositório até o fim e é publicado com os resultados. Qualquer pessoa pode conferir o hash.
+- the SHA-256 of a file with the complete statements, the hidden tests, the reference solutions and the program that conducts the test;
+- the version of Types, the text of the guide and the versions of Node, TypeScript, Rust and `clang`, which are the most recent stable ones on that day;
+- the exact identifier of the three models;
+- the seeds that draw the order of the runs and the calculation of the uncertainty, and the program that does that calculation.
 
-O enunciado fixa toda a saída, inclusive a ordem entre threads. O que ele deixasse livre poderia mudar entre duas execuções iguais, o que conta como defeito.
+The file stays outside the repository until the end and is published with the results. Anyone can check the hash.
 
-Uma tarefa só é congelada se tiver uma solução de referência nas quatro linguagens que passe em todos os testes ocultos. O enunciado é o mesmo para todas, não cita linguagem nem recurso de linguagem, e define cada formato e cada caso de erro que os testes cobram.
+The statement fixes the whole output, including the order between threads. Whatever it left open could change between two equal runs, which counts as a defect.
 
-## Modelos e linguagens
+A task is only frozen if it has a reference solution in the four languages that passes all the hidden tests. The statement is the same for all, does not cite a language or a language feature, and defines each format and each error case that the tests demand.
 
-- **Modelos:** três, um da Anthropic, um da OpenAI e um do Google. De cada uma, o modelo mais capaz disponível ao público pela API no dia do congelamento, segundo a própria documentação, com o esforço de raciocínio padrão.
-- **Linguagens:** Types, TypeScript no Node, Rust e C, só com a biblioteca padrão de cada uma. Em C, isso inclui POSIX. Nada é baixado.
-- **Compilação:** Types com as opções padrão de `types build`; Node com `tsc --strict` sem erros; Rust com `cargo build --release`; C com `clang -std=c17 -D_POSIX_C_SOURCE=200809L -O2 -Wall -ffp-contract=off -pthread`, com `-lm` depois dos arquivos. O TypeScript recebe `@types/node`, sem o qual `tsc` não conhece o Node.
+## Models and languages
 
-## Uma tentativa
+- **Models:** three, one from Anthropic, one from OpenAI and one from Google. From each one, the most capable model available to the public through the API on the day of the freeze, according to its own documentation, with the default reasoning effort.
+- **Languages:** Types, TypeScript on Node, Rust and C, only with the standard library of each one. In C, that includes POSIX. Nothing is downloaded.
+- **Compilation:** Types with the default options of `types build`; Node with `tsc --strict` without errors; Rust with `cargo build --release`; C with `clang -std=c17 -D_POSIX_C_SOURCE=200809L -O2 -Wall -ffp-contract=off -pthread`, with `-lm` after the files. TypeScript receives `@types/node`, without which `tsc` does not know Node.
 
-Cada combinação de tarefa, linguagem e modelo tem **três tentativas independentes**: 100 × 4 × 3 × 3 = 3.600. Uma tentativa não vê as outras.
+## An attempt
 
-| Item | Regra |
+Each combination of task, language and model has **three independent attempts**: 100 × 4 × 3 × 3 = 3,600. An attempt does not see the others.
+
+| Item | Rule |
 | --- | --- |
-| Ferramentas | Uma só: executar um comando em um contêiner Linux x64 sem internet, com o compilador da linguagem já instalado |
-| Texto inicial | O mesmo para as quatro linguagens, trocando o nome da linguagem e a ficha |
-| Ficha da linguagem | Pasta, versões, comandos de compilar, executar e testar. Até 300 tokens |
-| Documentação | Types recebe o `types guide`, de até 8 mil tokens, no texto inicial. As outras não recebem manual, porque os modelos já as conhecem. Em todas, a ajuda e os arquivos instalados com o compilador podem ser consultados |
-| Testes visíveis | Três exemplos de entrada e saída, no enunciado |
-| Limite | 60 comandos, 60 minutos ou 150 mil tokens gerados, o que vier primeiro. Cada comando tem até 2 minutos e devolve até 16 KB |
-| Fim | O agente diz que terminou, ou um limite é atingido. Vale o que está na pasta |
-| Ajuda humana | Nenhuma |
+| Tools | Only one: to run a command in a Linux x64 container without internet, with the compiler of the language already installed |
+| Initial text | The same for the four languages, changing the name of the language and the sheet |
+| Sheet of the language | Folder, versions, commands to compile, run and test. Up to 300 tokens |
+| Documentation | Types receives the `types guide`, of up to 8 thousand tokens, in the initial text. The others do not receive a manual, because the models already know them. In all of them, the help and the files installed with the compiler can be consulted |
+| Visible tests | Three examples of input and output, in the statement |
+| Limit | 60 commands, 60 minutes or 150 thousand generated tokens, whichever comes first. Each command has up to 2 minutes and returns up to 16 KB |
+| End | The agent says that it has finished, or a limit is reached. What is in the folder is what counts |
+| Human help | None |
 
-Se a API ou o contêiner falhar por motivo alheio ao agente, a tentativa é descartada e repetida, e o descarte é publicado. Uma resposta errada, uma recusa do modelo ou um limite atingido nunca é repetido.
+If the API or the container fails for a reason unrelated to the agent, the attempt is discarded and repeated, and the discard is published. A wrong answer, a refusal of the model or a limit reached is never repeated.
 
-## Medidas
+## Measures
 
-### 1. Tarefas resolvidas
+### 1. Tasks solved
 
-Uma tentativa **resolve** a tarefa se a solução compila do zero com o comando oficial e passa em **todos** os testes ocultos, que são pelo menos 20 por tarefa. Cada teste compara saída, código de saída e arquivos gerados. O limite é de 1 GiB de memória e de 10 segundos, ou 10 vezes o tempo da referência em C, se for maior. Não há acerto parcial nem avaliação por opinião.
+An attempt **solves** the task if the solution compiles from scratch with the official command and passes **all** the hidden tests, which are at least 20 per task. Each test compares output, exit code and generated files. The limit is 1 GiB of memory and 10 seconds, or 10 times the time of the reference in C, if that is longer. There is no partial success and no evaluation by opinion.
 
-O resultado de uma linguagem é a porcentagem das suas 900 tentativas que resolveram.
+The result of a language is the percentage of its 900 attempts that solved.
 
-Types e Node trazem HTTP e JSON na biblioteca padrão; Rust e C, não. Por isso o relatório publica o mesmo resultado, com o mesmo cálculo de incerteza, sem as tarefas que pedem HTTP ou JSON: 12, 13, 18, 19, 83, 85, 86, 88, 89 e 90. Se Types vence com elas e não vence sem elas, o anúncio precisa dizer isso na mesma frase.
+Types and Node bring HTTP and JSON in the standard library; Rust and C do not. For that reason the report publishes the same result, with the same calculation of uncertainty, without the tasks that ask for HTTP or JSON: 12, 13, 18, 19, 83, 85, 86, 88, 89 and 90. If Types wins with them and does not win without them, the announcement has to say so in the same sentence.
 
-### 2. Tokens por solução
+### 2. Tokens per solution
 
-Cada token conta uma vez, quando entra na conversa: texto inicial, guia, respostas dos comandos e tudo o que o modelo gera, inclusive raciocínio. A contagem é a informada por cada fabricante.
+Each token counts once, when it enters the conversation: initial text, guide, responses of the commands and everything that the model generates, including reasoning. The count is the one reported by each maker.
 
-A cada passo, a conversa inteira é reenviada, e o fabricante informa o total de entrada. Somar esses totais contaria o mesmo token muitas vezes. Por isso:
+At each step, the whole conversation is sent again, and the maker reports the total of the input. Adding up those totals would count the same token many times. Therefore:
 
-- **Entrada:** o texto inicial, com ficha e guia, e cada resposta de comando, medidos uma vez pelo contador de tokens do fabricante.
-- **Geração:** a soma dos tokens de saída informados em cada passo, com o raciocínio.
+- **Input:** the initial text, with sheet and guide, and each command response, measured once by the token counter of the maker.
+- **Generation:** the sum of the output tokens reported at each step, with the reasoning.
 
-Exemplo: texto inicial de 9.000 tokens, com o guia; no primeiro passo, 500 gerados e uma resposta de 200; no segundo, 300 gerados e o fim. A tentativa conta 9.000 + 500 + 200 + 300 = 10.000.
+Example: initial text of 9,000 tokens, with the guide; in the first step, 500 generated and a response of 200; in the second, 300 generated and the end. The attempt counts 9,000 + 500 + 200 + 300 = 10,000.
 
-Para cada modelo e linguagem, somam-se os tokens das 300 tentativas, inclusive as que falharam, e divide-se pelo número de tentativas que resolveram. A medida é a média geométrica, entre os três modelos, da razão entre Types e TypeScript. Se Types não resolver nenhuma tarefa com um modelo, a condição não é cumprida. Se só o TypeScript não resolver nenhuma, a razão daquele modelo vale 1,00, sem ajudar Types.
+For each model and language, the tokens of the 300 attempts are added up, including those that failed, and divided by the number of attempts that solved. The measure is the geometric mean, between the three models, of the ratio between Types and TypeScript. If Types does not solve any task with a model, the condition is not met. If only TypeScript does not solve any, the ratio of that model is 1.00, without helping Types.
 
-O custo em dinheiro é publicado, mas não decide.
+The cost in money is published, but does not decide.
 
-### 3. Defeitos de memória e concorrência
+### 3. Memory and concurrency defects
 
-Toda solução em Types que resolveu a tarefa é executada de novo:
+Every solution in Types that solved the task is run again:
 
-- com os testes ocultos e mil entradas sorteadas a partir deles;
-- com coleta a cada alocação e com falha em cada `alloc`;
-- 100 vezes nas tarefas de concorrência e rede, com trocas de thread sorteadas.
+- with the hidden tests and a thousand inputs drawn from them;
+- with a collection at each allocation and with a failure at each `alloc`;
+- 100 times in the tasks of concurrency and network, with thread switches drawn at random.
 
-Conta como defeito: término por sinal, memória corrompida, memória `own` viva no fim, saída que muda entre execuções iguais e corrida de dados. Um defeito dentro de `raw` escrito pelo agente é publicado, mas contado à parte. O estouro de pilha que termina por sinal conta, mesmo sem corromper a memória. Um código 101 não é defeito de memória; se ocorrer em um teste oculto, a tentativa já não resolveu.
+What counts as a defect: end by a signal, corrupted memory, `own` memory alive at the end, output that changes between equal runs, and a data race. A defect inside `raw` written by the agent is published, but counted apart. A stack overflow that ends by a signal counts, even without corrupting memory. A code 101 is not a memory defect; if it occurs in a hidden test, the attempt already did not solve.
 
-Para comparação, C passa por ASan, UBSan e TSan e Rust pelos mesmos sorteios. Isso é publicado e não decide.
+For comparison, C goes through ASan, UBSan and TSan, and Rust through the same random draws. That is published and does not decide.
 
-### 4. Tempo de execução
+### 4. Run time
 
-Entram as tarefas em que a referência em C leva pelo menos 100 ms no maior teste. Os testes ocultos incluem um desses em pelo menos 30 tarefas. Em cada tarefa, toma-se a mediana do tempo das soluções corretas em Types e em C, com 10 rodadas cada, na mesma máquina. A medida é a média geométrica da razão entre Types e C. Uma tarefa sem solução correta em uma das duas fica fora, e a lista é publicada. Com menos de 20 tarefas restantes, a medida conta como não atingida.
+The tasks that enter are those in which the reference in C takes at least 100 ms in the largest test. The hidden tests include one of those in at least 30 tasks. In each task, the median of the time of the correct solutions in Types and in C is taken, with 10 rounds each, on the same machine. The measure is the geometric mean of the ratio between Types and C. A task without a correct solution in one of the two stays out, and the list is published. With fewer than 20 remaining tasks, the measure counts as not reached.
 
-## Vitória
+## Victory
 
-Types vence se **todas** as condições forem verdadeiras:
+Types wins if **all** the conditions are true:
 
-| Medida | Condição |
+| Measure | Condition |
 | --- | --- |
-| Tarefas resolvidas | Maior que a de TypeScript, a de Rust e a de C, no total, cada uma com diferença acima da incerteza. Além disso, maior que a das três em pelo menos dois dos três modelos |
-| Tokens por solução | Razão contra TypeScript de no máximo 1,00 |
-| Defeitos de memória e concorrência | Zero fora de `raw` |
-| Tempo de execução | Razão contra C de no máximo 1,20 |
+| Tasks solved | Higher than that of TypeScript, that of Rust and that of C, in the total, each one with a difference above the uncertainty. In addition, higher than that of the three in at least two of the three models |
+| Tokens per solution | Ratio against TypeScript of at most 1.00 |
+| Memory and concurrency defects | Zero outside `raw` |
+| Run time | Ratio against C of at most 1.20 |
 
-Os valores são comparados sem arredondar. Falhar em uma condição é não vencer. Não existe vitória parcial, por categoria ou por modelo.
+The values are compared without rounding. Failing one condition is not winning. There is no partial victory, by category or by model.
 
-### Incerteza do acerto
+### Uncertainty of the success
 
-O cálculo é feito três vezes, uma para cada linguagem comparada:
+The calculation is done three times, once for each language compared:
 
-1. Para cada tarefa, a diferença é a porcentagem de acerto de Types menos a da outra linguagem, com as nove tentativas de cada uma, três por modelo.
-2. O resultado é a média das diferenças das tarefas.
-3. As tarefas são sorteadas com reposição 100 mil vezes, em quantidade igual à original, e a média é refeita a cada vez. Cada tarefa leva junto todas as suas tentativas.
-4. O intervalo de 95% vai do percentil 2,5 ao 97,5 dessas médias.
+1. For each task, the difference is the percentage of success of Types minus that of the other language, with the nine attempts of each one, three per model.
+2. The result is the mean of the differences of the tasks.
+3. The tasks are drawn with replacement 100 thousand times, in a number equal to the original, and the mean is redone each time. Each task takes along all its attempts.
+4. The 95% interval goes from the 2.5 to the 97.5 percentile of those means.
 
-| Resultado contra uma linguagem | Quando |
+| Result against a language | When |
 | --- | --- |
-| Melhor | O intervalo inteiro está acima de zero |
-| Pior | O intervalo inteiro está abaixo de zero |
-| Empate | O intervalo contém zero |
+| Better | The whole interval is above zero |
+| Worse | The whole interval is below zero |
+| Tie | The interval contains zero |
 
-A condição de acerto exige “melhor” contra as três. Como todas são exigidas ao mesmo tempo, o intervalo não precisa de correção por serem três comparações. A derrota também não tem correção: basta ser “pior” que uma das três. Isso torna uma derrota por acaso um pouco mais provável, e a regra fica assim porque o rigor é contra Types.
+The condition of success demands “better” against the three. Since all are demanded at the same time, the interval does not need a correction for being three comparisons. The defeat has no correction either: it is enough to be “worse” than one of the three. That makes a defeat by chance a little more likely, and the rule stays that way because the rigor is against Types.
 
-O relatório usa uma destas palavras, e nenhuma outra:
+The report uses one of these words, and no other:
 
-- **Vitória:** as quatro condições foram cumpridas.
-- **Derrota:** Types foi pior que alguma linguagem no acerto, ou falhou em tokens, defeitos ou tempo.
-- **Empate:** nos demais casos. Empate não cumpre o objetivo.
+- **Victory:** the four conditions were met.
+- **Defeat:** Types was worse than some language in success, or failed in tokens, defects or time.
+- **Tie:** in the other cases. A tie does not meet the goal.
 
-Em uma simulação com 60% de acerto nas outras três e variação entre tarefas suposta por nós, uma vantagem real de 5 pontos venceria as três em cerca de 22% das vezes; de 8 pontos, em 73%; de 10 pontos, em 93%. O teste, portanto, só reconhece uma vantagem clara. Com menos tentativas por tarefa, a mesma simulação reconhece menos:
+In a simulation with 60% of success in the other three and a variation between tasks supposed by us, a real advantage of 5 points would beat the three about 22% of the time; of 8 points, 73%; of 10 points, 93%. The test, therefore, only recognizes a clear advantage. With fewer attempts per task, the same simulation recognizes less:
 
-| Tentativas por combinação | Vantagem real de 5 pontos | 8 pontos | 10 pontos | 12 pontos | 15 pontos |
+| Attempts per combination | Real advantage of 5 points | 8 points | 10 points | 12 points | 15 points |
 | --- | --- | --- | --- | --- | --- |
-| Três | 24% | 69% | 93% | 99% | 100% |
-| Duas | 14% | 57% | 83% | 96% | 100% |
-| Uma | 7% | 37% | 58% | 76% | 95% |
+| Three | 24% | 69% | 93% | 99% | 100% |
+| Two | 14% | 57% | 83% | 96% | 100% |
+| One | 7% | 37% | 58% | 76% | 95% |
 
-Os valores são a chance de vencer as três no acerto, em mil simulações por célula. Por isso diferem um pouco dos da frase anterior.
+The values are the chance of beating the three in success, in a thousand simulations per cell. For that reason they differ a little from those of the previous sentence.
 
-## Se Types não vencer
+## If Types does not win
 
-A linguagem pode mudar, e um novo teste pode ser feito, com estas condições:
+The language can change, and a new test can be done, with these conditions:
 
-- outras 100 tarefas, com a mesma divisão por categoria, publicadas em lista antes de serem usadas, com novo piloto e novo congelamento;
-- as mesmas regras e limites;
-- todas as rodadas anteriores continuam publicadas, e qualquer anúncio diz quantas houve.
+- another 100 tasks, with the same division by category, published in a list before being used, with a new pilot and a new freeze;
+- the same rules and limits;
+- all the previous rounds stay published, and any announcement says how many there were.
 
-## Problemas em uma tarefa
+## Problems in a task
 
-Depois do congelamento, uma tarefa só é anulada se um teste oculto contradiz o enunciado. Ela sai para as quatro linguagens, com o motivo publicado, e a decisão é tomada lendo só o enunciado e o teste, sem olhar que linguagens falharam. Com mais de cinco anuladas, a rodada inteira é anulada.
+After the freeze, a task is only annulled if a hidden test contradicts the statement. It leaves for the four languages, with the reason published, and the decision is made by reading only the statement and the test, without looking at which languages failed. With more than five annulled, the whole round is annulled.
 
-## Custo
+## Cost
 
-O teste e o piloto usam APIs pagas, e cada orçamento precisa ser aprovado antes. A [estimativa](plano.md#cost-of-the-test-with-agents) está no plano, e o piloto mede o custo real por tentativa. Se o valor não couber, o número de tentativas cai de três para duas ou uma, para todas as linguagens e antes do congelamento. Tarefas, linguagens e modelos não são reduzidos.
+The test and the pilot use paid APIs, and each budget has to be approved before. The [estimate](plano.md#cost-of-the-test-with-agents) is in the plan, and the pilot measures the real cost per attempt. If the amount does not fit, the number of attempts falls from three to two or one, for all the languages and before the freeze. Tasks, languages and models are not reduced.
 
-## Piloto
+## Pilot
 
-No [Types-3](plano.md#types-3-projects-and-tools), a partir do ponto que o plano indica, 20 tarefas são feitas nas quatro linguagens, com uma tentativa por combinação e as mesmas regras: 240 tentativas. São duas de cada categoria de A a D e três de cada uma de E, F, G e J, sem threads nem rede.
+In [Types-3](plano.md#types-3-projects-and-tools), from the point that the plan indicates, 20 tasks are done in the four languages, with one attempt per combination and the same rules: 240 attempts. They are two of each category from A to D and three of each one of E, F, G and J, without threads or network.
 
-As tarefas do piloto não estão entre as 100 e nunca entram no teste final. Elas têm a mesma dificuldade esperada: em cada categoria, a mediana de linhas da solução de referência em TypeScript fica a até 20% da mediana na lista final.
+The tasks of the pilot are not among the 100 and never enter the final test. They have the same expected difficulty: in each category, the median of lines of the reference solution in TypeScript is within 20% of the median in the final list.
 
-O piloto serve para aplicar a regra de dificuldade, achar defeitos no programa que conduz o teste, medir o custo e mostrar onde os agentes erram em Types. Seus números são publicados, mas nunca contam como prova.
+The pilot serves to apply the difficulty rule, to find defects in the program that conducts the test, to measure the cost and to show where the agents make mistakes in Types. Its numbers are published, but never count as proof.
 
-### Segundo piloto
+### Second pilot
 
-O primeiro piloto não tem threads nem rede. Por isso, depois do [Types-5](plano.md#types-5-concurrency-and-network), um segundo cobre só as categorias H e I: cinco tarefas de cada uma, nas quatro linguagens, com uma tentativa por combinação, 120 no total. As regras são as mesmas do primeiro.
+The first pilot has no threads and no network. For that reason, after [Types-5](plano.md#types-5-concurrency-and-network), a second one covers only categories H and I: five tasks of each one, in the four languages, with one attempt per combination, 120 in total. The rules are the same as those of the first.
 
-### Regra de dificuldade
+### Difficulty rule
 
-Se as outras linguagens acertam quase tudo, o teste não separa nada. A regra abaixo é aplicada por um programa que lê só os resultados de TypeScript, Rust e C. Os de Types ficam fechados até a decisão estar em um commit.
+If the other languages get almost everything right, the test does not separate anything. The rule below is applied by a program that reads only the results of TypeScript, Rust and C. Those of Types stay closed until the decision is in a commit.
 
-1. Se **qualquer uma das três** resolver **80% ou mais** das suas tentativas no piloto, a lista está fácil demais e a troca é obrigatória.
-2. Trocam-se metade das tarefas das categorias que aquele piloto cobre, 40 no primeiro e 10 no segundo: em cada categoria, as cinco com a menor solução de referência em TypeScript, em linhas.
-3. Cada substituta é da mesma categoria, e sua referência em TypeScript tem pelo menos o dobro das linhas da tarefa que sai. A nova lista é publicada.
-4. Um novo piloto, com o mesmo número de tarefas, inéditas e no novo nível, repete a verificação. O ciclo se repete até as três ficarem abaixo de 80%.
-5. Se **as três** ficarem abaixo de 20%, a lista está difícil demais. A troca é a mesma ao contrário: saem as cinco maiores de cada categoria e entram outras com no máximo metade das linhas.
+1. If **any of the three** solves **80% or more** of its attempts in the pilot, the list is too easy and the replacement is mandatory.
+2. Half of the tasks of the categories that that pilot covers are replaced, 40 in the first and 10 in the second: in each category, the five with the smallest reference solution in TypeScript, in lines.
+3. Each replacement is from the same category, and its reference in TypeScript has at least twice the lines of the task that leaves. The new list is published.
+4. A new pilot, with the same number of tasks, never used before and at the new level, repeats the check. The cycle repeats until the three are below 80%.
+5. If **the three** are below 20%, the list is too hard. The replacement is the same in reverse: the five largest of each category leave, and others with at most half of the lines enter.
 
-Entre 20% e 80%, nada muda. Os resultados de Types nunca são motivo para trocar, manter ou reescrever uma tarefa. Cada piloto é publicado, inclusive os que levaram a uma troca.
+Between 20% and 80%, nothing changes. The results of Types are never a reason to replace, keep or rewrite a task. Each pilot is published, including those that led to a replacement.
 
-## As 100 tarefas
+## The 100 tasks
 
-A lista abaixo fixa o que cada programa faz, e só muda pela [regra de dificuldade](#regra-de-dificuldade). A outra mudança possível está em [Trocas feitas](#trocas-feitas). O enunciado completo acrescenta formatos, casos de erro e exemplos, sem mudar o tema. Salvo indicação, o programa lê a entrada padrão e escreve na saída padrão.
+The list below fixes what each program does, and only changes by the [difficulty rule](#difficulty-rule). The other possible change is in [Replacements made](#replacements-made). The complete statement adds formats, error cases and examples, without changing the theme. Unless indicated, the program reads the standard input and writes to the standard output.
 
-### A. Texto
+### A. Text
 
-1. Agrupar nomes escritos de formas diferentes, com acentos, abreviações e trocas de letras, por regras de semelhança definidas.
-2. Juntar duas versões de um texto a partir do original comum, marcando os conflitos.
-3. Mostrar a diferença entre dois textos, linha a linha, no formato unificado.
-4. Converter um texto com indentação em uma árvore numerada, com referências entre seções e aviso das que não existem.
-5. Converter um subconjunto de Markdown em HTML.
-6. Preencher modelos de texto com variáveis, condições e repetições.
-7. Alinhar uma tabela com colunas de larguras diferentes e caracteres UTF-8.
-8. Validar UTF-8 e apontar a posição do primeiro byte inválido.
-9. Sugerir correções de palavras por distância de edição, a partir de um dicionário.
-10. Extrair e normalizar endereços web de um texto.
+1. Group names written in different ways, with accents, abbreviations and swapped letters, by defined rules of similarity.
+2. Merge two versions of a text from the common original, marking the conflicts.
+3. Show the difference between two texts, line by line, in the unified format.
+4. Convert a text with indentation into a numbered tree, with references between sections and a warning of those that do not exist.
+5. Convert a subset of Markdown into HTML.
+6. Fill text templates with variables, conditions and repetitions.
+7. Align a table with columns of different widths and UTF-8 characters.
+8. Validate UTF-8 and point out the position of the first invalid byte.
+9. Suggest corrections of words by edit distance, from a dictionary.
+10. Extract and normalize web addresses from a text.
 
-### B. Dados e formatos
+### B. Data and formats
 
-11. Converter dados entre o formato binário MessagePack e um texto definido, com erros que indicam a posição.
-12. Converter CSV com aspas e quebras de linha em JSON.
-13. Consultar um JSON por um caminho com índices, filtros e curingas.
-14. Ler um arquivo de configuração no formato TOML, em um subconjunto definido.
-15. Ler XML, em um subconjunto definido, e listar os elementos com seus caminhos.
-16. Juntar dois arquivos CSV por uma coluna, como em um banco de dados.
-17. Reconstruir o estado de contas a partir de um diário de eventos fora de ordem, com correções e estornos.
-18. Validar JSON contra um esquema simples e listar todas as violações.
-19. Aplicar uma lista de alterações a um documento JSON e desfazê-las.
-20. Resumir um registro de acessos de servidor por hora, rota e código.
+11. Convert data between the binary format MessagePack and a defined text, with errors that indicate the position.
+12. Convert CSV with quotes and line breaks into JSON.
+13. Query a JSON by a path with indexes, filters and wildcards.
+14. Read a configuration file in the TOML format, in a defined subset.
+15. Read XML, in a defined subset, and list the elements with their paths.
+16. Join two CSV files by a column, as in a database.
+17. Rebuild the state of accounts from a journal of events out of order, with corrections and reversals.
+18. Validate JSON against a simple schema and list all the violations.
+19. Apply a list of changes to a JSON document and undo them.
+20. Summarize a server access log by hour, route and code.
 
-### C. Algoritmos e estruturas
+### C. Algorithms and structures
 
-21. Emparelhar dois grupos pelo menor custo total e mostrar os pares.
-22. Ordem de execução de tarefas com dependências, apontando os ciclos.
-23. Cache com descarte do item menos usado e validade por tempo.
-24. Texto longo guardado em pedaços, com inserção, remoção e leitura por posição, em um milhão de operações.
-25. Resolver Sudoku, dizendo se há zero, uma ou várias soluções.
-26. Alocar reuniões em salas, com o menor número de salas.
-27. Busca de vários padrões ao mesmo tempo em um texto grande.
-28. Fluxo máximo em uma rede, com o corte correspondente.
-29. Consultas de soma e atualização em intervalos, com um milhão de operações.
-30. Pontos mais próximos e envoltória convexa em um plano.
+21. Match two groups by the lowest total cost and show the pairs.
+22. Execution order of tasks with dependencies, pointing out the cycles.
+23. Cache with eviction of the least used item and expiry by time.
+24. Long text kept in pieces, with insertion, removal and reading by position, in one million operations.
+25. Solve Sudoku, saying whether there are zero, one or several solutions.
+26. Assign meetings to rooms, with the smallest number of rooms.
+27. Search for several patterns at the same time in a large text.
+28. Maximum flow in a network, with the corresponding cut.
+29. Queries of sum and update on intervals, with one million operations.
+30. Closest points and convex hull in a plane.
 
-### D. Números
+### D. Numbers
 
-31. Calculadora de inteiros de tamanho arbitrário, com divisão e potência modular.
-32. Resolver sistemas lineares e indicar os que não têm solução única.
-33. Simular um circuito com resistores, capacitores e fontes, passo a passo, com resultado exato bit a bit.
-34. Calcular parcelas e juros de um empréstimo em centavos, com arredondamento definido.
-35. Transformada rápida de Fourier e multiplicação de polinômios.
-36. Fatorar inteiros de 64 bits.
-37. Converter valores entre unidades, com expressões como `km/h`.
-38. Regressão linear com várias variáveis e medida de erro.
-39. Datas: diferença, soma de meses, dia da semana e semana do ano.
-40. Avaliar expressões com frações exatas.
+31. Calculator of integers of arbitrary size, with division and modular power.
+32. Solve linear systems and indicate those that do not have a single solution.
+33. Simulate a circuit with resistors, capacitors and sources, step by step, with a result exact bit by bit.
+34. Calculate installments and interest of a loan in cents, with defined rounding.
+35. Fast Fourier transform and multiplication of polynomials.
+36. Factor 64-bit integers.
+37. Convert values between units, with expressions such as `km/h`.
+38. Linear regression with several variables and a measure of error.
+39. Dates: difference, addition of months, day of the week and week of the year.
+40. Evaluate expressions with exact fractions.
 
-### E. Interpretadores e compiladores
+### E. Interpreters and compilers
 
-41. Motor de regras lógicas, com fatos, cláusulas e variáveis, que lista as respostas em ordem definida.
-42. Interpretador de uma linguagem com objetos, protótipos e tratamento de erros.
-43. Máquina de pilha com chamadas, a partir de código em texto.
-44. Montador e simulador de uma CPU de 16 instruções.
-45. Verificador de tipos de uma linguagem com funções e registros.
-46. Tradutor de uma linguagem com `while` para a máquina de pilha da tarefa 43.
-47. Consultas SQL sobre CSV: `SELECT`, `WHERE`, `JOIN`, `GROUP BY` e `ORDER BY`.
-48. Formatador de uma linguagem pequena, que preserva os comentários.
-49. Deduzir os tipos de uma linguagem funcional pequena, sem anotações, e mostrar o mais geral de cada função.
-50. Planilha com fórmulas, referências entre células e detecção de ciclos.
+41. Engine of logic rules, with facts, clauses and variables, that lists the answers in a defined order.
+42. Interpreter of a language with objects, prototypes and error handling.
+43. Stack machine with calls, from code in text.
+44. Assembler and simulator of a CPU with 16 instructions.
+45. Type checker of a language with functions and records.
+46. Translator of a language with `while` to the stack machine of task 43.
+47. SQL queries over CSV: `SELECT`, `WHERE`, `JOIN`, `GROUP BY` and `ORDER BY`.
+48. Formatter of a small language, that preserves the comments.
+49. Deduce the types of a small functional language, without annotations, and show the most general one of each function.
+50. Spreadsheet with formulas, references between cells and detection of cycles.
 
-### F. Arquivos e linha de comando
+### F. Files and command line
 
-51. Procurar texto em uma árvore de pastas, com filtros por nome.
-52. Encontrar arquivos repetidos pelo conteúdo.
-53. Sincronizar duas pastas, com modo que só mostra o que faria.
-54. Empacotar e extrair arquivos no formato `tar`.
-55. Lista de tarefas em linha de comando, com arquivo que nunca fica pela metade.
-56. Executor de tarefas parecido com o `make`, que refaz só o necessário.
-57. Renomear arquivos em lote por um padrão, sem perder nenhum em conflitos.
-58. Medir o uso de disco por pasta e mostrar as maiores.
-59. Guardar versões de arquivos por hash do conteúdo, com registro e restauração.
-60. Ordenar um arquivo de 200 MB usando no máximo 64 MiB de memória.
+51. Search for text in a tree of folders, with filters by name.
+52. Find repeated files by content.
+53. Synchronize two folders, with a mode that only shows what it would do.
+54. Pack and extract files in the `tar` format.
+55. To-do list on the command line, with a file that is never left half-written.
+56. Task runner similar to `make`, that redoes only what is needed.
+57. Rename files in bulk by a pattern, without losing any in conflicts.
+58. Measure the disk use by folder and show the largest ones.
+59. Keep versions of files by hash of the content, with a record and restoration.
+60. Sort a file of 200 MB using at most 64 MiB of memory.
 
-### G. Bytes e baixo nível
+### G. Bytes and low level
 
-61. Descompactar arquivos `gzip`.
-62. Compactar e descompactar com códigos de Huffman, em um formato definido.
-63. Calcular SHA-256 de arquivos grandes.
-64. Ler um arquivo ELF e listar seções e símbolos.
-65. Ler PNG sem entrelaçamento e gravar em PPM.
-66. Reduzir e girar imagens PPM.
-67. Emular o processador CHIP-8 e imprimir a tela ao fim de N instruções.
-68. Alocador de memória simulado, com fusão de blocos livres e relatório de fragmentação.
-69. Codificar e decodificar Base64, Base32 e hexadecimal em fluxo.
-70. Banco de chave e valor em um arquivo binário, que se recupera de uma gravação interrompida.
+61. Decompress `gzip` files.
+62. Compress and decompress with Huffman codes, in a defined format.
+63. Calculate SHA-256 of large files.
+64. Read an ELF file and list sections and symbols.
+65. Read PNG without interlacing and write it in PPM.
+66. Reduce and rotate PPM images.
+67. Emulate the CHIP-8 processor and print the screen at the end of N instructions.
+68. Simulated memory allocator, with merging of free blocks and a fragmentation report.
+69. Encode and decode Base64, Base32 and hexadecimal as a stream.
+70. Key and value store in a binary file, that recovers from an interrupted write.
 
-### H. Concorrência
+### H. Concurrency
 
-71. Indexar muitos arquivos com várias threads e responder a consultas com várias palavras.
-72. Fila limitada entre produtores e consumidores, sem perder nem repetir itens.
-73. Simular a difusão de calor em uma grade com várias threads, com resultado idêntico ao de uma só.
-74. Transferências simultâneas entre contas, com o total conservado.
-75. Executar tarefas com dependências em um número fixo de threads.
-76. Gerar uma imagem do conjunto de Mandelbrot em paralelo.
-77. Contar os triângulos de um grafo com milhões de arestas, com várias threads.
-78. Pipeline de três fases, com cancelamento quando uma falha.
-79. Cache compartilhado em que cada chave é calculada uma única vez.
-80. Simular um elevador com pedidos simultâneos e registro em ordem definida.
+71. Index many files with several threads and answer queries with several words.
+72. Bounded queue between producers and consumers, without losing or repeating items.
+73. Simulate the diffusion of heat in a grid with several threads, with a result identical to that of a single one.
+74. Simultaneous transfers between accounts, with the total conserved.
+75. Run tasks with dependencies on a fixed number of threads.
+76. Generate an image of the Mandelbrot set in parallel.
+77. Count the triangles of a graph with millions of edges, with several threads.
+78. Pipeline of three phases, with cancellation when one fails.
+79. Shared cache in which each key is calculated only once.
+80. Simulate an elevator with simultaneous requests and a record in a defined order.
 
-### I. Serviços em rede local
+### I. Services on the local network
 
-Os testes ocultos são clientes e servidores em `127.0.0.1`.
+The hidden tests are clients and servers on `127.0.0.1`.
 
-81. Repasse de conexões pelo protocolo SOCKS5, com lista de destinos permitidos e limite de tempo.
-82. Quadro de avisos por WebSocket, com reconexão que não perde nem repete mensagens.
-83. Encurtador de endereços com dados que sobrevivem ao reinício.
-84. Sala de conversa por TCP, com nomes e mensagens privadas.
-85. Repasse de pedidos HTTP a vários servidores, com desvio dos que falham.
-86. Limite de pedidos por cliente, com janela deslizante.
-87. Servidor de chave e valor com um subconjunto do protocolo do Redis.
-88. Coletor de páginas que segue links até uma profundidade, com limite de conexões.
-89. Fila de trabalhos por HTTP, com novas tentativas e prazo de entrega.
-90. Servidor de métricas que recebe, agrega e expõe valores em texto.
+81. Relay of connections by the SOCKS5 protocol, with a list of allowed destinations and a time limit.
+82. Bulletin board over WebSocket, with reconnection that does not lose or repeat messages.
+83. Address shortener with data that survives the restart.
+84. Chat room over TCP, with names and private messages.
+85. Relay of HTTP requests to several servers, steering away from those that fail.
+86. Limit of requests per client, with a sliding window.
+87. Key and value server with a subset of the Redis protocol.
+88. Page collector that follows links up to a depth, with a limit of connections.
+89. Job queue over HTTP, with retries and a delivery deadline.
+90. Metrics server that receives, aggregates and exposes values in text.
 
-### J. Manutenção de um projeto existente
+### J. Maintenance of an existing project
 
-O agente recebe um projeto com vários arquivos, equivalente nas quatro linguagens, com 800 a 1.500 linhas em TypeScript. Os testes ocultos cobrem a mudança e o comportamento que já existia.
+The agent receives a project with several files, equivalent in the four languages, with 800 to 1,500 lines in TypeScript. The hidden tests cover the change and the behavior that already existed.
 
-91. Corrigir um cálculo errado em um sistema de estoque, a partir de um relato de usuário.
-92. Acrescentar desconto progressivo a um carrinho de compras.
-93. Achar e corrigir uma lentidão em um indexador de texto.
-94. Trocar o formato de gravação de uma agenda, lendo também os arquivos antigos.
-95. Acrescentar um operador e uma função a um interpretador.
-96. Fazer um importador continuar após linhas inválidas e relatar todas.
-97. Acrescentar desfazer e refazer a um editor de texto em linha de comando.
-98. Corrigir um erro que só aparece quando duas operações se sobrepõem.
-99. Separar um módulo que mistura leitura, regra e saída, mantendo a interface pública definida.
-100. Acrescentar permissões por usuário a um gerenciador de documentos.
+91. Fix a wrong calculation in a stock system, from a report of a user.
+92. Add a progressive discount to a shopping cart.
+93. Find and fix a slowness in a text indexer.
+94. Change the storage format of an address book, also reading the old files.
+95. Add an operator and a function to an interpreter.
+96. Make an importer continue after invalid lines and report all of them.
+97. Add undo and redo to a command-line text editor.
+98. Fix an error that only appears when two operations overlap.
+99. Separate a module that mixes reading, rule and output, keeping the defined public interface.
+100. Add permissions per user to a document manager.
 
-## Trocas feitas
+## Replacements made
 
-Estas mudanças usam a terceira exceção do primeiro compromisso: retirar uma vantagem que Types já teve. Só valem antes do congelamento. A substituta é da mesma categoria, com dificuldade igual ou maior, não tem programa em Types e não aparece nas especificações nem no plano. A dificuldade é conferida na criação dos enunciados: a referência em TypeScript da substituta tem pelo menos tantas linhas quanto a da tarefa que saiu.
+These changes use the third exception of the first commitment: removing an advantage that Types already had. They only count before the freeze. The replacement is from the same category, with equal or greater difficulty, has no program in Types and does not appear in the specifications or in the plan. The difficulty is checked when the statements are created: the reference in TypeScript of the replacement has at least as many lines as that of the task that left.
 
-**24 de dezembro de 2026, no commit que acrescentou esta seção.** O quarto compromisso proíbe usar as tarefas como exemplo, teste ou medida, e nós já havíamos feito isso.
+**December 24, 2026, in the commit that added this section.** The fourth commitment forbids using the tasks as an example, test or measure, and we had already done that.
 
-| Tarefa | Antes | Agora | Onde já aparecia |
+| Task | Before | Now | Where it already appeared |
 | --- | --- | --- | --- |
-| 1 | Contar palavras e listar as mais frequentes, com desempate alfabético. | Agrupar nomes escritos de formas diferentes, com acentos, abreviações e trocas de letras, por regras de semelhança definidas. | `tests/programs/word-count` |
-| 2 | Quebrar parágrafos em uma largura, justificando as linhas. | Juntar duas versões de um texto a partir do original comum, marcando os conflitos. | `tests/programs/text-columns` |
-| 4 | Procurar com expressões regulares simples: `.`, `*`, `+`, `?`, classes, âncoras e grupos. | Converter um texto com indentação em uma árvore numerada, com referências entre seções e aviso das que não existem. | `tests/programs/grep` |
-| 11 | Ler JSON e imprimi-lo em forma canônica, com erros que indicam a posição. | Converter dados entre o formato binário MessagePack e um texto definido, com erros que indicam a posição. | `tests/programs/json-reader` |
-| 17 | Agrupar registros e calcular soma, média, mediana e percentis. | Reconstruir o estado de contas a partir de um diário de eventos fora de ordem, com correções e estornos. | Critério do Types-2 até este registro |
-| 21 | Menor caminho em um grafo com pesos, com o trajeto. | Emparelhar dois grupos pelo menor custo total e mostrar os pares. | Critério do Types-2 até este registro |
-| 24 | Árvore balanceada com inserção, remoção e consulta por intervalo. | Texto longo guardado em pedaços, com inserção, remoção e leitura por posição, em um milhão de operações. | `tests/programs/search-tree` |
-| 33 | Simulação de corpos com gravidade, com resultado exato bit a bit. | Simular um circuito com resistores, capacitores e fontes, passo a passo, com resultado exato bit a bit. | `tests/programs/bodies` |
-| 41 | Calculadora com variáveis, funções e precedência. | Motor de regras lógicas, com fatos, cláusulas e variáveis, que lista as respostas em ordem definida. | `tests/programs/calculator` e o exemplo do Types-2 |
-| 42 | Interpretador de um Lisp pequeno, com funções que capturam variáveis. | Interpretador de uma linguagem com objetos, protótipos e tratamento de erros. | Critério do Types-2 até este registro |
-| 49 | Simplificar expressões algébricas e calcular derivadas. | Deduzir os tipos de uma linguagem funcional pequena, sem anotações, e mostrar o mais geral de cada função. | Critério do Types-2 até este registro |
-| 71 | Contar palavras de muitos arquivos com várias threads. | Indexar muitos arquivos com várias threads e responder a consultas com várias palavras. | `tests/programs/word-count` |
-| 73 | Multiplicar matrizes grandes com várias threads. | Simular a difusão de calor em uma grade com várias threads, com resultado idêntico ao de uma só. | `tests/programs/matmul` |
-| 77 | Ordenar 20 milhões de inteiros em paralelo. | Contar os triângulos de um grafo com milhões de arestas, com várias threads. | `tests/programs/merge-sort` |
-| 81 | Servidor HTTP de arquivos, com intervalos de bytes e proteção contra caminhos externos. | Repasse de conexões pelo protocolo SOCKS5, com lista de destinos permitidos e limite de tempo. | Carga “Arquivo” do marco HTTP |
-| 82 | API de tarefas em HTTP e JSON, com validação e paginação. | Quadro de avisos por WebSocket, com reconexão que não perde nem repete mensagens. | Cargas “JSON” e “Validação” do marco HTTP |
+| 1 | Count words and list the most frequent ones, with ties broken alphabetically. | Group names written in different ways, with accents, abbreviations and swapped letters, by defined rules of similarity. | `tests/programs/word-count` |
+| 2 | Break paragraphs at a width, justifying the lines. | Merge two versions of a text from the common original, marking the conflicts. | `tests/programs/text-columns` |
+| 4 | Search with simple regular expressions: `.`, `*`, `+`, `?`, classes, anchors and groups. | Convert a text with indentation into a numbered tree, with references between sections and a warning of those that do not exist. | `tests/programs/grep` |
+| 11 | Read JSON and print it in canonical form, with errors that indicate the position. | Convert data between the binary format MessagePack and a defined text, with errors that indicate the position. | `tests/programs/json-reader` |
+| 17 | Group records and calculate sum, mean, median and percentiles. | Rebuild the state of accounts from a journal of events out of order, with corrections and reversals. | Criterion of Types-2 until this record |
+| 21 | Shortest path in a graph with weights, with the route. | Match two groups by the lowest total cost and show the pairs. | Criterion of Types-2 until this record |
+| 24 | Balanced tree with insertion, removal and query by interval. | Long text kept in pieces, with insertion, removal and reading by position, in one million operations. | `tests/programs/search-tree` |
+| 33 | Simulation of bodies with gravity, with a result exact bit by bit. | Simulate a circuit with resistors, capacitors and sources, step by step, with a result exact bit by bit. | `tests/programs/bodies` |
+| 41 | Calculator with variables, functions and precedence. | Engine of logic rules, with facts, clauses and variables, that lists the answers in a defined order. | `tests/programs/calculator` and the example of Types-2 |
+| 42 | Interpreter of a small Lisp, with functions that capture variables. | Interpreter of a language with objects, prototypes and error handling. | Criterion of Types-2 until this record |
+| 49 | Simplify algebraic expressions and calculate derivatives. | Deduce the types of a small functional language, without annotations, and show the most general one of each function. | Criterion of Types-2 until this record |
+| 71 | Count words of many files with several threads. | Index many files with several threads and answer queries with several words. | `tests/programs/word-count` |
+| 73 | Multiply large matrices with several threads. | Simulate the diffusion of heat in a grid with several threads, with a result identical to that of a single one. | `tests/programs/matmul` |
+| 77 | Sort 20 million integers in parallel. | Count the triangles of a graph with millions of edges, with several threads. | `tests/programs/merge-sort` |
+| 81 | HTTP server of files, with byte ranges and protection against outside paths. | Relay of connections by the SOCKS5 protocol, with a list of allowed destinations and a time limit. | “File” load of the HTTP milestone |
+| 82 | Task API in HTTP and JSON, with validation and pagination. | Bulletin board over WebSocket, with reconnection that does not lose or repeat messages. | “JSON” and “Validation” loads of the HTTP milestone |
 
-**Na mesma data, comando do C.** Era `clang -std=c17 -O2 -Wall`, que esconde as funções POSIX prometidas e não liga as bibliotecas de matemática e de threads. As opções novas só ajudam o C.
+**On the same date, command of C.** It was `clang -std=c17 -O2 -Wall`, which hides the promised POSIX functions and does not link the math and thread libraries. The new options only help C.

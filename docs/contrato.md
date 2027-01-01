@@ -21,7 +21,7 @@ The language, the commands, the exit codes and the messages of the compiler are 
 
 ## Running
 
-Everything runs on the host of the session, which is Linux. Nothing is tested on the infrastructure of GitHub.
+Everything runs on the host of the session, which is Linux. The only tests on the infrastructure of GitHub are those of [Windows on GitHub](#windows-on-github), and they do not replace any of these.
 
 ```
 tools/setup-host.sh                                      # once per host
@@ -83,6 +83,20 @@ Each thread merges its own PR when the validation of the last commit is not reje
 
 - changing guarantees, scope or goals of the language;
 - removing or loosening a test, an expected result, an item of `tests/required.json` or the comparator.
+
+## Windows on GitHub
+
+Linux and Wine are tested on the host of the session, never on GitHub. The exception is what that host cannot test: a real Windows. The workflow [`windows.yml`](../.github/workflows/windows.yml) runs there, on a virtual machine of GitHub, only when somebody asks for it, never on a push nor on a PR:
+
+```
+gh api -X POST repos/Gabuito/types/actions/workflows/windows.yml/dispatches -f ref=BRANCH -f 'inputs[sha256]=SHA256'
+```
+
+- **What is tested.** The SHA-256 is that of the `types.exe` that the host of the session generated and validated. The workflow builds the compiler of the same commit and stops if its sum is another one, so the tested file is the same, byte by byte. That first job runs on Linux, but it tests nothing there.
+- **What runs.** The groups of [`tools/lib/windows.ts`](../tools/lib/windows.ts), each one on its own machine: the comparison without measures, the tests of the compiler that the kit runs, and the ones that the kit leaves out. A test that fails rejects the pass.
+- **Name.** The results are of "Windows (virtual machine of GitHub)", never of a physical computer. Times from there are not a measure of performance.
+- **The logs are public.** Of a failure, only the name of the test appears. `inputs[details]=true` writes the rest, and is only for a failure that is known not to be exploitable in a published version.
+- **Permissions.** The workflow only reads the repository and has no secret. The actions it uses are only those of GitHub, fixed by commit.
 
 ## Performance and limits of Wine
 

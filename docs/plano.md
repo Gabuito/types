@@ -12,7 +12,7 @@ This plan divides the [specification 0.2](especificacao.md) into small stages af
 | [Types-4](#types-4-performance) | `struct`, `f32`, optimizer and live function replacement | Up to 1.2 times the time of `clang -O2` |
 | [Types-5](types-5.md) | System threads managed by the code, `async` and HTTP server with several threads | Zero data races, and the [HTTP milestone](marco-http.md) measured |
 | **[Test with agents](teste-de-agentes.md)** | Published result | Types wins, by the rules already fixed |
-| [Types-6](#types-6-living-with-what-exists) | C, `raw` with pointers, `https`, packages, `private` and `own` in fields | SQLite is used, a program in C uses Types, and a package from outside is installed |
+| [Types-6](#types-6-living-with-what-exists) | C, `raw` with pointers, `https`, packages, `private` and `own` in fields, and an exact decimal | SQLite is used, a program in C uses Types, and a package from outside is installed |
 | [Types-6a](#types-6a-arm64) | ARM64: Linux first, then macOS | The same tests pass on ARM64, and the speed is measured on a real machine |
 | [Types-7](#types-7-borders-with-typescript) | `unknown`, `any` in the runner, `simd`, import of TypeScript and renaming in the whole project | A real TS file is imported and a module runs in Node |
 | [Types-8](#types-8-kernel) | `throws never` and `kernel` profile | A minimal kernel survives every injected failure |
@@ -166,6 +166,43 @@ The compiler repeats the random draws of the model before the stage closes.
   - A defect inside the call ends the process, also in a server that would end only one answer: skipping the C code would leave its locks and memory half done.
 - **Freeing an `own` does not run code of the program,** not even when a package created it. Undoing something, such as a transaction, can fail and has effects, and nothing of this would appear at the `}`. The package receives the function that does the work and undoes it in the [`catch`](types-4.md#8-undoing-and-letting-the-error-go-on).
 
+### Exact decimal
+
+Money needs fractions that are exact. `f64` does not have them, and `0.1 + 0.2` is `0.30000000000000004`. This is the direction, not the norm: a number with a fixed quantity of decimal places, which is part of the type.
+
+```ts
+const price: decimal<2> = 19.90;
+const total = price + 5.10;   // 25.00, exact
+```
+
+**The forms compared**
+
+| Form | What it gives | What is missing |
+| --- | --- | --- |
+| An integer in cents, with functions. It works today | Exact sums, and the defect of overflow | Cents and thousandths are the same type, so adding one to the other compiles. Each program writes its own rounding, text and JSON |
+| A `struct` in `std` or in a package | One rounding, and a name of its own | There are no operators for new types, so a sum is `add(a, b)`. A `struct` is not accepted in JSON or as a key, and has no literal |
+| **A type of the language** | Operators, literals, JSON, keys, and different places refused by the compiler | It costs more: it changes the compiler, and the name `decimal` becomes reserved |
+
+**Decision:** the type of the language. It is the only one in which the wrong program does not compile and the right one is written as with any number. By the [single way](especificacao.md#a-single-way), there is then no money type in `std` and no package for it. An integer is still right for counting.
+
+**Why in Types-6:** it is where programs start to exchange values with databases, C and packages from outside. If the type came later, each package would already have its own. And it has to be before 1.0, because it reserves a name, which enters `breaking`.
+
+**What changes**
+
+- **Calculations:** `+`, `-` and comparisons only between equal quantities of places, and always exact. With different ones, `T0302`. Going to more places is a conversion, and is exact.
+- **Rounding:** never by itself. Multiplying, dividing and going to fewer places can lose digits, so they are functions in which the rounding is always written, without a default: a bank and a tax can ask for different ones.
+- **Overflow:** `D0002`, as in an integer. There is no `NaN`, infinity or `-0`. Dividing by zero is `D0003`.
+- **Text:** `${price}` always writes all the places, as in `19.90`. `parse` refuses a text with more places than the type, and never rounds it.
+- **JSON:** a number, written and read by its digits, without going through `f64`. One with more places than the type is `InvalidJson`. Who reads it in JavaScript can still lose digits there, as already happens with a large `u64`.
+
+**What the norm has to decide:** the size, which is the same for every `decimal`: 64 bits hold 18 digits, and 128 bits, 38; the form of the functions that round, and the product by an integer; and how to divide a total into parts whose sum is the total. Two rules with the same result are not accepted.
+
+**Speed:** nothing was measured, so nothing is promised. A sum should cost close to that of an integer. A product and a division need a larger number in the middle, and cost more. The size is chosen after measuring both.
+
+### Files at a position
+
+`std/fs` reads from the start to the end and writes at the end. In this stage it also reads and writes at a position, with bytes that go to an array of the program, without creating a `string` for each piece; shortens a file; locks a file against another process; and confirms on the disk the folder that holds a name. Databases and the work in [batches](#after-version-10) need it. The norm decides if this is a third resource or part of `FileReader` and `FileWriter`.
+
 ### TLS and packages
 
 - **TLS:** `sendRequest` accepts `https`. The server chooses the certificate by the name that the client asks for, and a single certificate is the common case of the same form, not another option. It uses a C library already audited. The check of the certificate and of the name cannot be turned off by an option.
@@ -184,6 +221,8 @@ The compiler repeats the random draws of the model before the stage closes.
 | Declaration of C by hand and `types bind` | Only `types bind`, which generates the file | A declaration by hand can disagree with the `.h` without a warning |
 | `export` and `export "C"` | Both stay | Only the second has the calling form of C, and refuses types that C does not have |
 | `types.json` and a package file | Only `types.json` | The project and the package are the same folder |
+| `decimal<2>`, `f64` and an integer in cents | `decimal` for a value with exact places, `f64` for measures and science, an integer to count | Each one is wrong in the work of the others |
+| `decimal<2>` and a money type in a package | Only the first. The currency, when there is one, is another field | Two would need conversions between them |
 
 **Accepted:** `Account`, above, and `raw { const first = p.read(); }`, with `p: ptr<u32>`.
 
@@ -201,6 +240,8 @@ The compiler repeats the random draws of the model before the stage closes.
 | `p.read()` outside of `raw` | Access without a check |
 | A managed `ref` passed to C that stores it | The collector can free the object |
 | `class Account { ... }` | Use an `interface` and functions |
+| `price + rate`, with `decimal<2>` and `decimal<4>` | The places are different: convert one of them |
+| `const price: decimal<2> = 19.905;` | It would lose a digit |
 
 **Ready when**
 
@@ -209,6 +250,7 @@ The compiler repeats the random draws of the model before the stage closes.
 - The layout of a thousand random `struct`s is identical to that of `clang` on both systems.
 - `sendRequest` reads an `https` page on both systems and refuses a certificate that is expired, of another name or of an unknown authority.
 - A package kept outside of this repository, with a dependency on another, is installed and updated without changing the compiler. A content different from the hash is refused.
+- `decimal` gives the same results as a known reference in one million drawn operations, in each rounding, at the limits of the size and in the text and JSON of both directions. Its speed is measured against the same program with an integer, and published.
 - Each refused use of a `private` field has a test in two modules, and an accepted random program with `private` gives the same result without the word.
 
 ## Types-6a: ARM64
@@ -356,7 +398,9 @@ GitHub offers [ARM64 machines at no cost to public repositories](https://docs.gi
 
 ## After version 1.0
 
-With 1.0 published, the phase of **native frameworks** starts, made in parallel to widen the ecosystem. They are common packages, outside of the compiler and without special access. That is why 1.0 must have packages, versions and a stable API. Which frameworks and in what order is left for that phase.
+With 1.0 published, the phase of **native frameworks** starts, made in parallel to widen the ecosystem. They are common packages, outside of the compiler and without special access. That is why 1.0 must have packages, versions and a stable API. Which frameworks and in what order is left for that phase. The goals are already recorded in the issues with the label [`after-1.0`](https://github.com/Gabuito/types/issues?q=label%3Aafter-1.0).
+
+One of them is the **work in batches** that today runs in COBOL, for who wants to take it to common servers: records of fixed size, the EBCDIC text and the packed decimal of the mainframe, sorting a file larger than the memory, going on from where the work stopped, and checking the totals. It is a package, and not part of the language, because only this work needs it. It does not run inside a mainframe and does not translate COBOL. From the language, it asks for the [exact decimal](#exact-decimal) and the [files at a position](#files-at-a-position), both in Types-6, and the threads of Types-5.
 
 ## Cost of the test with agents
 

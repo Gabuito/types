@@ -688,6 +688,7 @@ gc_grow:
         call    os_commit.again
         test    rax, rax
         jz      .no
+        lock add qword [D(D_HELD)], 4096 ; heap_close takes off all of the table
 .tabled:
         add     qword [rbx+HP_READY], GROW_BLOCKS
         cmp     [rbx+HP_READY], r12

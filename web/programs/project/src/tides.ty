@@ -1,0 +1,31 @@
+import { assertEqual } from "std/test";
+
+export class NoTides extends Error {}
+
+export function highest(levels: readonly f64[]): f64 throws NoTides {
+  if (levels.length === 0) throw new NoTides();
+  return levels.reduce((best, x) => Math.max(best, x), levels[0]);
+}
+
+test("the highest level", () => {
+  assertEqual(try highest([1.5, 2.25, 0.5]), 2.25);
+});
+
+test("one that fails", () => {
+  assertEqual(try highest([1.5]), 2.25);
+});
+
+test("one that throws", () => {
+  assertEqual(try highest([]), 0);
+});
+
+test("one that reaches a defect", () => {
+  const none: u32[] = [];
+  const at: usize = none.length;
+  assertEqual(none[at], 1);
+});
+
+test("one that writes", () => {
+  print("only shown if it fails");
+  assertEqual<u32>(1, 2);
+});

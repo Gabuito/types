@@ -307,9 +307,9 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
     const inCode = (start: number) => [a, b].every((one) => one[start] === 0xba && one[start + 5] === 0xb9)
       && same(a.readUInt32LE(start + 1) * 2 ** 23 + a.readUInt32LE(start + 6), b.readUInt32LE(start + 1) * 2 ** 23 + b.readUInt32LE(start + 6));
     // Ou em dois `mov dword [estado da thread + lugar], metade`: 12 bytes cada um no Linux, por fs, e 10 no Windows, por rcx.
-    const [store, long] = a.toString("latin1", 0, 2) === "MZ" ? ["c781", 10] : ["64c70425", 12];
+    const [store, long] = one.toString("latin1", 0, 2) === "MZ" ? ["c781", 10] : ["64c70425", 12];
     const half = (one: Buffer, start: number) => one.readUInt32LE(start + long - 4);
-    const inStore = (start: number) => [a, b].every((one) => [start, start + long].every((from) => one.toString("hex", from, from + store.length / 2) === store))
+    const inStore = (start: number) => [a, b].every((all) => [start, start + long].every((from) => all.toString("hex", from, from + store.length / 2) === store))
       && same(half(a, start) + half(a, start + long) * 2 ** 32, half(b, start) + half(b, start + long) * 2 ** 32);
     const inData = (start: number) => same(Number(a.readBigUInt64LE(start)), Number(b.readBigUInt64LE(start)));
     const backs = Array.from({ length: 24 }, (_, back) => i - back);

@@ -123,8 +123,13 @@ function pathFrom(start: Func, held: boolean): u64[] {
     let next: Call | null = null;
     for (let call = f.calls; call !== null; call = call.next) {
       const callee = origin(call.func!);
-      const waits: boolean = canWait(callee) && (callee.rests || callee.waits < (making ? f.makes : f.waits));
-      if (making ? (call.holds && waits) || (callee.makes !== 0 && callee.makes < f.makes) : !call.holds && waits) {
+      const waits: boolean =
+        canWait(callee) && (callee.rests || callee.waits < (making ? f.makes : f.waits));
+      if (
+        making
+          ? (call.holds && waits) || (callee.makes !== 0 && callee.makes < f.makes)
+          : !call.holds && waits
+      ) {
         next = call;
       }
     }

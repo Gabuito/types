@@ -49,7 +49,8 @@ export const TY_VALUE: u64 = 0x10000000000; // added to the multiple of TY_MANAG
 // does not see.
 export const TY_POINTER: u64 = 0x40000000000;
 
-export const ONLY_IN_STD: string = "%1k: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach";
+export const ONLY_IN_STD: string =
+  "%1k: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach";
 
 // kinds of type
 export const TR_ARRAY: u64 = 0;
@@ -940,7 +941,8 @@ export const MAX_TEMPLATES: u64 = 64;
 export const MAX_TEMPLATE: u64 = 200;
 
 // What a `catch` needs. The second argument is the name of the error.
-export const CATCH_FORM: string = "`switch`: a `catch` chooses by the kind of the error, as in `switch (%2m.kind) { case \"Name\": ... }`";
+export const CATCH_FORM: string =
+  "`switch`: a `catch` chooses by the kind of the error, as in `switch (%2m.kind) { case \"Name\": ... }`";
 export const RELATED_DECLARED: u64 = 0;
 export const RELATED_MOVED: u64 = 1;
 export const RELATED_FREED: u64 = 2;

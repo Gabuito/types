@@ -434,7 +434,7 @@ export function main(): 0 | 1 uses io.out {
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
 - `std/memory`: `collectMemory memoryStats`. Memory needs no calls: they are to collect at a known moment, such as after loading a large file, and to measure.
-- `std/thread`: `scope region cpuCount coreGroups`, `Atomic` and `Shared`, for threads of the system. No two threads reach a value that one of them can change: the compiler refuses what a task captures or returns if it does not cross.
+- `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`, for threads of the system. No two threads reach a value that one of them can change: the compiler refuses what a task captures or returns if it does not cross.
 
 ```ts
 import { Atomic, scope, Shared, Task, ThreadFailed } from "std/thread";
@@ -458,6 +458,8 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
   }); // here every task has ended; the first error of one is thrown
 }
 ```
+
+  For data that changes: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.

@@ -506,7 +506,11 @@ function queueIn(m: Compiler, type: u64, ref seen: Set<u64>): u64 {
   } else if (kind === TR_COLLECTION) {
     found = record.values === 0 ? 0 : queueIn(m, record.values, ref seen);
   } else if (kind === TR_INTERFACE) {
-    for (let field: Field | null = record.fields; field !== null && found === 0; field = field.next) {
+    for (
+      let field: Field | null = record.fields;
+      field !== null && found === 0;
+      field = field.next
+    ) {
       found = queueIn(m, field.type, ref seen);
     }
   } else if (kind === TR_UNION) {
@@ -764,8 +768,9 @@ function checkLeaving(ref m: Compiler, ref n: Node): void throws Rejected | Limi
     never ? 323 : 324,
     n,
     never
-      ? isTask ? "this is %2t, which a task cannot return, because it would go to another thread"
-      : "this is %2t, which cannot go to another area"
+      ? isTask
+        ? "this is %2t, which a task cannot return, because it would go to another thread"
+        : "this is %2t, which cannot go to another area"
       : isTask
         ? "this is %2t, which is of the thread of the task: write `copy` before it, for who joins it to have one"
       : isLock
@@ -1147,7 +1152,10 @@ function usesArea(m: Compiler, type: u64): boolean {
     return false;
   }
   const inner: u64 = withoutNull(type);
-  return inner !== TY_STRING && !isWhole(inner) && !isLiterals(m, inner) && threadType(m, inner) === 0;
+  return inner !== TY_STRING
+    && !isWhole(inner)
+    && !isLiterals(m, inner)
+    && threadType(m, inner) === 0;
 }
 
 // m.lock(f) and m.repair(f). The function gets what the Mutex keeps, of this type.
@@ -1207,7 +1215,12 @@ function checkLock(
 }
 
 // The parameter of a function given to lock has the type of what it gets, and is a place where that is one.
-function lendTo(ref m: Compiler, ref f: Func, type: u64, marked: boolean): void throws Rejected | Limit {
+function lendTo(
+  ref m: Compiler,
+  ref f: Func,
+  type: u64,
+  marked: boolean,
+): void throws Rejected | Limit {
   if (f.params === null) {
     try addParameter(ref m, ref f, 0, type, marked);
     return;
@@ -1689,7 +1702,11 @@ export function checkThreadMethod(
     let word: u64 = owned !== 0 ? L_JOIN_TAKEN : isNothing ? L_JOIN_NOTHING : L_JOIN_TASK;
     if (count !== 0) {
       const options = list!;
-      try takeTimeout(ref m, ref options, "`join` only has the option `timeout`, in milliseconds: write `join({ timeout: 500 })`");
+      try takeTimeout(
+        ref m,
+        ref options,
+        "`join` only has the option `timeout`, in milliseconds: write `join({ timeout: 500 })`",
+      );
       word = owned !== 0 ? L_JOIN_TAKEN_WITHIN : L_JOIN_WITHIN;
     }
     const types = isNothing && count === 0 ? null : inside;

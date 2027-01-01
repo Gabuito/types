@@ -1278,3 +1278,24 @@ for (const one of all) { sum += one.lock((ref a) => { a.push(1); return u64(a[0]
 print(sum);
 ---
 12502500
+=== ok a Mutex in a generic, of a number, a struct and a Map
+struct Dot { x: i32; }
+function hold<T extends Copyable>(value: T, other: T): T { const m = new Mutex<T>(copy value); return m.lock((ref x) => copy x); }
+function put<T extends Copyable>(all: Mutex<Map<string, T>>, key: string, value: T): usize { return all.lock((ref m) => { m.set(key, copy value); return m.size; }); }
+***
+print(hold<u32>(5, 6));
+const dot: Dot = { x: 3 };
+print(hold(dot, dot).x);
+print(hold<u32[]>([1, 2], []).length);
+print(hold("a", "b"));
+const all = new Mutex<Map<string, u32[]>>(new Map());
+const list: u32[] = [1];
+put(all, "a", list);
+list.push(2);
+print(`${put(all, "b", list)} ${all.lock((ref m) => m.get("a")!.length)}`);
+---
+5
+3
+2
+a
+2 1

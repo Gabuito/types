@@ -3,7 +3,7 @@
 Types-5 adds to [Types-4](types-4.md) system threads managed by the code, `async` and `await`, values shared between threads without a data race, control of the managed memory, and an HTTP server with several threads. This document sets the rules and only says what changes. What it does not mention stays as in Types-4, [Types-3](types-3.md), [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-5.md](resumo-types-5.md).
-- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), and, of `std/thread`, [`Shared`](#sharedt) with `region`, [`Atomic`](#atomict) and [tasks](#4-tasks) with a common function. Not yet: `Mutex`, `Channel`, `async`, cancellation, `containDefects`, and the server with several threads. Until cancellation is there, a task that already runs when a sibling throws goes on to its end, and `scope` only throws after it. **Not fulfilled yet:** the result of a task is copied twice, once at its end and once in `join`, where [the text](#literals-that-run-elsewhere) promises one copy ([issue 154](https://github.com/Gabuito/types/issues/154)). The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), and, of `std/thread`, [`Shared`](#sharedt) with `region`, [`Atomic`](#atomict), [`Mutex`](#mutext), [`Channel`](#channelt) and [tasks](#4-tasks) with a common function. Not yet: `async`, cancellation, `containDefects`, and the server with several threads. So no defect leaves a [broken lock](#a-broken-lock) yet: it still ends the process. Until cancellation is there, a task that already runs when a sibling throws goes on to its end, and `scope` only throws after it. **Not fulfilled yet:** the result of a task is copied twice, once at its end and once in `join`, where [the text](#literals-that-run-elsewhere) promises one copy ([issue 154](https://github.com/Gabuito/types/issues/154)). The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the six documents is refused, never accepted with another meaning.
 - A valid Types-4 program is a valid Types-5 program with the same result, except for what [section 13](#13-compatibility) lists.
 
@@ -170,16 +170,17 @@ const user = await cache.lock((ref all) => copy all.get(key));
 
 | Method | Meaning |
 | --- | --- |
-| `new Mutex<T>(value)` | `value` is what crosses, `copy x`, `new Map()`, `new Set()` or `[]` |
+| `new Mutex<T>(value)` | `value` is what crosses, `copy x`, `new Map()`, `new Set()`, or an object or array written there, such as `{ ... }` and `[]`. In these, each part follows this same rule, at any depth: a managed variable without `copy`, or the result of a call, is `T0324` |
 | `lock<R extends Nullable, E, F>(f: (ref value: T) => R throws E uses F): R throws E uses F` | Waits for the lock, runs `f`, lets go. For a `T` that is `own`, the parameter is `value: ref T` |
 | `isBroken(): boolean`, `repair(f)` | [A lock that a defect left](#a-broken-lock). `repair` has the type of `lock` |
 
-- `T` is what `copy` accepts, a `string`, a `struct`, a `Shared` or an `own T[]`, which is freed with the `Mutex`. For a scalar, `T0302`: use `Atomic`. For a resource, `T0323`: [use a `Channel`](#waiting-with-a-lock-held).
-- For a `string`, a `struct` and a `Shared`, `value` is the place itself, and `value = other` changes what the `Mutex` keeps. This is the only `ref` to a `string` or a `Shared`. A managed `T` keeps the rule of [assigning to a `ref`](types-4.md#assigning-to-a-ref-parameter): change it, or keep a `Mutex<Shared<T>>` and exchange the whole.
+- `T` is what `copy` accepts, a `string`, a type of literals, a `struct`, a `Shared` or an `own T[]`, which is freed with the `Mutex`. For a scalar, `T0302`: use `Atomic`. For a resource, `T0323`: [use a `Channel`](#waiting-with-a-lock-held).
+- For a `string`, a type of literals, a `struct` and a `Shared`, `value` is the place itself, and `value = other` changes what the `Mutex` keeps. This is the only `ref` to a `string` or a `Shared`. A managed `T` keeps the rule of [assigning to a `ref`](types-4.md#assigning-to-a-ref-parameter): change it, or keep a `Mutex<Shared<T>>` and exchange the whole.
 - **`f` is a common function,** never `async`: `T0302`. **It cannot wait:** [`T0514`](#waiting-with-a-lock-held).
 - **An error goes up** through `lock`, which lets go. What `f` had already changed stays changed.
 - **A lock that is let go is free for who runs first,** and is never kept for a task that is still stopped. If not, a common call of `lock` could occupy the thread in which that task would have to run.
 - The area of the `Mutex` is collected only when it grows, by who holds it, while the others wait. A collection of a thread does not visit it. So a large cache here costs nothing to the requests that do not touch it, and a `lock` that adds to it can take long: the time is in `memoryStats` of who made it.
+- **Each `Mutex` of a managed `T` costs an area:** about 16 KiB, and some 25 µs to make. On Linux, a process can have about 13,000 of them alive, because the system limits the pieces of memory of a process (`vm.max_map_count`). After that, it ends with `memory exhausted`. For a lock in each of many objects, use one `Mutex` for the `Map` that has them, or a few. A `Mutex` of a text, a `struct`, a `Shared` or an `own` has no area.
 - The order in which the waiting threads enter is not defined, but none waits forever while the others let go.
 
 #### Waiting with a lock held
@@ -215,7 +216,7 @@ while (true) {
 
 ### `Channel<T>`
 
-A queue between threads. `T` is a scalar, `string`, `struct`, `Shared`, `own T[]` or a resource other than `FileWriter`. `own` is accepted as this type argument, as that of `Mutex` and `Task`, and as [a result](#own-as-a-result), and in no other. A managed object goes in a `Shared`. While it is in the queue, a text belongs to the `Channel`: `send` copies it, and so does `receive`.
+A queue between threads. `T` is a scalar, `string`, a type of literals, `struct`, `Shared`, `own T[]` or a resource other than `FileWriter`. `own` is accepted as this type argument, as that of `Mutex` and `Task`, and as [a result](#own-as-a-result), and in no other. A managed object goes in a `Shared`. While it is in the queue, a text belongs to the `Channel`: `send` copies it, and so does `receive`.
 
 | Method | Meaning |
 | --- | --- |

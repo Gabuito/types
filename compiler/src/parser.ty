@@ -1012,6 +1012,7 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
         if (m.tokens[token].kind === KW_RAW && m.tokens[token + 1].kind === P_LBRACE) {
           f.hasRaw = true;
         }
+        f.rests = f.rests || wordAt(m, token) === L_WAITS;
       }
       m.token = end;
     } else {

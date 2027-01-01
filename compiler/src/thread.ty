@@ -141,7 +141,7 @@ import {
   W_UPDATE,
   W_WRITE,
 } from "./defs.ty";
-import { checkGeneric, functionNamed, inInstance, keep } from "./generic.ty";
+import { checkGeneric, functionNamed, inInstance, keep, outerFunction } from "./generic.ty";
 import { countList, made, madeNumber, noteCall, noteNamed } from "./members.ty";
 import {
   Limit,
@@ -395,7 +395,7 @@ function checkHeldContent(ref m: Compiler, word: u64, type: u64, at: u64): void 
     try reject(
       ref m,
       325,
-      at,
+      m.func !== null && inInstance(m) ? outerFunction(m).arguments!.at : at, // where the generic is used
       "%1t has %2t, and a `Mutex` or a `Channel` does not go in another one, which could be itself and never be freed: keep both side by side, in an object of a `Shared`",
       type,
       inside,

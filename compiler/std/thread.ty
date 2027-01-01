@@ -320,6 +320,7 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
 }
 
 export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean): void throws E uses F {
+  #waits();
   const all: (value: u64) => u8 throws E uses F = (value) => {
     try f(value);
     return 0;
@@ -815,6 +816,7 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
 }
 
 export function #scopeNothing<E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => void throws E uses F, check: (options: ScopeOptions) => void throws C): void throws E | C uses F {
+  #waits();
   const all: (ref tasks: Tasks) => u8 throws E uses F = (ref tasks) => {
     try body(ref tasks);
     return 0;

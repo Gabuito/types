@@ -700,6 +700,12 @@ function errorTitle(code: u64): string {
   if (code === 324) {
     return "missing_copy";
   }
+  if (code === 325) {
+    return "nested_shared";
+  }
+  if (code === 514) {
+    return "forbidden_wait";
+  }
   if (code === 515) {
     return "task_escapes";
   }

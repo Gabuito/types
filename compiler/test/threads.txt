@@ -797,3 +797,396 @@ try scope((ref tasks) => {
 });
 ---
 109
+=== T0302 a Mutex of a number
+***
+const m = new Mutex<§u32>(0);
+=== T0323 a Mutex of a resource
+import { Connection } from "std/net";
+function f(c: own Connection): void { const m = new Mutex<§own Connection>(c); }
+***
+=== T0325 a Mutex that leads to another one
+interface App { readonly pages: Mutex<string>; }
+function f(app: Shared<App>): void { const m = new Mutex<§Shared<App>>(app); }
+***
+=== T0325 a Channel in an object of a Mutex
+interface Node { name: string; readonly next: Map<string, Channel<u32>>; }
+function f(m: Mutex<§Node[]>): void {}
+***
+=== T0325 a Channel of a Mutex
+***
+const c = new Channel<§Mutex<string>>(1);
+=== T0325 in the instance of a generic
+function f<T extends Copyable>(value: T): void { const m = new Mutex<T>(copy value); print(`${m.isBroken()}`); }
+interface App { readonly pages: Mutex<string>; }
+function g(app: Shared<App>): void { §f(app); }
+***
+=== T0319 a Mutex of any type
+function f<T>(m: Mutex<§T>): void {}
+***
+=== T0319 a Channel of any type
+function f<T extends Copyable>(m: Channel<§T>): void {}
+***
+=== T0322 a Mutex of a function
+interface Calls { f: () => void; }
+function f(m: Mutex<§Calls>): void {}
+***
+=== T0323 a Channel of objects
+interface User { name: string; }
+***
+const c = new Channel<§User>(8);
+=== T0323 a Channel of files being written
+import { FileFailed, FileWriter } from "std/fs";
+function f(c: Channel<§own FileWriter>): void {}
+***
+=== T0323 a Channel of functions
+***
+const c = new Channel<§() => void>(1);
+=== T0324 a new Mutex without copy
+***
+const a: u32[] = [1];
+const m = new Mutex<u32[]>(§a);
+=== T0324 a new Mutex without copy and without the type
+***
+const a: u32[] = [1];
+const m = new Mutex(§a);
+=== T0324 an object of outside in what goes to a new Mutex
+interface Box { list: u32[]; n: u32; }
+***
+const a: u32[] = [1];
+const m = new Mutex<Box>({ list: §a, n: 1 });
+=== T0324 what the lock returns
+***
+const m = new Mutex<u32[][]>([]);
+const a = m.lock((ref all) => all§[0]);
+=== T0324 what the lock returns in a block
+interface Box { first: u32[]; n: u32; }
+***
+const m = new Mutex<u32[][]>([]);
+const a = m.lock((ref all): Box => { return { first: all§[0], n: 1 }; });
+=== T0324 what the lock uses from outside
+***
+const m = new Mutex<u32[][]>([]);
+const a: u32[] = [1];
+m.lock((ref all) => { all.push(§a); });
+=== T0324 what the lock of a text returns
+***
+const m = new Mutex<string>("a b");
+const a: string[] = ["x"];
+const b = m.lock((ref all) => §a);
+=== T0323 the lock changes a variable of outside
+***
+const m = new Mutex<u32[]>([]);
+let n: usize = 0;
+m.lock((ref all) => { §n = all.length; });
+=== T0324 the lock changes an array of outside
+***
+const m = new Mutex<u32[]>([]);
+const list: u32[] = [];
+m.lock((ref all) => { §list.push(all[0]); });
+=== T0323 the lock uses an own of outside
+***
+const m = new Mutex<u32[]>([]);
+const list = try alloc<u32>(3);
+m.lock((ref all) => { all.push(§list[0]); });
+free(list);
+=== T0323 the lock uses a function of outside
+***
+const m = new Mutex<u32[]>([]);
+const f: () => u32 = () => 1;
+m.lock((ref all) => { all.push(§f()); });
+=== T0323 the lock throws something with an object
+interface Box { n: u32; }
+class Full extends Error { readonly box: Box; }
+***
+const m = new Mutex<u32[]>([]);
+try { try m.lock(§(ref all) => { const box: Box = { n: 1 }; throw new Full({ box }); }); } catch (e) { switch (e.kind) { case "Full": break; } }
+=== T0203 the whole value of a managed Mutex
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref all) => { §all = []; });
+=== T0302 a parameter without ref
+***
+const m = new Mutex<u32[]>([]);
+m.lock((§all) => { print(all.length); });
+=== T0302 a parameter of an own with ref before it
+***
+const list = try alloc<u32>(3);
+const m = new Mutex<own u32[]>(list);
+m.lock((ref §all) => { print(all.length); });
+=== T0302 a parameter of another type
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref §all: string[]) => { print(all.length); });
+=== T0302 one parameter too many
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref all, §other) => { print(all.length); });
+=== T0302 a ref to a text outside of a lock
+***
+const f = (§ref text: string): void => { print(text); };
+=== T0323 a function in a variable
+***
+const m = new Mutex<u32[]>([]);
+const f = (ref all: u32[]): void => { all.push(1); };
+m.lock(§f);
+=== T0411 an own that went to a Mutex
+***
+const list = try alloc<u32>(3);
+const m = new Mutex<own u32[]>(list);
+print(§list.length);
+=== T0411 an own that went to a Channel that was closed
+***
+const c = new Channel<own u32[]>(2);
+const list = try alloc<u32>(3);
+try { try c.send(list); } catch (e) { switch (e.kind) { case "ChannelClosed": print(§list.length); break; } }
+=== T0311 a method that a Channel does not have
+***
+const c = new Channel<u32>(2);
+c.§push(1);
+=== T0302 another option
+***
+const c = new Channel<u32>(2);
+print(try c.receive(§{ wait: 3 }));
+=== T0501 send without try
+***
+const c = new Channel<u32>(2);
+c.§send(1);
+=== T0514 sleep in a lock
+import { sleep } from "std/time";
+***
+const m = new Mutex<u32[]>([]);
+m.lock((ref all) => { §sleep(5); });
+=== T0514 a lock in a lock
+***
+const a = new Mutex<u32[]>([]);
+const b = new Mutex<u32[]>([]);
+a.lock((ref x) => { b.§lock((ref y) => { y.push(1); }); });
+=== T0514 the same lock in itself
+***
+const a = new Mutex<u32[]>([]);
+a.lock((ref x) => { a.§repair((ref y) => { y.push(1); }); });
+=== T0514 send in a lock
+***
+const a = new Mutex<u32[]>([]);
+const c = new Channel<u32>(2);
+#ChannelClosed try a.lock((ref x) => { try c.§send(x[0]); });
+=== T0514 a function that waits in the end
+function third(c: Channel<u32>): u32 { try { return try c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return 0; } } }
+function second(c: Channel<u32>): u32 { return third(c) + 1; }
+***
+const a = new Mutex<u32[]>([]);
+const c = new Channel<u32>(2);
+a.lock((ref x) => { x.push(§second(c)); });
+=== T0514 a function that makes one that waits
+function third(c: Channel<u32>): u32 { try { return try c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return 0; } } }
+function maker(c: Channel<u32>): () => u32 { return () => third(c); }
+***
+const a = new Mutex<u32[]>([]);
+const c = new Channel<u32>(2);
+a.lock((ref x) => { const f = §maker(c); x.push(f()); });
+=== T0514 a literal that waits, for map
+import { sleep } from "std/time";
+***
+const a = new Mutex<u32[]>([]);
+a.lock((ref x) => { const y = x.map((n) => { §sleep(n); return n; }); x.push(y[0]); });
+=== T0514 a function of the program that waits, as a value
+import { sleep } from "std/time";
+function slow(n: u32): u32 { sleep(n); return n; }
+***
+const a = new Mutex<u32[]>([]);
+a.lock((ref x) => { const y = x.map(§slow); x.push(y[0]); });
+=== T0514 a function of the program that waits, given to lock
+import { sleep } from "std/time";
+function slow(ref all: u32[]): void { sleep(all[0]); }
+***
+const a = new Mutex<u32[]>([]);
+a.lock(§slow);
+=== T0514 a scope in a lock
+***
+const a = new Mutex<u32[]>([]);
+try a.lock((ref x) => { try §scope((ref tasks) => { try tasks.spawn(() => {}); }); });
+=== T0514 readLine in a lock
+function ask(): string uses io.in { try { return try readLine() ?? ""; } catch (e) { switch (e.kind) { case "ReadFailed": return ""; } } }
+function f(a: Mutex<string[]>): void uses io.in { a.lock((ref x) => { x.push(§ask()); }); }
+***
+=== ok a Map in a Mutex, and what is read of it
+interface User { name: string; tags: string[]; }
+***
+const users = new Mutex<Map<u32, User>>(new Map());
+const ana: User = { name: "Ana", tags: ["a", "b"] };
+users.lock((ref all) => { all.set(1, copy ana); all.set(2, { name: "Bia", tags: [] }); });
+ana.tags.push("c");
+const one = users.lock((ref all) => copy all.get(1));
+const names = users.lock((ref all) => { const list: string[] = []; for (const [id, user] of all) { user.tags.push(`${id}`); list.push(user.name); } return copy list; });
+print(`${one!.name} ${one!.tags.join(",")} ${names.join(",")} ${users.lock((ref all) => all.get(2)!.tags.length)}`);
+one!.tags.push("z");
+print(users.lock((ref all) => all.get(1)!.tags.join(",")));
+---
+Ana a,b Ana,Bia 1
+a,b,1
+=== ok each kind of Mutex
+struct Dot { x: i32; y: f64; }
+interface User { name: string; }
+type Color = "red" | "blue";
+function move(ref d: Dot): void { d.x += 1; }
+***
+const text = new Mutex<string>("x");
+text.lock((ref t) => { t = t + "y"; t += "z"; });
+print(`${text.lock((ref t) => t)} ${text.lock((ref t: string): usize => { t = "long ".repeat(20); return t.length; })} ${text.lock((ref t) => t.length)}`);
+const dot = new Mutex<Dot>({ x: 1, y: 2 });
+dot.lock(move);
+dot.lock((ref d) => { d.y = 0.5; });
+const seen = dot.lock((ref d) => d);
+dot.lock((ref d) => { d = { x: 7, y: 7 }; });
+print(`${seen.x} ${seen.y} ${dot.lock((ref d) => d.x)}`);
+const ana: User = { name: "Ana" };
+const user = new Mutex<Shared<User>>(new Shared(copy ana));
+const before = user.lock((ref s) => s);
+const bia: User = { name: "Bia" };
+const other = new Shared(copy bia);
+user.lock((ref s) => { s = other; });
+print(`${before.read().name} ${user.lock((ref s) => s).read().name}`);
+const color = new Mutex<Color>("red");
+color.lock((ref c) => { c = "blue"; });
+print(color.lock((ref c) => c));
+const line = new Mutex<[u32; 3]>([1, 2, 3]);
+line.lock((ref l) => { l[1] = 9; });
+print(line.lock((ref l) => l[0] + l[1] + l[2]));
+const list = try alloc<u32>(3);
+list[2] = 4;
+const own = new Mutex<own u32[]>(list);
+own.lock((all: ref u32[]) => { all[0] = all[2] + 1; });
+print(own.lock((all: ref u32[]) => all[0] * 10 + all[2]));
+---
+xyz 100 100
+2 0.5 7
+Ana Bia
+blue
+13
+54
+=== ok an error lets go of the lock, and what changed stays
+class Low extends Error { readonly n: u32; }
+***
+const m = new Mutex<u32[]>([1]);
+const t = new Mutex<string>("a");
+for (let i: u32 = 0; i < 3; i++) {
+  try { try m.lock((ref all) => { all.push(i); throw new Low({ n: i }); }); } catch (e) { switch (e.kind) { case "Low": print(e.n); break; } }
+  try { try t.lock((ref s): string => { s += `${i}`; throw new Low({ n: i }); }); } catch (e) { switch (e.kind) { case "Low": print(e.n); break; } }
+}
+print(`${m.lock((ref all) => all.map((n) => `${n}`).join(","))} ${t.lock((ref s) => s)} ${m.isBroken()} ${m.repair((ref all) => all.length)}`);
+---
+0
+0
+1
+1
+2
+2
+1,0,1,2 a012 false 4
+=== ok an own that a lock makes
+class Low extends Error { readonly n: u32; }
+***
+const m = new Mutex<u32[]>([5, 6]);
+#Low const a = try m.lock((ref all) => { try { const a = try alloc<u32>(all.length); a[1] = all[1]; return a; } catch (e) { switch (e.kind) { case "OutOfMemory": throw new Low({ n: 1 }); } } });
+print(a[1]);
+free(a);
+---
+6
+=== ok a Channel of each kind
+struct Dot { x: i32; y: i32; }
+interface User { name: string; }
+***
+#ChannelClosed #TimedOut const numbers = new Channel<u32>(3);
+try numbers.send(1); try numbers.send(2, { timeout: 5 }); try numbers.send(3);
+try { try numbers.send(4, { timeout: 5 }); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; case "TimedOut": print("late"); break; } }
+numbers.close(); numbers.close();
+print(`${try numbers.receive()} ${try numbers.receive({ timeout: 5 })} ${try numbers.receive()}`);
+try { print(try numbers.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } }
+try { try numbers.send(5); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } }
+const texts = new Channel<string>(1);
+try { print(try texts.receive({ timeout: 5 })); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; case "TimedOut": print("late"); break; } }
+try texts.send("a".repeat(3));
+print(try texts.receive());
+const dots = new Channel<Dot>(1);
+try dots.send({ x: 1, y: 2 });
+const dot = try dots.receive();
+print(dot.x + dot.y);
+const ana: User = { name: "Ana" };
+const users = new Channel<Shared<User>>(1);
+try users.send(new Shared(copy ana));
+print((try users.receive()).read().name);
+const arrays = new Channel<own u32[]>(2);
+const a = try alloc<u32>(2);
+a[1] = 7;
+try arrays.send(a);
+const b = try arrays.receive();
+print(b[1]);
+try arrays.send(b);
+arrays.close();
+const c = try alloc<u32>(2);
+try { try arrays.send(c); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } }
+---
+late
+1 2 3
+closed
+closed
+late
+aaa
+3
+Ana
+7
+closed
+=== ok a Mutex and a Channel in a Shared, in tasks
+interface App { readonly hits: Mutex<u32[]>; readonly work: Channel<u32>; readonly count: Atomic<u32>; }
+***
+#ChannelClosed const app = region((): App => ({ hits: new Mutex<u32[]>([0]), work: new Channel<u32>(2), count: new Atomic<u32>(0) }));
+try scope((ref tasks) => {
+  for (let i: u32 = 0; i < 3; i++) {
+    try tasks.spawn(() => {
+      let more: boolean = true;
+      while (more) {
+        try { const n = try app.read().work.receive(); app.read().hits.lock((ref h) => { h[0] += n; }); app.read().count.update((x) => x + 1); }
+        catch (e) { switch (e.kind) { case "ChannelClosed": more = false; break; } }
+      }
+    });
+  }
+  for (let i: u32 = 1; i <= 100; i++) { try app.read().work.send(i); }
+  app.read().work.close();
+});
+print(`${app.read().hits.lock((ref h) => h[0])} ${app.read().count.read()}`);
+---
+5050 100
+=== ok a generic Mutex
+function keep<T extends Copyable>(m: Mutex<T>): T { return m.lock((ref value) => copy value); }
+function pass<T extends Key>(c: Channel<T>, value: T): T throws ChannelClosed { try c.send(value); return try c.receive(); }
+interface User { name: string; }
+***
+const ana: User = { name: "Ana" };
+print(keep(new Mutex<User>(copy ana)).name);
+print(keep(new Mutex<string>("text")));
+#ChannelClosed const c = new Channel<string>(1);
+print(try pass(c, "gone"));
+---
+Ana
+text
+gone
+=== ok what does not wait in a lock
+function add(n: u32): u32 { return n + 1; }
+***
+const m = new Mutex<u32[]>([3, 1, 2]);
+const total = new Atomic<u32>(0);
+const c = new Channel<u32>(1);
+m.lock((ref all) => {
+  all.sort((a, b) => i32(a) - i32(b));
+  const more = all.map(add);
+  const first = more[0];
+  total.update((n) => n + first);
+  c.close();
+  const other = new Mutex<u32[]>([1]);
+  print(`${all.map((n) => `${n}`).join(",")} ${other.isBroken()}`);
+  const r = region((): u32[] => [1, 2]);
+  all.push(r.read()[1]);
+});
+print(`${m.lock((ref all) => all.map((n) => `${n}`).join(","))} ${total.read()}`);
+---
+1,2,3 false
+1,2,3,2 2

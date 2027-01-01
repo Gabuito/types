@@ -22,7 +22,7 @@
 ; library, and then they are the thread variables of the executable, which end where fs points. The first
 ; word there is its own address.
 %define TH_SIZE      0xe0
-%define HP_SIZE      0x590
+%define HP_SIZE      0x720
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
                                         ; ArbitraryUserPointer of the thread: one instruction, and not a search for the
@@ -91,6 +91,7 @@ field D_COMMON,    0xa00, 16*8         ; blocks that threads freed, for any of t
 field D_PLACE,     0xa80, 8            ; Windows: how many areas got a place after the first one
 field D_DRAWING,   0xa88, 8            ; 1 = some thread is drawing D_SECRET
 field D_AREAS,     0xa90, 8            ; how many heaps there are, besides the first one and those that are frozen
+field D_CYCLE,     0xa98, 8            ; how many times a heap was made or collected, about: see HP_CYCLE
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported

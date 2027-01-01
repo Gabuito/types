@@ -1323,6 +1323,62 @@ function once(): void throws OutOfMemory {
 print(leftOver());
 ---
 false
+=== ok a large Shared inside of the one that lock uses does not stay in the area
+import { collectMemory, memoryStats } from "std/memory";
+interface Version { readonly data: Shared<u64[]>; readonly n: u32; }
+function open(n: u32): Shared<Version> { const all: u64[] = new Array<u64>(500_000).fill(1); const v: Version = { data: new Shared(copy all), n }; return new Shared(copy v); }
+function isLarge(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().processBytes > 150_000_000; }
+***
+const one = new Mutex<u32[]>([0]);
+for (let i: u32 = 0; i < 80; i++) { const version = open(i); one.lock((ref v) => { v[0] += version.read().n; }); }
+print(`${one.lock((ref v) => v[0])} ${isLarge()}`);
+---
+3160 false
+=== ok a Mutex that nobody uses again does not keep the large Shared that it used last, also if it used it twice
+import { collectMemory, memoryStats } from "std/memory";
+interface Version { readonly data: Shared<u64[]>; readonly n: u32; }
+function open(n: u32): Shared<Version> { const all: u64[] = new Array<u64>(500_000).fill(1); const v: Version = { data: new Shared(copy all), n }; return new Shared(copy v); }
+function isLarge(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().processBytes > 150_000_000; }
+***
+const all: Mutex<u32[]>[] = [];
+for (let i: u32 = 0; i < 80; i++) {
+  const m = new Mutex<u32[]>([0]);
+  const version = open(i);
+  for (let times: u32 = 0; times < 3; times++) { m.lock((ref v) => { v[0] += version.read().n; }); }
+  all.push(m);
+}
+print(`${all[79].lock((ref v) => v[0])} ${isLarge()}`);
+---
+237 false
+=== ok a thread that receives a Shared with a large one in it does not keep them
+import { collectMemory, memoryStats } from "std/memory";
+interface Version { readonly data: Shared<u64[]>; readonly n: u32; }
+function open(n: u32): Shared<Version> { const all: u64[] = new Array<u64>(500_000).fill(1); const v: Version = { data: new Shared(copy all), n }; return new Shared(copy v); }
+***
+let sum: u32 = 0;
+let most: u64 = 0;
+#ThreadFailed for (let i: u32 = 0; i < 80; i++) {
+  const n = i;
+  const version = try scope((ref tasks) => { const t = try tasks.spawn(() => open(n)); return t.join(); });
+  sum += version.read().n;
+  most = Math.max(most, memoryStats().processBytes);
+}
+print(`${sum} ${most > 150_000_000}`);
+---
+3160 false
+=== ok what the value of a Mutex keeps of a large Shared is still right after the area is collected
+interface Version { readonly data: Shared<u64[]>; readonly names: string[]; }
+interface Row { name: string; from: Shared<Version> | null; }
+function open(n: u32): Shared<Version> { const all: u64[] = new Array<u64>(500_000).fill(u64(n)); const v: Version = { data: new Shared(copy all), names: [`name of ${n}`.repeat(3)] }; return new Shared(copy v); }
+***
+const rows = new Mutex<Row[]>([]);
+for (let i: u32 = 0; i < 20; i++) {
+  const version = open(i);
+  rows.lock((ref all) => { all.push({ name: version.read().names[0], from: i % 7 === 0 ? version : null }); });
+}
+print(rows.lock((ref all) => { let sum: u64 = 0; let text = ""; for (const row of all) { text += row.name.slice(0, 9); const from = row.from; if (from !== null) { sum += from.read().data.read()[499_999]; } } return `${sum} ${text.length} ${all[19].name}`; }));
+---
+21 180 name of 19name of 19name of 19
 === ok a text of the Shared that stays in its Mutex does not keep it, and is still right
 import { collectMemory, memoryStats } from "std/memory";
 interface Row { readonly name: string; n: u32; }

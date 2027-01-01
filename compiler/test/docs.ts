@@ -138,7 +138,7 @@ await programs(code3.filter((code) => !isDeclaration(code) && !PROJECT.includes(
 // Os de types-5.md: o que ainda não está no compilador está em missing, e sai de lá com a parte que o traz
 const fifth = readFileSync(join(root, "docs/types-5.md"), "utf8").replaceAll("\r\n", "\n").split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
 const missing = ['import { fileResponse, matchPath, Request, Response, sendRequest, serveThreads, textResponse } from "std/http";', "const cache = new Mutex<Map<string, User>>(new Map());",
-  "const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take", "stock.set(item, left - 1);",
+  "const limit: u64 = 10_000_000_000; // 10 seconds, more than the work can take", "stock.set(item, left - 1);", "for (const path of paths) {",
   "function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {", "export function serveThreads<F extends Effect>(", "async function sendRows(request: Request): Promise<Response> uses fs.read {"];
 for (const first of missing) if (!fifth.some((code) => code.startsWith(`${first}\n`))) fail(first, "exemplo que saiu do documento");
 await programs(fifth.filter((code) => !missing.includes(code.split("\n")[0]!)), {
@@ -164,10 +164,10 @@ export function main(): void uses io.out, fs.read, fs.write, thread.start {
 }\n`,
     output: "16\nnada\n",
   },
-  "if (db.isBroken()) db.repair((ref state) => { rebuild(ref state); });": {
-    around: (code) => `import { Mutex } from "std/thread";
-function rebuild(ref state: u32[]): void { state.push(1); }
-` + main(`  const db = new Mutex<u32[]>([]);\n${code}  print(db.repair((ref state) => { rebuild(ref state); return state.length; }));`),
+  "if (cache.isBroken()) cache.repair((ref all) => { if (cache.isBroken()) all.clear(); });": {
+    around: (code) => `import { Mutex } from "std/thread";\n` + main(`  const cache = new Mutex<Map<string, u32>>(new Map());
+  cache.lock((ref all) => { all.set("a", 1); });
+${code}  print(cache.repair((ref all) => { if (cache.isBroken()) all.clear(); return all.size; }));`),
     output: "1\n",
   },
   "try tasks.spawn(() => {": {

@@ -89,7 +89,7 @@ What **crosses** from one area to another:
 | --- | --- | --- |
 | `spawn`, common | What crosses, never a `let` that is assigned after its declaration | What crosses, or `copy x` |
 | `spawn`, `async` | Anything, as a common literal, and `own`, which moves | Anything, except an [`own FileWriter`](#a-file-that-is-being-written) |
-| The body of `scope` | Anything, as a common literal, and `own`, which moves | Anything |
+| The body of `scope` | Anything, as a common literal, and `own`, which moves | Anything, except a `Task` (`T0515`) |
 | `region` | What crosses, except `own`; an outer managed value only inside `copy` | Any value that `copy` accepts |
 | `lock`, `repair` | What crosses, except `own`; an outer managed value only inside `copy` | What crosses, or `copy x` |
 | `update` | Scalars | A scalar |
@@ -265,7 +265,7 @@ function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFaile
 | `containDefects: boolean` | `false` | [A defect ends only the task](#a-defect-in-a-task) |
 
 - **`tasks.spawn(f): Task<T>`** runs `f` in another thread of the system. Requires `thread.start` and throws `ThreadFailed`. A thread that ended a task can be used by another of the same `scope`.
-- **An `own` from outside goes to the body of the `scope`, and from there to a task.** Each `own` that the body uses, even only to read it, is consumed by the call of `scope`. It is freed once: by the task that takes it, at the end of the body if no task did, or by `scope` itself when it does not start the body, because an option was refused or the caller was cancelled. An `own FileWriter` follows `T0420` in the body. To use it after the `scope`, return it: `const file = try scope((ref tasks) => { ...; return input; });`. **Not in the compiler yet:** until [issue 155](https://github.com/Gabuito/types/issues/155) is done, it is `T0323`.
+- **An `own` from outside goes to the body of the `scope`, and from there to a task.** Each `own` that the body uses, even only to read it, is consumed by the call of `scope`. It is freed once: by the task that takes it, or by `scope` if that task never starts; at the end of the body if no task took it, however the body ends; or by `scope` if the body does not start, because an option was refused or the caller was cancelled. An `own FileWriter` follows `T0420` in the body. If `scope` itself frees it, it closes without writing the rest, as when an error leaves a function. To use an `own` after the `scope`, return it: `const file = try scope((ref tasks) => { ...; return input; });`. Only one can come back, because an `own` is not a field. With two, read the other one before the `scope`. A `ref` from outside is still `T0419`. **Not in the compiler yet:** until [issue 155](https://github.com/Gabuito/types/issues/155) is done, it is `T0323`.
 - **`tasks.spawn(async () => { ... })`** runs in the thread of the `scope`, and changes with its siblings only at an `await`. It throws nothing by itself, has no effect of its own and does not count in `threads`. The body of the `scope` has to be `async`; if not, `T0302`, because nothing in it would show where the task runs.
 - **`task.join(): T`** waits and gives the result. `task.join({ timeout: 500 })` also throws `TimedOut`, and the task goes on. Joining again gives the same result; a result `own` is given only once, and the second `join` is `D0008`.
 - **`task.cancel()`, `tasks.cancel()`**: [cancellation](#cancellation).
@@ -300,17 +300,37 @@ try tasks.spawn(() => {
 
 ### Cancellation
 
-`task.cancel()` only asks. The task ends at its next call that [can wait](#5-waiting), also if it would not have to, or at once if it is waiting, and never in the middle of a calculation. One that still waits for its turn does not start. `tasks.cancel()` does this to each task already created, and the body goes on. A long loop consults `isCancelled(): boolean`, of `std/thread`, without an effect, which answers for the task that calls, and returns. Outside of a task, it is `false`.
+`task.cancel()` only asks. The task ends at its next call that [can wait](#5-waiting), also if it would not have to, or at once if it is waiting, and never in the middle of a calculation. One that still waits for its turn does not start. `tasks.cancel()` does this to each task already created, and the body goes on. The body of a `scope` that an error cancelled ends in the same way.
+
+**`isCancelled(): boolean`**, of `std/thread`, without an effect, is `true` in a cancelled task, in a cancelled body, and in what they call. In any other place it is `false`. A long calculation consults it and returns. So does a loop over files, which [do not count as a wait](#5-waiting): without this, it goes through all of them before it ends:
+
+```ts
+for (const path of paths) {
+  if (isCancelled()) return;
+  const size = (try readText(path)).length;
+  total.update((n) => n + u64(size));
+}
+```
 
 **A cancelled task ends as if the wait never returned:** no `catch` runs, in none of its functions, the `own` values are freed on the way out, and the tasks of the `scope`s that it opened are cancelled and waited for. `scope` can wait, so a cancelled task does not open another one. An `own FileWriter` closes without writing the rest.
 
 - So no function gets a new error: `sleep` throws nothing today and still does not. A `catch` could not wait anyway, and what is open on the other side of the network is undone by the other side when the connection closes.
-- **The wait that it stops did nothing:** a `receive` took no value, a `send` put none, and a `lock` did not enter. An `own` given to that call is freed. The program that `run` started is ended, as when its `timeout` passes. What `write` had already sent to the network was sent.
 - **It never happens with a lock held,** because there nothing waits.
-- **A cancelled `serve` closes its connections,** without `stopTimeout`. To end it in order, use `server.stop()`.
 - **The `catch` that [undoes](types-4.md#8-undoing-and-letting-the-error-go-on) does not run either.** So what a task changes in objects that others see is only whole if there is no wait in the middle of it. Do the waits first, and then change, or change in a `Mutex`.
 - After `task.cancel()`, `task.join()` is `D0008`, even if the task had already ended.
 - Leaving the body of a `scope` with an error cancels the tasks. Leaving it with `return` or at its end waits for them.
+
+**What a stopped wait leaves.** No value of a `Channel`, a `Mutex` or a `join` is lost. What is outside of the program stays as it was at that moment:
+
+| Call | If it is cancelled |
+| --- | --- |
+| `sleep`, `join`, `receive`, `send`, `accept` | It did nothing: `receive` took no value, and `send` put none. An `own` given to `send` is freed |
+| `lock`, `repair` | Only looks at the cancellation before it enters the queue. Who is already in it gets the lock and runs `f`, which is always short, and ends at the next call that can wait |
+| `scope` | Does not start, or cancels its tasks and waits for them |
+| `connect`, `listen`, `sendRequest`, `openRequest` and the methods of `Exchange`, `read`, `write` and `finish` of a `Connection`, `startResponse`, `writer.write`, `readBody` | The connection closes. The other side can have received a part, or everything, and have done what was asked. What had arrived and was not given is lost |
+| `run`, `runProgram` | The program is ended, as when its `timeout` passes. What it had done stays done |
+| `readInput`, `readInputPart`, `readAll`, `readLine` | What was read and not given is lost, so another task that reads after it can start in the middle |
+| `serve`, `serveThreads`, `simulate` | The answers in progress are cancelled, and it waits for them. Then the connections close, without a response and without `stopTimeout`. A common answer of `serve` is in the same task, so it ends at its own next call that can wait. To end a server in order, use `server.stop()` |
 
 ### A defect in a task
 
@@ -319,7 +339,7 @@ A defect, a stack overflow and `memory exhausted` end the process, whatever thre
 - an answer of [`serve` and `serveThreads`](#a-defect-in-an-answer);
 - a task of a `scope` with `containDefects: true`.
 
-There, the message goes to the error output as always, with the position and the calls, and the task ends **as a cancelled one**: no `catch`, `own` values freed. The other tasks go on, **also one that waits for what the one that ended would do,** such as `close` of a `Channel`: nobody cancels it. In a `scope` with `containDefects: true`, these waits have a `timeout`. The same is true for a task ended by `task.cancel()`. Joining this task is the same defect in who joins. A defect in a `scope` opened inside it, in any thread, ends that `scope` and goes up to the same place.
+A common task next to a server is in neither of them without this option: its defect, or `memory exhausted` in it, ends the process, and the server with it. So does one in the body of a `scope`. There, the message goes to the error output as always, with the position and the calls, and the task ends **as a cancelled one**: no `catch`, `own` values freed. The other tasks go on, **also one that waits for what the one that ended would do,** such as `close` of a `Channel`: nobody cancels it. In a `scope` with `containDefects: true`, these waits have a `timeout`. The same is true for a task ended by `task.cancel()`. Joining this task is the same defect in who joins. So if the body of this `scope` joins it, and nothing around contains the body, the process ends: give the results by a `Channel`, and not by `join`. A defect in a `scope` opened inside it, in any thread, ends that `scope` and goes up to the same place.
 
 The memory stays valid, because every defect stops before the operation that it refuses. The runtime checks that there is stack left before it starts to change an area or an object of its own, or takes a lock of its own, so an overflow never happens in the middle. Nor does `memory exhausted`: the memory is asked for before. What can be half done is the data of the program:
 
@@ -337,15 +357,18 @@ The next answers see the stock without the sale. Three ways out, in this order: 
 
 ### A broken lock
 
-If a task or an answer ends by a defect while it holds a `Mutex`, the lock is marked as broken and let go. It holds it from the start of `f` until the result is copied out. Before letting go, the area gets [the same collection](#mutext) as after an error. Every `lock` after that is `D0012`, which does not hold the lock, until a `repair` ends normally. `repair(f)` is `lock` that also enters a broken one, for `f` to check or replace the data:
+If a task or an answer ends by a defect while it holds a `Mutex`, the lock is marked as broken and let go, in this order. It holds it from when it enters until it lets go, which includes copying what `f` uses, copying the result, and the collection at the end. Every `lock` after that is `D0012`, which does not keep the lock, until a `repair` ends normally.
+
+`repair(f)` is `lock` that also enters a broken one, for `f` to check or replace the data. Inside `f`, `isBroken()` still says how the lock was found:
 
 ```ts
-if (cache.isBroken()) cache.repair((ref all) => { all.clear(); });
+if (cache.isBroken()) cache.repair((ref all) => { if (cache.isBroken()) all.clear(); });
 ```
 
-- If `f` throws or has a defect, the `Mutex` stays broken, or becomes so.
-- Two tasks can see `isBroken()` at the same time, and then `repair` runs twice. So its `f` leaves the data right from any state.
-- **`memory exhausted` breaks a lock too:** a cache that grows up to the limit is refused until a `repair` like this one, which also frees the memory.
+- **The second question is needed:** two tasks can see a broken lock at the same time. Without it, the second `repair` would throw away what was stored after the first.
+- If the `f` of `repair` throws, the mark stays as it was. If it has a defect, the lock is broken. An error in the `f` of `lock` breaks nothing.
+- **A `repair` that ends normally collects the area and gives back to the system what is left over,** and only then takes the mark out. After a defect there is no collection: it could ask for memory when there is none. Until the `repair`, nobody reaches the data, but what `f` had used from outside [stays in the area](#mutext). So a broken `Mutex` that led to itself, and that nobody repairs, is never freed.
+- **`memory exhausted` breaks a lock too:** a cache that grows up to the limit is refused until a `repair` like this one, which also frees its memory. For this, [a reserve](#the-limit-of-the-process) is kept.
 
 ## 5. Waiting
 
@@ -412,7 +435,7 @@ So a server that had a peak and then has no requests also gives the memory back,
 
 ### The limit of the process
 
-The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. The first 4 MiB are never refused. Near it, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
+The managed memory and that of `alloc`, in all the threads, stay below the limit of the container: that of the cgroup on Linux and of the job on Windows. The first 4 MiB are never refused. **The last 1 MiB is a reserve,** which only three things can use: `repair`, what ends a task or an answer after a defect, and `serve` outside of an answer. Without a container there is no reserve. Near the limit, the collector runs before an area grows. Beyond it, `alloc` throws `OutOfMemory`, and the managed memory ends with 105, or [ends one answer](#memory-of-an-answer). Without a container, the limit is the memory of the system, as today.
 
 ### Generations
 
@@ -442,8 +465,8 @@ export function serveThreads<F extends Effect>(
 - **`serve` does not change,** except that its `answer` can also be `async`: its type is the one above. A common function still serves, and then one answer runs at a time in each thread. An `async` one lets others go on at each `await`.
 - Each thread accepts connections and serves them until they close. A connection accepted by the system is never lost because a thread is busy or ends.
 - `answer` captures what [crosses](#literals-that-run-elsewhere). In `serve`, anything.
-- **`server.stop()`**, from any thread, stops all of them. The answers in progress have `stopTimeout` to end, and then are cancelled. In `serve` with a common answer nothing can be cancelled, as today.
-- **The limits are those of the server, not of each thread.** `connectionLimit` counts all of them. Half of `memoryLimit` is divided in equal parts, one for each thread, that no other can use; the other half is for who needs it. So who fills the memory of one thread does not stop the others. The largest response is one part and that half. Cutting connections, by the rules of [Types-3](types-3.md#limits), looks at those of the thread that needs the space.
+- **`server.stop()`**, from any thread, stops all of them. The answers in progress have `stopTimeout` to end, and then are cancelled. In `serve` with a common answer, `server.stop()` cannot cancel the one in progress, as today: it waits for it.
+- **The limits are those of the server, not of each thread.** `connectionLimit` counts all of them. Half of `memoryLimit` is divided in equal parts, one for each thread, that no other can use; the other half is for who needs it. So who fills this memory in one thread does not stop the others. It is not true for [what the answers create](#memory-of-an-answer). The largest response is one part and that half. Cutting connections, by the rules of [Types-3](types-3.md#limits), looks at those of the thread that needs the space.
 - **To hand work to a group:** in `serve`, `answer` can call `tasks.spawn(async ...)` of a `scope` around it. In `serveThreads`, it sends to a `Channel` that a task of that `scope` receives.
 
 ### A defect in an answer
@@ -454,9 +477,13 @@ It ends [only the answer](#a-defect-in-a-task). The client receives 500, with a 
 
 ### Memory of an answer
 
-When the managed memory reaches the limit of the process inside an answer, a collection runs. If it is not enough, one answer ends as with a defect, and its client receives 503: **the one that keeps the most alive.** With one answer at a time, as in a common `serve`, it is always the one that asked for memory. With several in the thread, the collection visits first what the server and the captured objects reach, and then each answer. An object that two answers reach counts for the first one visited. If no answer keeps anything, it is the one that asked. Another collection runs only if the answer that ended kept something. How much an answer has allocated since it started does not count: one that sent 10 GiB in parts keeps almost nothing.
+When the managed memory reaches the limit of the process inside an answer, a collection runs. If it is not enough, one answer ends as with a defect, and its client receives 503: **the one that keeps the most alive.** With one answer at a time, as in a common `serve`, it is always the one that asked for memory. With several in the thread, the collection visits first what the server and the captured objects reach, and then each answer. An object that two answers reach counts for the first one visited. If it falls, the object stays for the other, which can fall next. If no answer keeps anything, it is the one that asked. Another collection runs only if the answer that ended kept something. How much an answer has allocated since it started does not count: one that sent 10 GiB in parts keeps almost nothing.
 
-**When it is the data of the server that fills the memory,** ending answers does not help: each one that asks for memory receives 503, with its message in the error output, and the server does not end by itself. The answers that find room go on, so one of them can still free the data. To end the process instead, for who watches it to start it again, use `containDefects: false`.
+**When it is the data of the server that fills the memory,** ending answers does not help: each one that asks for memory receives 503, with its message in the error output, and the server does not end by itself. The answers that find room go on, so one of them can still free the data. It is slow: each refused request costs a whole collection, and with 1,000,000 users in the area of the thread, at [93 ms](#generations), this is some 10 requests per second in each thread. To end the process instead, for who watches it to start it again, use `containDefects: false`.
+
+**Outside of an answer,** `serve` also asks for memory: to accept, to read a request and to write a response. If there is none after a collection, it closes the connection that needed it, without a response, writes a line in the error output, and goes on. With `containDefects: false`, the process ends. Starting the server is not included: there, the process ends.
+
+**An answer can fall because of others.** The choice is only between the answers of the thread that asks, and the memory is of the whole process. So many answers that keep a little less than a legitimate one, or another thread, can make it fall, each time that it tries. The defence is that everything fits: twice the `answerMemoryLimit`, times `connectionLimit`, plus `memoryLimit` and the data of the server, below the limit of the process.
 
 `answerMemoryLimit?: usize`, without a value by default, is a smaller limit for what one answer keeps alive, measured in the same way. **An answer is measured each time that it has allocated this much since the last time,** so it can pass the limit by as much again before it ends, and answers that allocate little cause no collection. Each measurement visits all the area of the thread: with much live data, choose a limit that few answers reach. What an answer stores in an object captured by `serve` belongs to the server, and only the limit of the process counts it. `alloc` is not counted in `answerMemoryLimit`: it already throws `OutOfMemory`, at the limit of the process.
 
@@ -678,7 +705,7 @@ Each part is a pull request that passes the whole validation alone:
 2. `scope` with common tasks, `Atomic`, `Shared` and `region`.
 3. `Mutex` and `Channel`, with the areas.
 4. Cancellation and contained defects, also in `serve`, with the 503 of one answer at a time, and the `own` from outside of a `scope`.
-5. `async` and `await`, with the `async` answer of `serve`, the choice between several answers and `answerMemoryLimit`.
+5. `async` and `await`, with the `async` answer of `serve`, the choice between several answers and `answerMemoryLimit`. What it costs to know how much each answer keeps is measured before this code is written.
 6. `serveThreads`.
 7. The body in parts, `fileResponse` with `request`, and `openRequest`.
 8. The measures of criteria 11 and 14.

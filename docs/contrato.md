@@ -118,6 +118,7 @@ A patch never breaks compatibility, with one exception: it can refuse a program 
 1. In a PR, change the file `version.json` and write the notes in `docs/versoes/VERSION.md`: what is new and the known limits. Validate and merge. The result of the validation is added at the end of the notes.
 2. In the commit of the version, run `node tools/validate.ts` and `node tools/release.ts`. The files are left in `out/release/`.
 3. Publish with `node tools/release.ts --publish`, on a computer whose `gh` can create releases. The cloud sessions cannot. The alternative is to create the release on the page of GitHub, with the files and the text of `notes.md`.
+4. Test the page of `web/` with the new version and publish it, as [`web/README.md`](../web/README.md) says.
 
 A version only of corrections can come out of a line of its own, from the tag of the previous version, without taking what `main` already has of the next one. The corrections reach `main` by a PR of the same line. The commit of the version must be contained in `main`, have the complete validation approved in itself and descend from the previous version.
 

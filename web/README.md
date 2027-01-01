@@ -26,6 +26,10 @@ To open it, serve `out/web/` with any server of static files: the browser refuse
 
 A new version can use an instruction or a system call that the emulator does not know. The program then stops with a message and never goes on with a wrong value, so build the page with the new version and run the test before publishing it.
 
+`.github/workflows/page.yml` publishes the page at <https://gabuito.github.io/types/>. It runs when `web/` changes in `main`, and after a release by hand: "Run workflow", in the "Page" workflow of the Actions tab, or `gh workflow run page.yml`. It only builds and publishes: the test runs before, where the validation runs.
+
+The site has 1.1 MB, and a first visit downloads about 1 MB. GitHub Pages allows 1 GB and 100 GB a month.
+
 ## Limits
 
 - **Speed:** from 16 to 120 times slower than on Linux, in the programs of `tests/programs/`.

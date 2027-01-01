@@ -442,6 +442,14 @@ for (const [name, whole] of examples) {
   await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
   if (differences.get(name) !== before + 1) fail(`caso fixo: ${name}`, whole, "não contou como essa diferença");
 }
+{ // a T0505 may leave only for a name after the refused comma: a true one that leaves is still a failure
+  const text = "function f(): void throws A, B { }\n";
+  const [old, now] = ["expected `{`", "expected `|`: a list of errors is written `throws A | B`"].map((end) => `a.ty:1:28: T0102 syntax_error: found \`,\`, ${end}\n`);
+  const late = (name: string) => `a.ty:4:9: T0505 catch_unreachable: nothing in this \`try\` throws \`${name}\`\n`;
+  const left = ["B", "A", "C"].map((name) => compare(old + late(name), now!, text).failures.length);
+  const alone = compare(late("B"), "", text.replace(",", " |")).failures.length;
+  if (`${left} ${alone}` !== "0,1,1 1") throw new Error(`a regra do T0505 aceita demais ou de menos: ${left} ${alone}`);
+}
 { // from seed 4: the first line takes the backtick, and the error of the second, alone, does not appear with both
   const base = "function a(x: string): string { return `'${x}'`; }\nfunction b(): string { return \"f\"; }\n" + "export function main(): void { }\n";
   const [one, two] = [base.replace("{ return `", "{ ' return `"), base.replace('"f";', '"f""f"')];

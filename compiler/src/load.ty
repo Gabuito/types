@@ -164,7 +164,7 @@ export function follow(
 ): void throws ReadFailed | Limit uses fs.read {
   for (let i: usize = first; i < loading.files.length; i++) {
     const file = loading.files[i];
-    if (file.source.includes("from")) {
+    if (file.links.length === 0 && file.source.includes("from")) {
       for (const text of linksAhead(file.source) ?? try linksIn(file.source)) {
         const link = file.isStandard
           ? standardLink(ref loading, text, true)
@@ -396,6 +396,12 @@ export function broken(text: string, reason: u64, fix: string | null): Link {
   return { text, module: NO_MODULE, reason, fix, review: false };
 }
 
+// std/internal/waits is one of two: without std/thread, nothing of the cancellation is in the program.
+const THREADS: string = "std/thread";
+const WAITS: string = "std/internal/waits";
+const TASKS: string = "std/internal/waits-task";
+const ALONE: string = "std/internal/waits-alone";
+
 // The same for a module of the standard library.
 // Only another one can name those of std/internal. One of them has a text for each system.
 function standardLink(ref loading: Loading, text: string, inside: boolean): Link {
@@ -403,8 +409,11 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
     text === "std/internal/system"
     || text === "std/internal/launch"
     || text === "std/internal/net"
+    || text === "std/internal/stop"
     || text === "std/internal/thread";
-  const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}` : text;
+  const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}`
+    : text === WAITS ? (loading.files.some((file) => file.path === THREADS && file.isStandard) ? TASKS : ALONE)
+    : text;
   const which: usize | null = standardNames().indexOf(path);
   if (!inside && path.startsWith("std/internal/")) {
     return broken(text, LINK_STD, null);
@@ -424,13 +433,19 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
     links: [],
     isStandard: true,
   });
-  return {
-    text,
-    module: u64(loading.files.length) - 1,
-    reason: LINK_FOUND,
-    fix: null,
-    review: false,
-  };
+  const module = u64(loading.files.length) - 1;
+  if (path === THREADS) {
+    const alone = loading.files.findIndex((file) => file.path === ALONE);
+    if (alone !== null) { // who waits is in a program with tasks after all
+      const source = standardTexts()[standardNames().indexOf(TASKS)!];
+      const links: Link[] = [];
+      for (const one of linksAhead(source) ?? []) {
+        links.push(standardLink(ref loading, one, true));
+      }
+      loading.files[alone] = { path: TASKS, place: MISSING, source, links, isStandard: true };
+    }
+  }
+  return { text, module, reason: LINK_FOUND, fix: null, review: false };
 }
 
 // Where a path written in a file of this folder leads.

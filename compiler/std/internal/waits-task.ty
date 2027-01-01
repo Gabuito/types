@@ -1,0 +1,76 @@
+// What the modules that wait need to know of the task that runs them. In a program without std/thread, waits-alone.ty is
+// in the place of this, with the same functions: nothing can be cancelled there. See src/load.ty.
+import { IDLE } from "std/internal/bytes";
+import { eventHere, isInside as isTask, listenHere as listen, seenHere, wasStopped as wasRung } from "std/internal/stop";
+import { steady } from "std/internal/system";
+import { waitWhile } from "std/internal/thread";
+
+export const STOPPED: u64 = 0xffffffffffffffef; // a failure: it was cancelled while it waited, and has to end
+export const NO_BELL: u64 = 0xffffffffffffffff; // the system does not look at it
+const ENDED: u64 = 0xffffffff; // what #tryRun returns when what it called was stopped
+
+const WITHOUT_BELL: u64 = 100;
+
+// True in a task and in the body of a scope.
+export function isInside(): boolean {
+  return isTask();
+}
+
+// It was cancelled, and ends at the next #waits().
+export function isOver(): boolean {
+  return #publish(0);
+}
+
+// What can be read once somebody cancels what runs here, to wait for it too, or STOPPED if that came before. After waiting,
+// wasStopped has to come. Without room for it, or outside of a scope, NO_BELL.
+export function listenHere(): u64 {
+  return listen();
+}
+
+// How many milliseconds to wait at once, of these. If the system refused the bell, nobody can wake who waits, which then
+// looks many times.
+export function lookAgain(bell: u64, ms: u64): u64 {
+  return bell === NO_BELL && isTask() ? Math.min(ms, WITHOUT_BELL) : ms;
+}
+
+export function wasStopped(bell: u64): boolean {
+  return wasRung(bell);
+}
+
+// Waits for that moment of steady, or until it is cancelled: who cancels changes the number at eventHere.
+export function restHere(end: u64): void {
+  const event = eventHere();
+  let isLoose = #isLoose();
+  while (true) {
+    const now = steady();
+    if (now >= end) {
+      break;
+    }
+    const isLong = isLoose && end - now > IDLE * 1_000_000;
+    const seen = seenHere();
+    if (#publish(event)) {
+      break;
+    }
+    waitWhile(event, seen, isLong ? IDLE * 1_000_000 : end - now);
+    if (isLong) {
+      isLoose = false;
+      #settle();
+    }
+  }
+  #publish(0);
+}
+
+// Calls run, and then end, also if run throws or is cancelled.
+export function runThen<E extends Error, F extends Effect>(run: () => void throws E uses F, end: () => void): void throws E uses F {
+  const failed = #tryRun(run);
+  const fields = #fields();
+  end();
+  if (failed === ENDED) {
+    #end();
+  }
+  if (failed !== 0) {
+    const again: () => void throws E uses F = #thrower(failed);
+    #throwFields(fields); // nothing comes between this and the error, because a collection would not see it
+    try again();
+  }
+}

@@ -321,6 +321,7 @@ store:
 %define RP_SIZE    RP_FILE + PATH_MAX*2
 
 run_program:
+        STOP_HERE
         HOST_ENTER RP_SIZE
         mov     r12, rax
         mov     r14, rsp
@@ -444,9 +445,34 @@ launch:
         mov     rcx, r13
         mov     rdx, [r14+RP_PROC]
         SYSTEM  AssignJob
+.wait:  mov     rcx, [r14+RP_PROC]
+        mov     edx, -1
+        THREAD  r10
+        cmp     qword [r10+TH_CONTEXT], 0
+        je      .long
+        mov     edx, 20                 ; a task can be cancelled meanwhile
+.long:  SYSTEM  WaitObject
+        cmp     eax, 0x102              ; WAIT_TIMEOUT
+        jne     .ended
+        xor     r8d, r8d
+        SHARED  37                      ; publish
+        jz      .wait
+        mov     rcx, r13                ; the task that runs it was cancelled: the program ends with its job
+        SYSTEM  CloseHandle
+        mov     rcx, [r14+RP_PROC]
+        mov     edx, 1
+        SYSTEM  Terminate               ; if the system did not create the job
         mov     rcx, [r14+RP_PROC]
         mov     edx, -1
         SYSTEM  WaitObject
+        mov     rcx, [r14+RP_PROC]
+        SYSTEM  CloseHandle
+        mov     rcx, [r14+RP_PROC+8]
+        SYSTEM  CloseHandle
+        mov     rcx, rdi
+        SYSTEM  DeleteFileW
+        STOP_HERE
+.ended:
         mov     rcx, [r14+RP_PROC]
         lea     rdx, [r14+RP_LINE]
         SYSTEM  GetExitCode
@@ -561,6 +587,7 @@ store:
         PART    run
 ; run_program(image): this process becomes the program, from a file that exists only in memory
 run_program:
+        STOP_HERE
         HOST_ENTER 32
         mov     r12, rax
         call    flush

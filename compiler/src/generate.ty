@@ -1,4 +1,3 @@
-import { numberOf } from "./thread.ty";
 import { noteCost, noteFree, noteReach } from "./costs.ty";
 import { errorsOf, importOf } from "./check.ty";
 import {
@@ -71,6 +70,7 @@ import {
   L_INPUT_FILL,
   L_INPUT_TAKE,
   L_INSIDE,
+  L_HERE,
   L_IS_LOOSE,
   L_LET_OUTPUT,
   L_MEMORY,
@@ -82,12 +82,14 @@ import {
   L_PLAIN,
   L_POKE,
   L_POWER,
+  L_PUBLISH,
   L_REPORT,
   L_ROOM,
   L_RUN,
   L_SETTLE,
   L_STOPS,
   L_THROWN,
+  L_WAITS,
   L_WINDOWS,
   L_WORD,
   MANAGED_FUNCTIONS,
@@ -761,9 +763,9 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i
-        : i >= MANAGED_FUNCTIONS - 4 ? L_COLLECT + 4 + i - MANAGED_FUNCTIONS
-        : i >= MANAGED_FUNCTIONS - 7 ? L_ROOM + 7 + i - MANAGED_FUNCTIONS
-        : LAST_MANAGED + 8 + i - MANAGED_FUNCTIONS;
+        : i >= MANAGED_FUNCTIONS - 7 ? L_COLLECT + 7 + i - MANAGED_FUNCTIONS
+        : i >= MANAGED_FUNCTIONS - 10 ? L_ROOM + 10 + i - MANAGED_FUNCTIONS
+        : LAST_MANAGED + 11 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }
@@ -813,7 +815,7 @@ export function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_ON_STOP) || isPartUsed(m, L_STOPS)) {
     parts = parts | 1 << PART_STOP;
   }
-  if (isPartUsed(m, L_COLLECT) || isPartUsed(m, L_IS_LOOSE) || isPartUsed(m, L_SETTLE)) {
+  if (isPartUsed(m, L_COLLECT) || isPartUsed(m, L_IS_LOOSE) || isPartUsed(m, L_SETTLE) || isPartUsed(m, L_HERE) || isPartUsed(m, L_PUBLISH) || isPartUsed(m, L_WAITS)) {
     parts = parts | 1 << PART_WAIT;
   }
   for (let i: u64 = 0; i < THREAD_FUNCTIONS; i++) {
@@ -2070,11 +2072,6 @@ function generateTry(ref m: Compiler, c: ref u8[], ref n: Node): void throws Lim
     freeMask(ref m, ref c, consumed);
     operandFrame(ref m, slot);
     encode(ref m, ref c, 0x8b, RDX, 0);
-  }
-  if ((m.func!.throwsMask & m.hidden) !== 0) { // the error that no `catch` sees
-    emit3(ref m, ref c, 0x83, 0xfa, u8(numberOf(m.hidden)));
-    const ends: u64 = try throwLabel(ref m, 0);
-    try jumpIf(ref m, ref c, CC_E, ends);
   }
   if (n.flag !== 0) {
     const undo = n.second!;

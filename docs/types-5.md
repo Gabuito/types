@@ -3,7 +3,7 @@
 Types-5 adds to [Types-4](types-4.md) system threads managed by the code, `async` and `await`, values shared between threads without a data race, control of the managed memory, and an HTTP server with several threads. This document sets the rules and only says what changes. What it does not mention stays as in Types-4, [Types-3](types-3.md), [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-5.md](resumo-types-5.md).
-- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), and, of `std/thread`, [`Shared`](#sharedt) with `region`, [`Atomic`](#atomict), [`Mutex`](#mutext), [`Channel`](#channelt) and [tasks](#4-tasks) with a common function. Not yet: `async`, cancellation, `containDefects`, and the server with several threads. So no defect leaves a [broken lock](#a-broken-lock) yet: it still ends the process. And [an error in a task does not wake the others](#until-there-is-cancellation) yet. Until cancellation is there, a task that already runs when a sibling throws goes on to its end, and `scope` only throws after it. **Not fulfilled yet:** the result of a task is copied twice, once at its end and once in `join`, where [the text](#literals-that-run-elsewhere) promises one copy ([issue 154](https://github.com/Gabuito/types/issues/154)). The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), and, of `std/thread`, [`Shared`](#sharedt) with `region`, [`Atomic`](#atomict), [`Mutex`](#mutext), [`Channel`](#channelt) and [tasks](#4-tasks) with a common function, with their [cancellation](#cancellation). Not yet: `async`, `containDefects`, and the server with several threads. So no defect leaves a [broken lock](#a-broken-lock) yet: it still ends the process. **Not fulfilled yet:** the result of a task is copied twice, once at its end and once in `join`, where [the text](#literals-that-run-elsewhere) promises one copy ([issue 154](https://github.com/Gabuito/types/issues/154)). On Windows, if a device refuses to cancel the reading of the input, `cancel()` only returns when something comes, and the other tasks of that `scope` cannot start nor end meanwhile. And if the system does not create the job that holds the program of `runProgram`, a [cancellation](#cancellation) ends that program, but not those that it started. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the six documents is refused, never accepted with another meaning.
 - A valid Types-4 program is a valid Types-5 program with the same result, except for what [section 13](#13-compatibility) lists.
 
@@ -281,28 +281,9 @@ function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFaile
 - `scope` throws what the body and the literals of its `spawn`s throw. A function that receives `tasks` says it in the type: `ref tasks: Tasks<NetFailed>`. `Tasks` alone is for tasks that throw nothing. Only a parameter of a function of the program has this form, with the errors written one by one.
 - `join` does not throw the error of the task: the body has already been cancelled. **A task whose error must not bring down the others handles it inside its own literal,** and its result says what happened. The `join` of a task that threw does not return: the body ends there, and no `catch` of it runs. If that body is of a `scope` inside the one of the task, both end there, and the outer one throws the error. So a group that lasts as long as the server is a `scope` whose tasks throw nothing.
 
-#### Until there is cancellation
-
-**An error does not stop the siblings until cancellation is in the compiler.** One that waits in `receive` or `send` of a `Channel` that only the failed task would close or use waits forever, and then `scope` does not end and the error is not shown. The way out today is to close the channel in the `catch` too, before throwing again, or to use `timeout`:
-
-```ts
-try tasks.spawn(() => {
-  try {
-    try fill(rows);
-  } catch (e) {
-    switch (e.kind) {
-      case "FileFailed":
-        rows.close(); // if not, who is in rows.receive() would wait forever
-        throw e;
-    }
-  }
-  rows.close();
-});
-```
-
 ### Cancellation
 
-`task.cancel()` only asks. The task ends at its next call that [can wait](#5-waiting), also if it would not have to, or at once if it is waiting, except [in the queue of a lock](#what-a-stopped-wait-leaves), and never in the middle of a calculation. One that still waits for its turn does not start. `tasks.cancel()` does this to each task already created, and the body goes on. The body of a `scope` that an error cancelled ends in the same way.
+`task.cancel()` only asks. The task ends at its next call that [can wait](#5-waiting), also if it would not have to, or at once if it is waiting, except [in the queue of a lock](#what-a-stopped-wait-leaves), and never in the middle of a calculation. If the system refused what wakes who waits, for example with no more open files allowed, it looks by itself every 100 ms, and in `runProgram` on Windows always, every 20 ms. One that still waits for its turn does not start. `tasks.cancel()` does this to each task already created, and the body goes on. The body of a `scope` that an error cancelled ends in the same way.
 
 **`isCancelled(): boolean`**, of `std/thread`, without an effect, is `true` in a cancelled task, in a cancelled answer of `serveThreads` or `serve`, in a cancelled body, and in what they call. In any other place it is `false`. A long calculation consults it and returns. So does a loop over files, which [do not count as a wait](#5-waiting): without this, it goes through all of them before it ends:
 

@@ -77,6 +77,7 @@ export function connect(options: ConnectOptions): own Connection throws NetFaile
   const places: u8[][] = [];
   const found = lookUp(options.host, options.port, deadline, ref places);
   if (failed(found)) {
+    #waits(); // it can be that it was cancelled meanwhile
     throw new NetFailed({ address, reason: reasonOf(found), systemCode: systemCodeOf(found) });
   }
   let why = UNREACHABLE; // that a machine has no IPv6 says less than what another address answered
@@ -99,6 +100,7 @@ export function connect(options: ConnectOptions): own Connection throws NetFaile
     }
     why = isFailure(why, UNREACHABLE) ? result : why;
   }
+  #waits(); // it can be that it was cancelled meanwhile
   throw new NetFailed({ address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
 }
 
@@ -112,6 +114,7 @@ export function listen(options: ListenOptions): own Listener throws NetFailed us
   const found = lookUp(host, options.port, steady() + patience, ref places);
   const handle = failed(found) ? found : openListener(places[0]);
   if (failed(handle)) {
+    #waits(); // it can be that it was cancelled meanwhile
     throw new NetFailed({ address, reason: reasonOf(handle), systemCode: systemCodeOf(handle) });
   }
   const listener: Listener = { address: shown(boundTo(handle)), spare: "", handle, closer: closerOf(), patience };
@@ -130,10 +133,12 @@ function #listenerAccept(listener: ref Listener): own Connection throws NetFaile
       return #owned(connection);
     }
     if (!isFailure(handle, NOT_YET)) {
+      #waits(); // it can be that it was cancelled meanwhile
       throw new NetFailed({ address: l.address, reason: reasonOf(handle), systemCode: systemCodeOf(handle) });
     }
     const waited = waitFor(l.handle, TO_READ, NOTHING);
     if (failed(waited)) {
+      #waits(); // it can be that it was cancelled meanwhile
       throw new NetFailed({ address: l.address, reason: reasonOf(waited), systemCode: systemCodeOf(waited) });
     }
   }
@@ -160,6 +165,7 @@ function #connectionRead(connection: ref Connection, limit: usize): string throw
     }
     const why = isFailure(count, NOT_YET) ? waitFor(c.handle, TO_READ, deadline) : count;
     if (failed(why)) {
+      #waits(); // it can be that it was cancelled meanwhile
       throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
     }
   }
@@ -179,6 +185,7 @@ function #connectionWrite(connection: ref Connection, text: string): void throws
     } else {
       const why = isFailure(count, NOT_YET) ? waitFor(c.handle, TO_WRITE, deadline) : count;
       if (failed(why)) {
+        #waits(); // it can be that it was cancelled meanwhile
         throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
       }
     }
@@ -191,6 +198,7 @@ function #connectionFinish(connection: ref Connection): void throws NetFailed {
   const c = #inside(connection);
   const result = endSending(c.handle);
   if (failed(result)) {
+    #waits(); // it can be that it was cancelled meanwhile
     throw new NetFailed({ address: c.address, reason: reasonOf(result), systemCode: systemCodeOf(result) });
   }
 }

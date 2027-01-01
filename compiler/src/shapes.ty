@@ -257,7 +257,6 @@ export interface Func {
   listsUses: boolean; // it has uses
   border: u64; // literal: one of BORDER_... of thread.ty
   owns: u64; // literal: the type `own` that it returns, as what it has inside
-  reaches: boolean; // literal given to a scope: it uses a Task or a Tasks of another one around
   takes: Node | null; // literal: the declarations of the variables `own` that it takes from outside
   rests: boolean; // library: it can wait, by itself: see waits.ty
   locks: boolean; // literal: written in lock( or repair(, so its parameter can be of other types
@@ -357,7 +356,6 @@ export function blankFunc(): Func {
     listsUses: false,
     border: 0,
     owns: 0,
-    reaches: false,
     takes: null,
     rests: false,
     locks: false,
@@ -693,7 +691,6 @@ export interface Call {
   at: u64; // where a function is given to a type, or 0
   given: Given | null; // functions given to a parameter that passes on errors and effects
   maps: boolean; // what the function passes on is of the functions given, and not of the caller
-  reaches: boolean; // of scope: its body does what Func.reaches says
   place: u64; // where it is written, and the name there, if it is not that of func. Or 0
   shown: u64;
 }
@@ -709,7 +706,6 @@ export function blankCall(): Call {
     at: 0,
     given: null,
     maps: false,
-    reaches: false,
     place: 0,
     shown: 0,
   };
@@ -1130,7 +1126,6 @@ export interface Compiler {
   open: boolean; // the type arguments that come now are those of a Task
   locksAt: u64; // the first token after lock( or repair(, or 0
   telling: Func | null; // the parameter being read can say what its tasks throw, and here it does
-  hidden: u64; // the bit of the error that ends the body of a scope, which nobody sees: see thread.ty
   facts: Facts | null; // variables known not to be null here
   factCount: u64;
   alive: boolean; // the path can be reached, for the checker
@@ -1239,6 +1234,7 @@ export interface Compiler {
   blamed: u64; // a name whose declaration, if it has an error, explains the one being told
   vague: boolean; // some function throws an error that nobody knows, and others may receive it
   suspects: Set<u64>; // names that something with an error may declare
+  unread: Set<u64>; // names of errors after a comma in a `throws`, which was refused there
   spares: u64[]; // names of what is declared in the functions made for std/json: see json.ty
   path: u64[]; // of a message: names of fields, from the outermost, and 0 for what is in an array or map
   told: Set<u64>; // positions of declarations whose use was already told to be wrong
@@ -1365,7 +1361,6 @@ export function blankCompiler(): Compiler {
     open: false,
     locksAt: 0,
     telling: null,
-    hidden: 0,
     facts: null,
     factCount: 0,
     alive: false,
@@ -1474,6 +1469,7 @@ export function blankCompiler(): Compiler {
     blamed: 0,
     vague: false,
     suspects: new Set<u64>(),
+    unread: new Set<u64>(),
     spares: [],
     path: [],
     told: new Set<u64>(),

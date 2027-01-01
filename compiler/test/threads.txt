@@ -566,6 +566,20 @@ print(u32(a.read().length) + b);
 === T0302 scope com o tipo errado
 ***
 const b = try scope<u64>(§(ref tasks) => { const t = try tasks.spawn(() => u32(3)); return t.join(); });
+=== ok um número que pode ser null, ao lado do que várias threads leem, não é um endereço
+function work(k: u64): u64 uses thread.start {
+  let sum: u64 = 0;
+  for (let i: u64 = 0; i < 3; i++) {
+    const shared = region(() => [k, i]);
+    sum += shared.read()[1];
+    if (i === 1) { scope({ stackSize: 1 << 20 }, (ref tasks) => { }); }
+  }
+  return sum;
+}
+***
+print(work(0));
+---
+3
 === ok a tarefa de fora lança, e um scope de dentro espera por ela
 class Bad extends Error { readonly n: u32; }
 function fail(n: u32): u32 throws Bad { throw new Bad({ n }); }
@@ -581,9 +595,10 @@ told(1, (n) => { try scope((ref tasks) => {
   print(list.length);
 }); });
 told(2, (n) => { try scope((ref tasks) => {
-  const t = try tasks.spawn(() => try fail(n));
-  try { try scope((ref inner) => { const d = try inner.spawn(() => { print("dentro"); }); d.join(); t.join(); }); print("depois"); }
-  catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+  const said = new Atomic<boolean>(false); // if not, the error could cancel the other one before it starts
+  const t = try tasks.spawn(() => { while (!said.read()) {} return try fail(n); });
+  try { try scope((ref inner) => { const d = try inner.spawn(() => { print("dentro"); said.write(true); }); d.join(); t.join(); }); print("depois"); }
+  catch (e) { switch (e.kind) { case "ThreadFailed": said.write(true); break; } }
   print("depois");
 }); });
 told(3, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); print(wait(t)); }); });
@@ -1698,3 +1713,125 @@ function once(): void throws OutOfMemory {
 print(leftOver());
 ---
 false
+=== D0008 join of a cancelled task that had already ended
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); print(t.join()); t.cancel(); print(t.join()); });
+=== D0008 join of a task that tasks.cancel ended
+import { sleep } from "std/time";
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => { sleep(60_000); }); tasks.cancel(); t.join(); });
+=== ok a cancelled task that waits for its turn does not start, and the body goes on
+import { sleep } from "std/time";
+***
+const count = new Atomic<u32>(0);
+try scope({ threads: 1 }, (ref tasks) => {
+  const first = try tasks.spawn(() => { sleep(60_000); count.update((n) => n + 1); });
+  const second = try tasks.spawn(() => { count.update((n) => n + 10); });
+  second.cancel();
+  first.cancel();
+  const third = try tasks.spawn(() => { count.update((n) => n + 100); return u32(7); });
+  print(third.join());
+  tasks.cancel();
+  try tasks.spawn(() => { count.update((n) => n + 1000); });
+});
+print(count.read());
+---
+7
+1100
+=== ok a long calculation asks isCancelled, in what it calls too
+function until(): u32 { let n: u32 = 0; while (!isCancelled()) { n = n === 1000 ? 0 : n + 1; } return 5; }
+import { sleep } from "std/time";
+***
+const seen = new Atomic<u32>(0);
+print(isCancelled());
+try scope((ref tasks) => {
+  const t = try tasks.spawn(() => { seen.update((_n) => 1); const n = until(); seen.update((_n) => n); });
+  while (seen.read() === 0) { sleep(1); } // one that did not start yet would never do it
+  t.cancel();
+  print(isCancelled());
+});
+print(seen.read());
+---
+false
+false
+5
+=== ok no catch of a cancelled task runs, and what it opened ends before it
+import { sleep } from "std/time";
+***
+const log = new Mutex<string[]>([]);
+try scope((ref tasks) => {
+  const t = try tasks.spawn(() => {
+    try {
+      const mine = try alloc<u8>(100);
+      mine[0] = 1;
+      try scope((ref inner) => {
+        try inner.spawn(() => { while (!isCancelled()) {} log.lock((ref all) => { all.push("no lock"); }); });
+        try inner.spawn(() => { while (!isCancelled()) {} sleep(0); log.lock((ref all) => { all.push("no sleep"); }); });
+        sleep(60_000);
+      });
+      log.lock((ref all) => { all.push("after"); });
+    } catch (e) {
+      switch (e.kind) { case "OutOfMemory": case "ThreadFailed": log.lock((ref all) => { all.push("catch"); }); break; }
+    }
+  });
+  sleep(20);
+  t.cancel();
+});
+print(log.lock((ref all) => all.length));
+---
+0
+=== ok an error cancels a sibling in receive, and the scope inside another one
+import { sleep } from "std/time";
+class Bad extends Error { readonly n: u32; }
+***
+#Bad const c = new Channel<u32>(1);
+try {
+  try scope((ref tasks) => {
+    try tasks.spawn(() => {
+      try scope((ref inner) => {
+        try inner.spawn(() => { try { print(try c.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": print("closed"); break; } } });
+        sleep(60_000);
+      });
+    });
+    try tasks.spawn(() => { sleep(10); throw new Bad({ n: 4 }); });
+    sleep(60_000);
+    print("no body");
+  });
+} catch (e) {
+  switch (e.kind) { case "Bad": print(e.n); break; case "ThreadFailed": throw e; }
+}
+---
+4
+=== ok the join of a task that threw ends the body, and a result with an owner is freed
+class Bad extends Error {}
+***
+try {
+  try scope((ref tasks) => {
+    try tasks.spawn(() => try alloc<u8>(1000));
+    const t = try tasks.spawn((): u32 => { throw new Bad(); });
+    try { const mine = try alloc<u8>(10); mine[0] = 1; print(t.join()); print("no"); } catch (e) { switch (e.kind) { case "OutOfMemory": print("catch"); break; } }
+  });
+} catch (e) {
+  switch (e.kind) { case "Bad": print("Bad"); break; case "ThreadFailed": case "OutOfMemory": print("other"); break; }
+}
+---
+Bad
+=== ok a cancelled task closes its FileWriter without writing the rest
+import { sleep } from "std/time";
+import { closeFile, createFile, FileFailed } from "std/fs";
+***
+const at = new Channel<u32>(1);
+try scope((ref tasks) => {
+  const t = try tasks.spawn(() => {
+    const file = try createFile("cancelled.txt");
+    try file.write("something");
+    try { try at.send(1); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+    sleep(60_000);
+    try file.write("no");
+    try closeFile(file);
+  });
+  try { print(try at.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  t.cancel();
+});
+---
+1

@@ -991,6 +991,9 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
 
   if (isRaw) {
     closeDeclared(ref m, named, m.token);
+    if (f.hasThrows && peek(m) === P_COMMA) {
+      try rejectCommas(ref m);
+    }
     try expect(ref m, P_LBRACE);
     f.token = m.token;
     while (peek(m) !== P_RBRACE) {
@@ -1019,6 +1022,9 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
       m.parsing = f;
       m.locals = null;
       try showParameters(ref m, f);
+      if (f.hasThrows && peek(m) === P_COMMA) { // the header was read: what else is wrong in it is told too
+        try rejectCommas(ref m);
+      }
       m.hasRaw = false;
       const body = try parseBlock(ref m);
       f.body = body;
@@ -1286,9 +1292,6 @@ export function parseThrows(ref m: Compiler, ref f: Func): void throws Rejected 
     name.next = list;
     list = name;
   }
-  if (peek(m) === P_COMMA && f.kind !== FUNCTION_TYPE) {
-    try rejectCommas(ref m);
-  }
   f.thrown = list;
 }
 
@@ -1307,6 +1310,9 @@ function rejectCommas(ref m: Compiler): void throws Rejected {
     token += 2;
   }
   if (token > first && (m.tokens[token].kind === P_LBRACE || m.tokens[token].kind === KW_USES)) {
+    for (let name = first + 1; name < token; name += 2) {
+      m.unread.add(wordAt(m, name));
+    }
     m.repairRemove = m.tokens[token - 1].pos + m.tokens[token - 1].len - m.tokens[first].pos;
     mend(ref m, pieces, 0);
     try rejectToken(
@@ -1435,13 +1441,12 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
     return try parseBlock(ref m);
   }
   if ((m.inLibrary || m.internal) && wordAt(m, m.token) === L_WAITS) { // see waits.ty
-    const nothing = try newNode(ref m, S_BLOCK);
-    advance(ref m);
-    try expect(ref m, P_LPAREN);
-    try expect(ref m, P_RPAREN);
-    try expect(ref m, P_SEMICOLON);
     m.parsing!.rests = true;
-    return nothing;
+    if (m.threadModule === 0) { // nobody cancels anything
+      const nothing = try newNode(ref m, S_BLOCK);
+      m.token += 4; // #waits ( ) ;
+      return nothing;
+    }
   }
   if (kind === KW_IF) {
     return try parseIf(ref m);

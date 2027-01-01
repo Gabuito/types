@@ -91,7 +91,16 @@
         ENTRY   cross_here
         ENTRY   area_change
         ENTRY   area_keep
-        INNER_ENTRY let_go              ; entry 31
+        ENTRY   own_note
+        ENTRY   own_forget
+        ENTRY   end_here
+        INNER_ENTRY let_go              ; entry 34
+        INNER_ENTRY own_add
+        INNER_ENTRY own_forget
+        INNER_ENTRY publish
+        INNER_ENTRY stop_here
+        INNER_ENTRY input_begin
+        INNER_ENTRY input_end
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -689,16 +698,24 @@ weigh:
         mov     [rax+PK_SERIAL], rcx    ; if another thread does it too, one of the two counts it twice
 .numbered:
         mov     edx, ecx
-        and     edx, KNOWN-1
-        lea     r8, [rbx+rdx*8+HP_KNOWN]
-        shl     rcx, 12
+        and     edx, KNOWN/2-1
+        shl     edx, 4
+        lea     r8, [rbx+rdx+HP_KNOWN]
+        shl     rcx, 20
         or      rcx, r10
         mov     rdx, [r8]
         cmp     rdx, rcx
         je      .seen
         mov     [r8], rcx
         xor     rdx, rcx
-        cmp     rdx, 4096
+        cmp     rdx, CYCLES
+        jb      .had
+        xor     rdx, rcx                ; what was the first goes to the second place, and out of there what was in it
+        xchg    rdx, [r8+8]
+        cmp     rdx, rcx
+        je      .seen
+        xor     rdx, rcx
+        cmp     rdx, CYCLES
         jb      .had
 .new:   add     [rbx+HP_SINCE], r11
 .had:   add     [rbx+HP_OUTSIDE], r11
@@ -763,7 +780,9 @@ drop:
         call    close_resource
         jmp     .emptied
 .array: shr     rcx, 8
-        call    free
+        test    rax, rax
+        jz      .emptied
+        call    free.now
 .emptied:
         pop     rax
         jmp     .spoil
@@ -1005,6 +1024,8 @@ share_ranges:
 ; share_mark: rax = an address that is not of the heap rbx. If it is of something shared, marks the handle that leads
 ; there. As gc_mark, changes rcx, rdx, r8 and r9, and also rax.
 share_mark:
+        test    al, 1                   ; a number, as in gc_mark
+        jnz     .end
         xor     ecx, ecx
         mov     rdx, [rbx+HP_RANGED]
         mov     r9, [rbx+HP_RANGES]
@@ -1659,23 +1680,324 @@ thrown_fields:
         mov     rax, [r10+TH_THROWN]
         ret
 
-; #tryRun(run): u64, the number of the error that this function without parameters threw, or 0. What it returned is for
-; #result, which comes right after
+; #tryRun(run): u64, the number of the error that this function without parameters threw, or 0, or ENDED if #end stopped it.
+; What it returned is for #result, which comes right after. What is in the stack meanwhile is where #end comes back to.
+%define MK_PREVIOUS  0                  ; the mark before this one, or 0
+%define MK_OWNED     8                  ; TH_OWNED then
+%define MK_HEAP      16
+%define MK_SIZE      32                 ; and after it, the registers of who called
+%define ENDED        0xffffffff
 try_run:
-        mov     r10, rax
+        push    rbp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        sub     rsp, MK_SIZE
+        mov     r11, rax
+        HEAP    rbx, .far, .got
+        mov     [rsp+MK_HEAP], rbx
+        THREAD  r10
+        mov     rax, [r10+TH_OWNED]
+        mov     [rsp+MK_OWNED], rax
+        mov     rax, [r10+TH_MARK]
+        mov     [rsp+MK_PREVIOUS], rax
+        mov     [r10+TH_MARK], rsp
+        mov     r10, r11
         lea     rcx, [blob]
         add     rcx, [r10]
         call    rcx
-        push    rdx
-        THREAD  r10
+.back:  THREAD  r10
         mov     [r10+TH_RESULT], rax
-        pop     rax
-        mov     eax, eax
+        mov     rax, [rsp+MK_PREVIOUS]
+        mov     [r10+TH_MARK], rax
+        mov     esi, edx
+        test    rax, rax
+        jnz     .kept
+        mov     rax, [r10+TH_OWNS]      ; what is still there is of who called
+        test    rax, rax
+        jz      .kept
+        mov     rcx, [r10+TH_ROOM]
+        shl     rcx, 4
+        xor     edx, edx
+        mov     [r10+TH_OWNS], rdx
+        mov     [r10+TH_OWNED], rdx
+        mov     [r10+TH_ROOM], rdx
+        call    block_give
+.kept:  mov     eax, esi
         mov     rcx, [C(C_FIELDS)]
         bt      rcx, rax
         jc      .r
         THREAD  r10                     ; this one has no fields, so those there are of an older one
         mov     qword [r10+TH_THROWN], 0
+.r:     add     rsp, MK_SIZE
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+        HEAP_FAR rbx, .far, .got
+; From the mark on, nothing of what the functions after it had in the stack is needed: what has an owner there is freed here.
+.ended: THREAD  r10
+        xor     eax, eax
+        cmp     [D(D_READER)], r10
+        jne     .write
+        mov     [D(D_READER)], rax
+.write: cmp     [D(D_WRITER)], r10
+        jne     .free
+        mov     [D(D_WRITER)], rax
+.free:  mov     rbx, [rsp+MK_HEAP]
+        call    set_heap
+.own:   THREAD  r10
+        mov     rdx, [r10+TH_OWNED]
+        cmp     rdx, [rsp+MK_OWNED]
+        jbe     .all
+        dec     rdx
+        mov     [r10+TH_OWNED], rdx
+        shl     rdx, 4
+        add     rdx, [r10+TH_OWNS]
+        mov     rax, [rdx]
+        mov     rcx, [rdx+8]
+        test    rax, rax
+        jz      .own
+        test    rcx, rcx
+        jz      .close
+        call    free.now
+        jmp     .own
+.close: call    close_resource
+        jmp     .own
+.all:   mov     edx, ENDED
+        xor     eax, eax
+        jmp     .back
+
+; #end(): never returns. What the last #tryRun called ends here, without an error and without passing by any catch.
+end_here:
+        THREAD  r10
+        mov     rsp, [r10+TH_MARK]
+        lea     rax, [rsp]              ; not as an entry does: see frames.ty
+        mov     [CALLER], rax
+        jmp     try_run.ended
+
+; stop_here: does that if the task or body that runs here, or one around it, was cancelled
+stop_here:
+        THREAD  r10
+        call    is_stopped
+        jnz     end_here
+        ret
+
+; is_stopped: eax = 1 and no zero flag if so, and the opposite if not. r10 = the state of this thread. Changes rcx.
+is_stopped:
+        xor     eax, eax
+        mov     rcx, [r10+TH_CONTEXT]
+.next:  test    rcx, rcx
+        jz      .r
+        cmp     [rcx], rax
+        jne     .yes
+        mov     rcx, [rcx+8]
+        jmp     .next
+.yes:   inc     eax
+.r:     ret
+
+; publish: r8 = what this thread waits for, or 0. Returns what is_stopped does.
+%define AT_BELL      1                  ; what wakes it: its bell, of which TH_BELL has the number and 1 more,
+%define AT_INPUT     2                  ; or, on Windows, CancelSynchronousIo. Another number is the address of an event
+%define TH_BELL      (TH_HERE + 16)
+publish:
+        THREAD  r10
+        xchg    [r10+TH_AT], r8
+        jmp     is_stopped
+
+; input_begin: before this thread reads from the input, which can take for ever, and input_end, after it. Each ends what
+; runs here if it was cancelled.
+input_begin:
+        THREAD  r10
+%if WINDOWS
+        mov     eax, [gs:0x48]          ; the number of this thread, for interrupt
+        mov     [r10+TH_HERE+32], rax
+        mov     r8d, AT_INPUT
+        call    publish
+        jnz     input_end
+        ret
+%else
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 40
+        mov     r12, -1                 ; how many milliseconds to wait, and then to look again
+        call    gc_loose                ; if nothing comes for a second, it is time to collect
+        test    eax, eax
+        jz      .tied
+        mov     r12d, 1000
+.tied:  THREAD  r10
+        mov     rax, [r10+TH_BELL]
+        test    rax, rax
+        jnz     .has
+        xor     edi, edi
+        mov     esi, 0x80800            ; EFD_NONBLOCK and EFD_CLOEXEC
+        mov     eax, 290                ; eventfd2
+        syscall
+        test    rax, rax
+        js      .alone
+        inc     rax
+        THREAD  r10
+        mov     [r10+TH_BELL], rax
+.has:   lea     ebx, [rax-1]
+.again: xor     r8d, r8d
+        cmp     ebx, -1
+        setne   r8b                     ; AT_BELL, or nothing if there is no bell to ring
+        call    publish
+        jnz     .stop
+        mov     qword [rsp], 0          ; the input, for what there is to read, POLLIN
+        mov     dword [rsp+4], 1
+        mov     [rsp+8], ebx
+        mov     dword [rsp+12], 1
+        mov     rdi, rsp
+        mov     esi, 2
+        mov     rdx, r12
+        mov     eax, 7                  ; poll
+        syscall
+        xor     r8d, r8d
+        mov     rsi, rax
+        call    publish
+        jnz     .stop
+        cmp     rsi, -4                 ; EINTR
+        je      .again
+        test    rsi, rsi
+        js      .none
+        jz      .late
+        cmp     word [rsp+6], 0
+        jne     .none
+        mov     edi, ebx                ; what rang was for something before
+        lea     rsi, [rsp+16]
+        mov     edx, 8
+        xor     eax, eax                ; read
+        syscall
+        jmp     .again
+.alone: mov     ebx, -1                 ; the system refused the bell, and does not look at this number
+        mov     r12d, 100
+        jmp     .again
+.late:  cmp     r12d, 1000
+        jne     .again
+        mov     r12, -1
+        call    gc_settle
+        jmp     .again
+.none:  add     rsp, 40
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        ret
+.stop:  jmp     input_end
+%endif
+
+input_end:
+        xor     r8d, r8d
+        call    publish
+        jnz     end_here
+        ret
+
+; ---------------------------------------------------------------- what has an owner
+
+; #own(value, bytes): any. Who called has it from here on: bytes of an element of an array, or 0 for a resource
+own_note:
+        mov     r8, rax
+        mov     rax, [rsp+8]
+        THREAD  r10
+        cmp     qword [r10+TH_MARK], 0
+        je      .r
+        call    own_add
+        jc      exhausted
+.r:     ret
+
+; own_add: rax = what #end has to free, r8 = bytes of an element, or 0 for a resource. Preserves rax. The carry is set if
+; there is no memory for that.
+own_add:
+        THREAD  r10
+        mov     rcx, [r10+TH_OWNED]
+        cmp     rcx, [r10+TH_ROOM]
+        jae     .grow
+.put:   shl     rcx, 4
+        add     rcx, [r10+TH_OWNS]
+        mov     [rcx], rax
+        mov     [rcx+8], r8
+        inc     qword [r10+TH_OWNED]    ; no carry after the add
+        clc
+        ret
+.grow:  push    rax
+        push    r8
+        push    rsi
+        push    rdi
+        lea     rsi, [rcx*2+16]
+        mov     rax, rsi
+        shl     rax, 4
+        call    block_take
+        test    rax, rax
+        stc
+        jz      .no
+        THREAD  r10
+        mov     rdi, rax
+        xchg    rsi, [r10+TH_ROOM]
+        mov     r8, [r10+TH_OWNS]
+        mov     [r10+TH_OWNS], rax
+        mov     rcx, rsi
+        mov     rsi, r8
+        add     rcx, rcx
+        push    rcx
+        rep     movsq
+        pop     rcx
+        shl     rcx, 3
+        jz      .moved
+        mov     rax, r8
+        call    block_give
+.moved: clc
+.no:    pop     rdi
+        pop     rsi
+        pop     r8
+        pop     rax
+        jc      .r
+        THREAD  r10
+        mov     rcx, [r10+TH_OWNED]
+        jmp     .put
+.r:     ret
+
+; #disown(value): any, and own_forget: rax = what has another owner from here on, or none. Preserves rax. They come and go
+; almost always as in a stack, so this one is close to the end.
+own_forget:
+        THREAD  r10
+        mov     r8, [r10+TH_MARK]
+        test    r8, r8
+        jz      .r
+        mov     rdx, [r10+TH_OWNED]
+        mov     rcx, rdx
+        shl     rcx, 4
+        add     rcx, [r10+TH_OWNS]
+.next:  sub     rdx, 1
+        jb      .r                      ; it came from before all of this
+        sub     rcx, 16
+        cmp     [rcx], rax
+        jne     .next
+        mov     qword [rcx], 0
+        mov     rdx, [r10+TH_OWNED]
+        mov     r8, [r8+MK_OWNED]
+        mov     rcx, rdx
+        shl     rcx, 4
+        add     rcx, [r10+TH_OWNS]
+.last:  cmp     rdx, r8
+        jbe     .set
+        sub     rcx, 16
+        cmp     qword [rcx], 0
+        jne     .set
+        dec     rdx
+        jmp     .last
+.set:   mov     [r10+TH_OWNED], rdx
 .r:     ret
 
 ; #result(): any
@@ -1727,7 +2049,12 @@ hold:
         call    rest
         pop     r10
         pop     r8
-        jmp     .try
+        lea     rax, [D(D_READER)]      ; who reads can take for ever, and who writes does not
+        cmp     r8, rax
+        jne     .try
+        call    is_stopped
+        jz      .try
+        jmp     end_here
 .got:   pop     rdi
         pop     rsi
 .r:     ret

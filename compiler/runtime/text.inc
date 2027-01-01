@@ -1153,7 +1153,10 @@ input_fill:
         jz      exhausted
         mov     [D(D_INBUF)], rax
 %if WINDOWS == 0
-.read:  call    gc_loose                ; if nothing comes for a second, it is time to collect
+.read:  THREAD  r10
+        cmp     qword [r10+TH_CONTEXT], 0
+        jne     .now                    ; a task can be told to stop meanwhile: see input_begin
+        call    gc_loose                ; if nothing comes for a second, it is time to collect
         test    eax, eax
         jz      .now
         push    rsi

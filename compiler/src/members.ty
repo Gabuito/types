@@ -102,6 +102,7 @@ import {
   L_COUNT,
   L_CROSS,
   L_DROP,
+  L_END,
   L_ENTER,
   L_ENVIRONMENT,
   L_EXCHANGE,
@@ -130,7 +131,12 @@ import {
   L_INPUT_TAKE,
   L_IS_LOOSE,
   L_JOIN,
+  L_HERE,
+  L_HOLD,
   L_KEEP,
+  L_PUBLISH,
+  L_RELEASE,
+  L_WAITS,
   L_KEYS,
   L_KEY_BITS,
   L_LEAVE,
@@ -1956,6 +1962,9 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_IS_LOOSE, TY_BOOLEAN, 0);
   try managedFunction(ref m, L_SETTLE, TY_VOID, 0);
   try managedFunction(ref m, L_MEMORY, word, word);
+  try managedFunction(ref m, L_HERE, word, 0);
+  try managedFunction(ref m, L_PUBLISH, TY_BOOLEAN, word);
+  try managedFunction(ref m, L_WAITS, TY_VOID, 0);
   try managedFunction(ref m, L_ENTER, word, word);
   try managedFunction(ref m, L_LEAVE, all, word | word << 8 | all << 16);
   try managedFunction(ref m, L_SEAL, word, all);
@@ -1978,6 +1987,9 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_CROSS, all, all);
   try managedFunction(ref m, L_CHANGE, word, word);
   try managedFunction(ref m, L_KEEP, word, all);
+  try managedFunction(ref m, L_HOLD, all, all | word << 8);
+  try managedFunction(ref m, L_RELEASE, all, all);
+  try managedFunction(ref m, L_END, TY_VOID, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

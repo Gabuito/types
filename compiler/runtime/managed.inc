@@ -70,6 +70,9 @@ managed:
         ENTRY   gc_loose
         ENTRY   gc_settle
         ENTRY   memory_stats
+        ENTRY   wait_here
+        ENTRY   wait_publish
+        ENTRY   wait_check
         align   ENTRY_SIZE, db 0xcc
         SIZED   managed, (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
 

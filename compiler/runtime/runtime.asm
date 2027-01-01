@@ -276,6 +276,8 @@ run:
         mov     dword [rsp+40], STACK_LEFT ; without this, Windows ends the program with no message
         lea     rcx, [rsp+40]           ; when what is left is less than it needs to call on_exception
         SYSTEM  StackGuarantee
+        mov     rax, [gs:0x1478]
+        mov     [D(D_THREAD+TH_GUARD)], rax
         add     rsp, 48
 %endif
         cmp     qword [C(C_DEBUG)], 0

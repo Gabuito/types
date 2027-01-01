@@ -37,6 +37,7 @@ export function enterContext(context: u64, contains: u64): void {
   put(context + 8, word(around));
   put(context + 16, contains !== 0 ? contains : isContained() ? CONTAINS : 0);
   put(around, context);
+  guardStack();
 }
 
 export function leaveContext(context: u64): void {

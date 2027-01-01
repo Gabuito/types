@@ -54,7 +54,7 @@
 %define TH_FAILED    (TH_HERE + 48)     ; the exit code of the defect that ended what ran here, or 0
 %define TH_HOLDS     (TH_HERE + 56)     ; the Mutex that this thread has, or 0
 %define TH_RECOVER   (TH_HERE + 64)     ; while a stack overflow is told, the stack of who tells it, or 0
-%define TH_GUARD     (TH_HERE + 72)     ; Windows: after one, where the stack ends, to put the guard page there again
+%define TH_GUARD     (TH_HERE + 72)     ; Windows: at the start and after one, where the stack ends, to put the guard page there
 
 ; --- data region ---
 %define OUTBUF_SIZE 0x10000

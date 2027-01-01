@@ -1464,6 +1464,9 @@ thread_main:
         mov     dword [rsp+40], STACK_LEFT
         lea     rcx, [rsp+40]
         SYSTEM  StackGuarantee
+        mov     rax, [gs:0x1478]
+        mov     rcx, [r12+TR_STATE]
+        mov     [rcx+TH_GUARD], rax
 %else
         sub     rsp, 56
         mov     rax, [r12+TR_STACK]

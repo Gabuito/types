@@ -18,7 +18,7 @@ const STOP_READING: u64 = 91; // CancelSynchronousIo
 
 const PROTECT: u64 = 92; // VirtualProtect
 
-const GUARD: u64 = 72; // after #here: after a stack overflow, the last address of the stack, or 0
+const GUARD: u64 = 72; // after #here: at the start and after a stack overflow, the last address of the stack, or 0
 const KEPT: u64 = 0x11000; // for who tells it, and a page more: see STACK_LEFT in runtime/layout.inc
 const BELL: u64 = 16; // after #here: its number and 1 more
 const CONTEXT: u64 = 24;
@@ -141,7 +141,8 @@ export function interrupt(here: u64): boolean uses memory.raw {
   return true;
 }
 
-// After a stack overflow, the system no longer has the page that says when the stack ends. This puts it there again.
+// After a stack overflow, the system no longer has the page that says when the stack ends. This puts it there again. At the
+// start, Wine has it, but without the room that the runtime asked for, and Windows, which has it, refuses this.
 export function guardStack(): void uses memory.raw {
   const last = field(GUARD);
   if (last !== 0) {

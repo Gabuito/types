@@ -28,6 +28,9 @@ const texts: [name: string, isNow: (old: string, now: string, text: string, at: 
     const after = lines.map((row, i) => (i + 1 === Number(line) ? row.slice(Math.max(0, at - lines.slice(0, i).join("\n").length - (i > 0 ? 1 : 0))) : "")).join("");
     return old === start && Number(line) >= text.slice(0, at).split("\n").length && new RegExp(`\\b(?:const|let)\\s+${name}\\b`).test(after);
   }],
+  // Erros separados por vírgula no `throws` de uma declaração, até a `{` ou o `uses`.
+  ["vírgula em throws", (old, now, text, at) => old === "syntax_error: found `,`, expected `{`" && now === "syntax_error: found `,`, expected `|`: a list of errors is written `throws A | B`"
+    && /\bthrows\s[\w$|\s]*$/.test(text.slice(0, at)) && /^(?:\s*[,|]\s*[\w$]+)+\s*(?:\{|uses\b)/.test(text.slice(at))],
 ];
 
 // O erro que sai e os que entram no lugar dele. Cada regra devolve os que ela explica, ou null se não é dela.
@@ -57,6 +60,7 @@ export const examples: [name: string, text: string][] = [
   [`barras a mais, seção ${MESSAGES}`, "export function main(): void uses io.out { print(1 \\ 2); }\n"],
   [`catch sem switch, seção ${MESSAGES}`, "export function main(): void { try { } catch (e) { return; } }\n"],
   [`nome declarado depois, seção ${MESSAGES}`, "export function main(): void {\n  const x: i32 = later;\n  const later: i32 = 3;\n}\n"],
+  [`vírgula em throws, seção ${MESSAGES}`, "class A extends Error {}\nclass B extends Error {}\nfunction f(): void throws A, B { }\nexport function main(): void { }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { const p = ptr<u8>(1); }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "function f(): void uses memory.raw { }\nexport function main(): void { }\n"],
   [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { raw { } }\n"],

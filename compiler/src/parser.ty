@@ -1244,11 +1244,7 @@ function parseExitCodes(ref m: Compiler, ref f: Func): u64 throws Rejected {
 export function parseThrows(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
   let list: Node | null = null;
   const passed = blankTypeListEnds();
-  while (
-    (list === null && passed.first === null)
-    || peek(m) === P_BAR
-    || (f.kind !== FUNCTION_TYPE && separatesErrors(ref m))
-  ) {
+  while ((list === null && passed.first === null) || peek(m) === P_BAR) {
     advance(ref m);
     if (peek(m) !== K_NAME) {
       try syntaxError(ref m, "the name of an error");
@@ -1265,24 +1261,16 @@ export function parseThrows(ref m: Compiler, ref f: Func): void throws Rejected 
     name.next = list;
     list = name;
   }
+  if (peek(m) === P_COMMA && f.kind !== FUNCTION_TYPE) {
+    try rejectCommas(ref m);
+  }
   f.thrown = list;
 }
 
-// A comma between the errors of a declaration, as between effects: it is told, with one correction
-// for the whole list, and the reading goes on as if it were a bar. In the type of a function, what
-// comes after the comma can be something else.
-function separatesErrors(ref m: Compiler): boolean {
-  if (peek(m) !== P_COMMA) {
-    return false;
-  }
+// A comma between the errors of a declaration, as between effects: one correction serves for the
+// whole list. In the type of a function, what comes after the comma can be something else.
+function rejectCommas(ref m: Compiler): void throws Rejected {
   const first: u64 = m.token;
-  let before: u64 = first - 1;
-  while (m.tokens[before].kind === K_NAME || m.tokens[before].kind === P_BAR) {
-    before--;
-  }
-  if (m.tokens[before].kind === P_COMMA) { // it was told with the first one
-    return true;
-  }
   const pieces: Piece[] = [];
   let token: u64 = first;
   while (
@@ -1293,22 +1281,16 @@ function separatesErrors(ref m: Compiler): boolean {
     pieces.push(written(token + 1, token + 1));
     token += 2;
   }
-  if (m.tokens[token].kind !== P_LBRACE && m.tokens[token].kind !== KW_USES) {
-    return false;
+  if (token > first && (m.tokens[token].kind === P_LBRACE || m.tokens[token].kind === KW_USES)) {
+    m.repairRemove = m.tokens[token - 1].pos + m.tokens[token - 1].len - m.tokens[first].pos;
+    mend(ref m, pieces, 0);
+    try rejectToken(
+      ref m,
+      102,
+      "found `,`, expected `|`: a list of errors is written `throws A | B`",
+      0,
+    );
   }
-  describe(
-    ref m,
-    102,
-    m.tokens[first].at,
-    "found `,`, expected `|`: a list of errors is written `throws A | B`",
-    0,
-    0,
-    0,
-  );
-  m.repairRemove = m.tokens[token - 1].pos + m.tokens[token - 1].len - m.tokens[first].pos;
-  mend(ref m, pieces, 0);
-  keepRejection(ref m);
-  return true;
 }
 
 // One of the effects of the language, as a mask.

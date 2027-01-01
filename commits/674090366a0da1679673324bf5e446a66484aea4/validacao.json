@@ -1,0 +1,39 @@
+{
+  "commit": "674090366a0da1679673324bf5e446a66484aea4",
+  "tree": "1648428e01eda155cb1032fa7b2eb9cbdeb2a248",
+  "date": "2027-01-01T10:01:15.116Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "39 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 6766736: 4-cortados: FALHOU --json: 101 defect D0002 integer_overflow at src/leaving.ty:89:59\n  called by tellLoop at src/leaving.ty:139:3\n  called by parseFor at src/parser.ty:1610:5\n  called by parseStatement at src/parser.ty:1464:16\n  called by parseBlock at src/parser.ty:1418:27\n  called by parseFunction at src/parser.ty:1023:24\n  cal\nexport function main(): void uses io.out {\n  const i: u32 = 7;\n  const all: (() => u32)[] = [];"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -2,8 +2,8 @@
 // voltar pela pilha a partir de qualquer instrução, e os endereços que o Windows muda quando põe o programa em outro lugar.
 // Cada programa é executado uma instrução por vez, no gdb (walk.py) e no Windows, com RtlVirtualUnwind (walk.c).
 // Uso: node compiler/test/walk.ts [--seed N] [--count N] [--limit N] [--work PASTA]
-//      node compiler/test/walk.ts --walker ARQUIVO, no Windows real, com o walk.c já compilado: lá não há gdb, e dez cópias de
-//      um programa também têm de ficar em endereços diferentes
+//      node compiler/test/walk.ts --walker FILE, on a real Windows, with walk.c already compiled: there is no gdb there, and ten
+//      copies of a program must also land at different addresses
 //      node compiler/test/walk.ts --save PASTA, que deixa ali os programas para Windows, para executar em outro lugar
 import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -203,7 +203,7 @@ if (options.save !== undefined) {
 await Promise.all(Array.from({ length: Math.max(1, cpus().length - 1) }, async () => {
   for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) await job();
 }));
-// O Windows sorteia o endereço de cada arquivo, e não o de cada execução: por isso, cópias com nomes diferentes.
+// Windows draws an address for each file, and not for each run: that is why the copies have different names.
 async function countBases(): Promise<number> {
   const source = join(folder, "espera.ty");
   writeFileSync(source, main("io.in, io.out", 'print("pronto"); try { print(try readLine() ?? "nada"); } catch (e) { switch (e.kind) { case "ReadFailed": print(e.kind); break; } }'));

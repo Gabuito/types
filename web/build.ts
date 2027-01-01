@@ -38,7 +38,7 @@ execFileSync("clang", [
   "-Wl,--no-entry,--export-memory,--initial-memory=25165824,--max-memory=1073741824,-z,stack-size=65536",
   "-o", join(out, "emulator.wasm"), join(source, "emulator.c"),
 ], { stdio: "inherit" });
-for (const module of ["page", "worker", "system", "agent"]) {
+for (const module of ["page", "folder", "worker", "system", "agent"]) {
   const text = stripTypeScriptTypes(readFileSync(join(source, `${module}.ts`), "utf8"));
   writeFileSync(join(out, `${module}.js`), text.replace(/(from "\.\/\w+)\.ts"/g, '$1.js"'));
 }

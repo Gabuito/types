@@ -19,8 +19,16 @@
 <main>
   <section aria-label="Program">
     <div class="bar">
+      <button id="open">Open a folder</button>
+      <input id="folder" type="file" webkitdirectory hidden>
+      <select id="names" aria-label="File of the project" hidden></select>
+      <button id="close" hidden>Close the folder</button>
+      <p class="note">Your files are not sent. They stay in the memory of this page, even if the browser says “upload”.</p>
+    </div>
+    <div class="bar">
       <button id="run" class="first">Run</button>
       <button id="check">Check</button>
+      <button id="test">Test</button>
       <button id="format">Format</button>
       <button id="linux">Build for Linux</button>
       <button id="windows">Build for Windows</button>
@@ -70,8 +78,9 @@ export function main(): 0 | 1 uses io.out {
 </main>
 <footer>
   <p><strong>Run is emulated.</strong> The program goes through an emulator of x86-64, so it is many times slower than on your computer: do not measure speed here. It stops after 10 seconds, its input is empty, and it has no network, no threads and no access to your files.</p>
+  <p><strong>A folder</strong> needs a <code>types.json</code>. The page reads that file and the <code>.ty</code> files, and skips all the others, <code>node_modules</code> and hidden folders. It cannot change your files. A test that reads another file of the project fails here, and one that takes more than 10 seconds is stopped. A project of a hundred thousand lines takes about a minute for each command.</p>
   <p>A program built here is the same, byte by byte, that the installed compiler makes. Run one that you downloaded only if you trust its source.</p>
-  <p id="agent" hidden>An agent in this browser can use this page: it offers the guide, check, format, run and build as WebMCP tools.</p>
+  <p id="agent" hidden>An agent in this browser can use this page: it offers the guide, check, test, format, run and build as WebMCP tools, for its own program or for the folder that you open.</p>
 </footer>
 </body>
 </html>

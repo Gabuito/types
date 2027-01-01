@@ -1,7 +1,7 @@
 // A passada no Windows do GitHub, chamada por .github/workflows/windows.yml. Uso e limites: docs/contrato.md
 // node tools/windows.ts prepare SOMA   no Linux: monta o types.exe, exige a soma dada e compila o que o Windows não compila
 // node tools/windows.ts GRUPO SOMA     no Windows: um grupo de tools/lib/windows.ts
-// Os registros são públicos. Sem DETAILS=true, de uma falha só aparece o nome do teste.
+// Os registros são públicos. Sem DETAILS=true, de uma falha só aparecem os nomes do teste e dos casos.
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { release } from "node:os";
@@ -52,6 +52,9 @@ function prepare(): void {
 const isDetailed = process.env["DETAILS"] === "true";
 const hidden = "detalhes omitidos neste registro público";
 
+// Os nomes dos casos que falharam, que já estão no código do teste. O que cada um obteve fica de fora.
+const cases = (text: string) => text.split("\n").filter((line) => line.startsWith("FALHOU ")).slice(0, 10).map((line) => `${line.slice(7, 160)}; `).join("");
+
 function report(line: string): void {
   console.log(line);
   const file = process.env["GITHUB_STEP_SUMMARY"];
@@ -91,7 +94,7 @@ function test([name, ...args]: string[]): boolean {
   if (helpers.includes("memory")) env["TYPES_TEST_JOB"] = join(folder, "memory.exe");
   const outcome = run([process.execPath, file, ...args], "", { timeoutMs: 3_600_000, cwd: root, env });
   const ok = !outcome.failure && outcome.exit === 0;
-  const shown = ok ? outcome.stdout.trim().split("\n").slice(-4).join("\n").slice(0, 1500) : isDetailed ? (outcome.stdout + outcome.stderr).trim().slice(-6000) : hidden;
+  const shown = ok ? outcome.stdout.trim().split("\n").slice(-4).join("\n").slice(0, 1500) : isDetailed ? (outcome.stdout + outcome.stderr).trim().slice(-6000) : `${cases(outcome.stdout + outcome.stderr)}${hidden}`;
   report(`${ok ? "passou" : "FALHOU"} ${label}, ${Math.round(outcome.ms / 1000)} s: ${shown}`);
   return ok;
 }

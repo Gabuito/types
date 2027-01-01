@@ -95,7 +95,7 @@ gh api -X POST repos/Gabuito/types/actions/workflows/windows.yml/dispatches -f r
 - **What is tested.** The SHA-256 is that of the `types.exe` that the host of the session generated and validated. The workflow builds the compiler of the same commit and stops if its sum is another one, so the tested file is the same, byte by byte. That first job runs on Linux, but it tests nothing there.
 - **What runs.** The groups of [`tools/lib/windows.ts`](../tools/lib/windows.ts), each one on its own machine: the comparison without measures, the tests of the compiler that the kit runs, and the ones that the kit leaves out. A test that fails rejects the pass.
 - **Name.** The results are of "Windows (virtual machine of GitHub)", never of a physical computer. Times from there are not a measure of performance.
-- **The logs are public.** Of a failure, only the name of the test appears. `inputs[details]=true` writes the rest, and is only for a failure that is known not to be exploitable in a published version.
+- **The logs are public.** Of a failure, only the names of the test and of its cases appear. `inputs[details]=true` writes the rest, and is only for a failure that is known not to be exploitable in a published version.
 - **Permissions.** The workflow only reads the repository and has no secret. The actions it uses are only those of GitHub, fixed by commit.
 
 ## Performance and limits of Wine

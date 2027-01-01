@@ -55,6 +55,7 @@
         INNER_ENTRY fault_there
         INNER_ENTRY stack_room
         INNER_ENTRY relieve
+        INNER_ENTRY close_open
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -121,11 +122,7 @@ thrown_fields:
         ret
 
 ; #tryRun(run): u64, the number of the error that this function without parameters threw, or 0, or ENDED if #end stopped it.
-; What it returned is for #result, which comes right after. What is in the stack meanwhile is where #end comes back to.
-%define MK_PREVIOUS  0                  ; the mark before this one, or 0
-%define MK_OWNED     8                  ; TH_OWNED then
-%define MK_HEAP      16
-%define MK_SIZE      32                 ; and after it, the registers of who called
+; What it returned is for #result, which comes right after. What is in the stack meanwhile, MK_... in layout.inc, is where #end comes back to.
 %define ENDED        0xffffffff
 try_run:
         push    rbp
@@ -146,6 +143,8 @@ try_run:
         mov     [rsp+MK_OWNED], rax
         mov     rax, [r10+TH_MARK]
         mov     [rsp+MK_PREVIOUS], rax
+        mov     rax, [r10+TH_OPEN]
+        mov     [rsp+MK_OPEN], rax
         mov     [r10+TH_MARK], rsp
         mov     r10, r11
         lea     rcx, [blob]
@@ -196,9 +195,22 @@ try_run:
         mov     [D(D_WRITER)], rax
 .free:  cmp     [D(D_REPAIRER)], r10
         jne     .heap
-        mov     [D(D_REPAIRER)], rax
+        HEAP    rbx, .far2, .got2
+        call    give_reserve
+        cmp     rbx, [rsp+MK_HEAP]
+        je      .let
+        mov     rbx, [rsp+MK_HEAP]
+        call    give_reserve
+.let:   mov     qword [D(D_REPAIRER)], 0
 .heap:  mov     rbx, [rsp+MK_HEAP]
         call    set_heap
+        THREAD  r10
+        mov     rax, [rsp+MK_OPEN]
+        mov     rcx, [r10+TH_OPEN]
+        sub     rcx, rax
+        or      rcx, [r10+TH_PENDING]
+        jz      .own
+        SHARED  46                      ; close_open
 .own:   THREAD  r10
         mov     rdx, [r10+TH_OWNED]
         cmp     rdx, [rsp+MK_OWNED]
@@ -220,6 +232,19 @@ try_run:
 .all:   mov     edx, ENDED
         xor     eax, eax
         jmp     .back
+        HEAP_FAR rbx, .far2, .got2
+
+; give_reserve: rbx = a heap of who ran a `repair` that had a defect. What is free there goes back, if others could not ask
+; for more because of it. It is collected only if that needs no memory: see share_ranges. Changes what a call does.
+give_reserve:
+        mov     rax, [D(D_HELD)]
+        cmp     rax, [D(D_MOST)]
+        jbe     .r
+        cmp     qword [rbx+HP_SHARES], 0
+        je      gc_give.all
+        xor     eax, eax
+        jmp     gc_give
+.r:     ret
 
 ; #end(): never returns. What the last #tryRun called ends here, without an error and without passing by any catch.
 end_here:

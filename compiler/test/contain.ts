@@ -70,7 +70,9 @@ for (const { file, debug } of programs) {
     expect(`memories ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, one.repeat(3), true], ended.err);
   }]);
 }
-if (limited !== null) for (const kind of [0, 1, 3, 4, 5]) jobs.push(["repair", async () => {
+// A table for 100,000 Shared is more than what the norm keeps for the collection, and only a limit that the system does not
+// count, as the one here on Linux, lets it pass
+if (limited !== null) for (const kind of windows ? [0, 1, 3, 4] : [0, 1, 3, 4, 5]) jobs.push(["repair", async () => {
   const ended = await start([programs[0]!.file, "repair", `${kind}`], true).ended;
   expect(`repair ${kind}`, [ended.exit, ended.out], [0, `${kind === 3 ? "0\n" : ""}${kind} true\n`], ended.err);
 }]);
@@ -106,6 +108,17 @@ for (const { file, debug } of build("together")) jobs.push(["together", async ()
   const ended = await start([file], false).ended;
   expect(`together ${debug}`, [ended.exit, ended.out, ended.err.split("defect D0007 ").length - 1, clean(debug, ended.err)], [0, "all ended\n", 1200, true], ended.err.slice(-500));
 }]);
+
+// The steps around what a program writes, in scarce.ty: a result, an error, a region, a Mutex and a repair with no memory for it.
+for (const { file, debug } of build("scarce")) {
+  const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
+  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["region", "40000000\nend\n", 0],
+    ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
+  for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
+    const ended = await start([file, kind], limited !== null).ended;
+    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || clean(debug, ended.err)], [exit, out, true], ended.err);
+  }]);
+}
 
 // ---------------------------------------------------------------- answers
 const over = (port: number) => new Promise<boolean>((done) => {
@@ -189,6 +202,26 @@ if (limited !== null) {
     const took = Date.now() - began;
     expect("ten seconds", took > 9_500 && took < 15_000 || took, true);
   }, ({ exit, err }) => expect("end of dust", [exit, err.includes("memory exhausted\n")], [105, true], err));
+  // Bodies that never end fill the memory twice, with more than ten seconds and no answer between them. To close them was enough
+  // both times, so the process goes on.
+  serving("again", true, true, false, async (port) => {
+    for (let round = 0; round < 2; round++) {
+      let closed = 0;
+      const all = Array.from({ length: 100 }, () => {
+        const socket = connect(port, "127.0.0.1");
+        socket.on("error", () => {}).on("close", () => closed++);
+        socket.write("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1048576\r\n\r\n");
+        socket.write(Buffer.alloc(1_000_000, 65));
+        return socket;
+      });
+      await pause(round === 0 ? 11_000 : 2_000);
+      expect("some closed", closed > 0, true);
+      for (const socket of all) socket.destroy();
+      await pause(200);
+    }
+    expect("after both", await ask(port, "/"), "200 ok");
+    await ask(port, "/stop");
+  }, ({ exit, err }) => expect("end of again", exit, 0, err));
 }
 
 await Promise.all(Array.from({ length: 3 }, async () => {

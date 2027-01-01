@@ -6,11 +6,13 @@ import { addressOf, zeros } from "std/internal/bytes";
 const CALL_READ: u64 = 0;
 const CALL_WRITE: u64 = 1;
 const CALL_CLOSE: u64 = 3;
+const CALL_CLOCK: u64 = 228; // clock_gettime
 const CALL_BELL: u64 = 290; // eventfd2
 
 const BELL: u64 = 16; // after #here: its number and 1 more
 const CONTEXT: u64 = 24;
 const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
+const TIME: u64 = 80; // two words for steadyHere
 const AT_BELL: u64 = 1;
 
 // As in waits-task.ty
@@ -22,6 +24,15 @@ function field(at: u64): u64 uses memory.raw {
   raw {
     return ptr<u64>(#here() + at).read();
   }
+}
+
+// Nanoseconds since some moment, as steady in system-linux.ty. This one asks for no memory, so it can come where nothing may fail.
+export function steadyHere(): u64 uses memory.raw {
+  // The system writes two words in fields of this thread.
+  raw {
+    #call(CALL_CLOCK, 1, #here() + TIME, 0, 0, 0, 0); // CLOCK_MONOTONIC
+  }
+  return field(TIME) * 1_000_000_000 + field(TIME + 8);
 }
 
 // True in a task and in the body of a scope.

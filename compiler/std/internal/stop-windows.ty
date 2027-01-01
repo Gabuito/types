@@ -4,6 +4,8 @@ import { addressOf, NOTHING, put32, zeros } from "std/internal/bytes";
 
 // Places in the list of src/image.ty.
 const CLOSE: u64 = 6; // CloseHandle
+const GET_TICKS: u64 = 36; // QueryPerformanceCounter
+const GET_TICK_RATE: u64 = 37; // QueryPerformanceFrequency
 const START: u64 = 61; // WSAStartup
 const SOCKET: u64 = 62; // WSASocketW
 const CLOSE_SOCKET: u64 = 63;
@@ -24,6 +26,7 @@ const BELL: u64 = 16; // after #here: its number and 1 more
 const CONTEXT: u64 = 24;
 const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
 const NUMBER: u64 = 32; // of the thread, while it reads the input
+const TIME: u64 = 80; // two words for steadyHere
 const AT_BELL: u64 = 1;
 const LOW: u64 = 0xffffffff;
 
@@ -36,6 +39,18 @@ function field(at: u64): u64 uses memory.raw {
   raw {
     return ptr<u64>(#here() + at).read();
   }
+}
+
+// Nanoseconds since some moment, as steady in system-windows.ty. This one asks for no memory, so it can come where nothing may fail.
+export function steadyHere(): u64 uses memory.raw {
+  // The system writes in two fields of this thread.
+  raw {
+    #call(#imported(GET_TICKS), #here() + TIME, 0, 0, 0, 0, 0);
+    #call(#imported(GET_TICK_RATE), #here() + TIME + 8, 0, 0, 0, 0, 0);
+  }
+  const whole = field(TIME);
+  const second = field(TIME + 8);
+  return whole / second * 1_000_000_000 + whole % second * 1_000_000_000 / second;
 }
 
 export function isInside(): boolean {

@@ -104,7 +104,8 @@
 %define HP_KNOWN     (HP_FEW + FEW_RANGES*24) ; the last packs that weigh counted here: PK_SERIAL << 20 | HP_CYCLE, in the pair
 %define CYCLES       0x100000
 %define KNOWN        64                 ; of places that the serial gives, the last one first. A power of two
-%if HP_SIZE != HP_KNOWN + KNOWN*8
+%define HP_OUTER     (HP_KNOWN + KNOWN*8) ; in an area that nobody has yet: the one that this thread had opened before, or 0
+%if HP_SIZE != HP_OUTER + 16
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
 

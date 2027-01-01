@@ -21,8 +21,8 @@
 ; its heap, HP_... in heap.inc, from that address on. Linux: fs points there, unless it belongs to a C
 ; library, and then they are the thread variables of the executable, which end where fs points. The first
 ; word there is its own address.
-%define TH_SIZE      0x150
-%define HP_SIZE      0x920
+%define TH_SIZE      0x170
+%define HP_SIZE      0x930
 %define HP_SHARES    216                ; in the heap: handles of what is shared, see thread.inc
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
@@ -46,7 +46,7 @@
 %define TH_OWNS      -240               ; what has an owner in the functions that #tryRun called, for #end to free:
 %define TH_OWNED     -248               ; how many there are, each with its address and the bytes of an element, or 0 for a
 %define TH_ROOM      -256               ; resource, and how many fit. One that is no longer there is 0
-%define TH_HERE      -336               ; for who stops the wait of this thread: see std/internal/stop.ty
+%define TH_HERE      -368               ; for who stops the wait of this thread: see std/internal/stop.ty
 %define TH_AT        (TH_HERE + 8)
 %define TH_CONTEXT   (TH_HERE + 24)     ; the task or body that runs here, or 0: its first word says if it was cancelled, and
                                         ; the second one is that of the body around it. The third is not 0 if a
@@ -55,6 +55,17 @@
 %define TH_HOLDS     (TH_HERE + 56)     ; the Mutex that this thread has, or 0
 %define TH_RECOVER   (TH_HERE + 64)     ; while a stack overflow is told, the stack of who tells it, or 0
 %define TH_GUARD     (TH_HERE + 72)     ; Windows: at the start and after one, where the stack ends, to put the guard page there
+%define TH_TIME      (TH_HERE + 80)     ; two words, where the system writes the time: see steadyHere
+%define TH_OPEN      (TH_HERE + 96)     ; the last area that this thread opened and that nobody has yet, or 0: see HP_OUTER
+%define TH_PENDING   (TH_HERE + 104)    ; the pack that `share` is making a handle for, or 0
+
+; --- what try_run has in the stack, at the address of TH_MARK ---
+%define MK_PREVIOUS  0                  ; the mark before this one, or 0
+%define MK_OWNED     8                  ; TH_OWNED then
+%define MK_HEAP      16
+%define MK_OPEN      24                 ; TH_OPEN then
+%define MK_SIZE      32                 ; and after it, the registers of who called,
+%define MK_RETURN    (MK_SIZE + 8*8)    ; and where to return to
 
 ; --- data region ---
 %define OUTBUF_SIZE 0x10000
@@ -75,8 +86,6 @@
 ; The state of the first thread. A thread that the program opens gets its own from heap_new.
 field D_STATE,     0x000, TH_SIZE + HP_SIZE
 %define D_THREAD   (D_STATE + TH_SIZE)
-field D_ARGS,      0xa90, 8            ; Linux: argc and argv; 0 = no arguments
-field D_OUTLEN,    0xa98, 8            ; bytes waiting in the output buffer
 field D_LIVE,      0xaa0, 8            ; bytes of elements currently allocated
 field D_PEAK,      0xaa8, 8
 field D_COUNT,     0xab0, 8            ; calls to alloc
@@ -86,6 +95,8 @@ field D_MOST,      0xac8, 8            ; and how many they can have, or 0 if nob
 field D_REPAIRER,  0xad0, 8            ; the state of the thread that runs a `repair`, or 0: see claim
 field D_TLS,       0xad8, 8            ; Windows: place of TlsAlloc where each thread keeps the address
                                        ; of its state. Linux: 1 = fs belongs to the C library
+field D_ARGS,      0xae0, 8            ; Linux: argc and argv; 0 = no arguments
+field D_OUTLEN,    0xae8, 8            ; bytes waiting in the output buffer
 field D_ENV,       0xb70, 8            ; Linux: environment
 field D_INBUF,     0xb78, 8            ; input read before it was asked for: a u8 array,
 field D_INPOS,     0xb80, 8            ; what was used of it,

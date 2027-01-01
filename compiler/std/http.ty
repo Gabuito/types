@@ -13,6 +13,7 @@ import {
 import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
 import { CONTAINS, CONTEXT_SIZE, ENDED, enterContext, leaveContext, passOn, put, recover, RELIEF, RELIEVED, WAS_EXHAUSTED, word } from "std/internal/contains";
+import { steadyHere } from "std/internal/stop";
 import { runThen } from "std/internal/waits";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
@@ -728,8 +729,8 @@ function answerTo<F extends Effect>(ref t: Talk, server: ServerControl, context:
   return null;
 }
 
-function newContext(options: ServeOptions): u64 {
-  return options.containDefects === false ? 0 : #take(CONTEXT_SIZE);
+function newContext(contains: boolean): u64 {
+  return contains ? #take(CONTEXT_SIZE) : 0;
 }
 
 function giveContext(context: u64): void {
@@ -739,7 +740,8 @@ function giveContext(context: u64): void {
 }
 
 // What serve sends to a client that sends these bytes and no more. No time passes and there is no
-// network: the peer is 127.0.0.1:0, and the date is always the first of 1970.
+// network: the peer is 127.0.0.1:0, and the date is always the first of 1970. A defect in answer ends the process, as one
+// in a test does, unless options say containDefects: true.
 export function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): string uses io.err, F {
   #waits();
   const limits = limitsOf(options);
@@ -754,7 +756,7 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
   };
   talk.held = input;
   talk.end = input.length;
-  const context = newContext(options);
+  const context = newContext(options.containDefects === true);
   const all: () => void uses io.err, F = () => {
     let isLast: boolean = false; // talk.stays changes before the body of the last one is here
     while (!isLast) {
@@ -860,7 +862,7 @@ interface Hall {
   late: u64; // what they held, which held still counts
   shut: u64; // how many were closed for lack of memory since this was last told
   tellAt: u64;
-  shortAt: u64; // the first time, since an answer last ended
+  shortAt: u64; // the first time, since an answer last ended or closing some was enough
 }
 
 // Answers the requests that come to this listener, one at a time, until someone stops it: answer,
@@ -1416,6 +1418,10 @@ function makeMemory(ref h: Hall, context: u64): boolean {
   if (freed === 0) {
     return false;
   }
+  if (freed >= word(context + NEEDED)) { // it was of use
+    h.shortAt = NOTHING;
+    return true;
+  }
   return !isTooLong(ref h);
 }
 
@@ -1453,7 +1459,7 @@ function goOn(ref h: Hall): boolean {
 
 // Memory was missing. True if it also was some time ago, and no answer ended since then: nothing will change.
 function isTooLong(ref h: Hall): boolean {
-  const now = steady();
+  const now = steadyHere();
   if (h.shortAt === NOTHING) {
     h.shortAt = now;
   }

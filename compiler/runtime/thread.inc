@@ -769,8 +769,13 @@ area_free:
 ; #share(pack, root): any, a handle that has the count of who gives it
 share:
         push    rax                     ; what it leads to is outside of the heap
+        THREAD  r10
+        mov     rax, [rsp+16]
+        mov     [r10+TH_PENDING], rax   ; there can be no memory, and nobody else has it
         mov     eax, SH_SIZE
         call    gc_alloc
+        THREAD  r10
+        mov     qword [r10+TH_PENDING], 0
         HEAP    r11, .far, .got
         mov     rcx, [rsp+16]
         mov     [rax+SH_PACK], rcx
@@ -1068,6 +1073,10 @@ area_enter:
         mov     [rbx+HP_LIMIT], rax
         mov     rax, [rsi+HP_CAREFUL]
         mov     [rbx+HP_CAREFUL], rax
+        THREAD  r10
+        mov     rax, [r10+TH_OPEN]
+        mov     [rbx+HP_OUTER], rax
+        mov     [r10+TH_OPEN], rbx
         call    set_heap
         mov     rax, rsi
         pop     rsi
@@ -1102,7 +1111,8 @@ area_change:
         HEAP_FAR r11, .far, .got
 
 ; #keep(object): u64. It stays in the area where this thread is as long as the area does. With null, the one that stays is
-; still that one, or a duplicate if area_settle had to make it. Returns what is in its first field.
+; still that one, or a duplicate if area_settle had to make it. Returns what is in its first field. The first time, the area
+; is of a `Mutex` from here on, and nothing until then can ask for memory.
 area_keep:
         HEAP    r11, .far, .got
         test    rax, rax
@@ -1113,6 +1123,9 @@ area_keep:
         pop     rbx
         ret
 .set:   mov     [r11+HP_KEPT], rax
+        THREAD  r10
+        mov     rcx, [r11+HP_OUTER]
+        mov     [r10+TH_OPEN], rcx
         mov     rax, [rax]
         ret
         HEAP_FAR r11, .far, .got
@@ -1176,7 +1189,7 @@ area_leave:
         mov     rax, rsi
         call    pack
         mov     r13, rax
-        mov     rbx, r12
+        call    .had
         call    heap_close
         mov     rax, [r13+PK_ROOT]
         jmp     .handle
@@ -1199,7 +1212,7 @@ area_leave:
         mov     eax, PK_RAW + 16
         call    take
         mov     r13, rax
-        mov     rbx, r12
+        call    .had
         call    area_freeze
         mov     rax, rsi
 .handle:
@@ -1218,11 +1231,39 @@ area_leave:
         xor     edx, edx
         call    cross
         mov     rsi, rax
-        mov     rbx, r12
+        call    .had
         call    heap_close
         mov     rax, rsi
         jmp     .r
+.had:   mov     rbx, r12                ; nothing can fail from here on, so it is not one of those
+        THREAD  r10
+        mov     rax, [rbx+HP_OUTER]
+        mov     [r10+TH_OPEN], rax
+        ret
         HEAP_FAR r12, .far, .got
+
+; close_open: rax = an area that this thread had opened, or 0. Those that it opened after that, and that nobody has, go away,
+; and so does a pack without its handle: what made them ended.
+close_open:
+        push    rbx
+        push    rsi
+        mov     rsi, rax
+.next:  THREAD  r10
+        mov     rbx, [r10+TH_OPEN]
+        cmp     rbx, rsi
+        je      .pack
+        mov     rax, [rbx+HP_OUTER]
+        mov     [r10+TH_OPEN], rax
+        call    heap_close
+        jmp     .next
+.pack:  mov     rax, [r10+TH_PENDING]
+        test    rax, rax
+        jz      .r
+        mov     qword [r10+TH_PENDING], 0
+        call    drop
+.r:     pop     rsi
+        pop     rbx
+        ret
 
 ; area_freeze: what the heap rbx has becomes of the pack r13, without a copy
 area_freeze:

@@ -1076,7 +1076,7 @@ function newMutex(
   if (isLinear(type)) {
     word = L_NEW_MUTEX_OWNED;
     inside = TY_U64;
-    try giveAway(ref m, ref value);
+    try give(ref m, ref value); // #newMutexOwned releases it, once the Mutex has it
     const size = try madeNumber(ref m, n, sizeOf(m, heldBy(type)), TY_U64);
     argument.next = try link(ref m, n, size, null);
   } else {

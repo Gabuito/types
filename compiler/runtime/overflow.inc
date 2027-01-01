@@ -242,6 +242,17 @@ overflowed:
         dec     rax                     ; in the call, which may be the last thing in a function
         call    frame_of
         jnz     .who
+        THREAD  r10                     ; it can be of try_run, in the runtime: go on with who called that
+        mov     rcx, [r10+TH_MARK]
+.mark:  test    rcx, rcx
+        jz      .r
+        cmp     rcx, r13
+        je      .around
+        mov     rcx, [rcx+MK_PREVIOUS]
+        jmp     .mark
+.around:
+        add     r13, MK_RETURN
+        jmp     .back
 .r:     ret
 
 .found: mov     rdx, [rdi+8]

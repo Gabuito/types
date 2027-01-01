@@ -1,0 +1,26 @@
+// The type says what the JSON must have. Change a field of the input, and the error says where it is.
+import { parseJson } from "std/json";
+
+interface Item {
+  readonly name: string;
+  readonly price: f64;
+  readonly tags?: string[];
+}
+
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const items = try parseJson<Item[]>(try readAll());
+    for (const item of items) {
+      print(`${item.name}: ${item.price.toFixed(2)} ${(item.tags ?? []).join(", ")}`);
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        print(`${e.path}: ${e.reason}`);
+        return 1;
+      case "ReadFailed":
+        return 1;
+    }
+  }
+}

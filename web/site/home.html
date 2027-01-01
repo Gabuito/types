@@ -1,0 +1,69 @@
+<section class="hero"><div class="wide">
+  <img class="logo" src="ROOTassets/logo.svg" width="340" height="340" alt="">
+  <h1>A function that says everything it can do</h1>
+  <p class="lead">Types has the syntax of TypeScript and compiles to a native program for Linux and Windows, with no virtual machine. People and AI agents write the same code, and the compiler refuses a program that leaves something out.</p>
+  <p class="go"><a class="button" href="ROOTcompile/">Compile a project here</a> <a class="button plain" href="ROOTdocs/getting-started/">Get started</a></p>
+  <dl class="signature">
+    <dt><code>export function loadConfig(path: string): Config</code></dt><dd>what it takes and what it gives back</dd>
+    <dt><code>  throws FileFailed | InvalidFormat</code></dt><dd>every error that can leave it</dd>
+    <dt><code>  uses fs.read</code></dt><dd>all that it touches outside of the program</dd>
+  </dl>
+</div></section>
+
+<section><div class="wide split">
+  <div>
+    <h2>Leave something out, and it does not compile</h2>
+    <p>This program reads two ages and handles the one that is wrong. Take out any of the marked words, and the compiler says what is missing. The messages are the real ones, of version VERSION.</p>
+    <p><a href="ROOTplayground/">Change it in the playground</a></p>
+  </div>
+  <div>AGE</div>
+</div>
+<div class="wide refusals">REFUSALS</div></section>
+
+<section class="tint"><div class="wide split">
+  <div>
+    <h2>Native speed, in the syntax you know</h2>
+    <p>The same 24 programs, in Types, TypeScript and C, on Linux. On average, the one in Types ends in about a third of the time of Node, and it is ahead of C without optimization.</p>
+    <p><a href="ROOTpaper/#measurements">Each program, and how it was measured</a></p>
+  </div>
+  <div class="bars">
+    <div><span>Node 22</span><b>0.36x the time</b><meter min="0" max="1.6" value="0.36"></meter></div>
+    <div><span>C, <code>clang -O0</code></span><b>0.80x the time</b><meter min="0" max="1.6" value="0.80"></meter></div>
+    <div><span>Optimized C, <code>clang -O2</code></span><b>1.54x the time</b><meter min="0" max="1.6" value="1.54"></meter></div>
+    <p>The time of Types 0.7.0 against each one, as the geometric mean. The line is the time of the other program, and a shorter bar is better.</p>
+  </div>
+</div></section>
+
+<section><div class="wide">
+  <h2>What works today, and what is still a plan</h2>
+  <p class="narrow"><strong>Types is an early version.</strong> Until 1.0, a new version can break compatibility, and its notes say what to change.</p>
+  <div class="split even">
+    <div><h3>In VERSION</h3><ul>
+      <li>Strong types, unions, generics, and no <code>any</code></li>
+      <li>Errors and effects that are declared and checked</li>
+      <li>Garbage collection, and memory with a single owner where you want control</li>
+      <li>Modules, tests, JSON, files, processes, network and an HTTP server with one thread</li>
+      <li>Functions replaced while the program runs</li>
+    </ul></div>
+    <div><h3>In the <a href="ROOTroadmap/">roadmap</a></h3><ul>
+      <li>Threads, <code>async</code> and a server with many threads</li>
+      <li>C libraries, <code>https</code> and packages</li>
+      <li>Import of TypeScript, and modules for Node</li>
+      <li>Programs without an operating system</li>
+      <li>Proofs that the code follows a contract</li>
+    </ul></div>
+  </div>
+</div></section>
+
+<section class="deep"><div class="wide split">
+  <div>
+    <h2>An agent only needs this address</h2>
+    <p>The whole documentation is also plain text, and the compiler is inside of the page. An agent in a browser can read, check, test and build a project without installing anything.</p>
+    <p><a class="button" href="ROOTdocs/agents/">How an agent uses this site</a></p>
+  </div>
+  <ul class="files">
+    <li><a href="ROOTllms.txt"><code>llms.txt</code></a> the list of pages, for any agent</li>
+    <li><a href="ROOTdocs/manual.md"><code>docs/manual.md</code></a> the manual to read before writing Types</li>
+    <li><code>types_docs_search</code>, <code>types_check</code>, <code>types_build</code> and four more tools, by WebMCP</li>
+  </ul>
+</div></section>

@@ -1,0 +1,32 @@
+<div class="wide tool">
+<h1>Playground</h1>
+<p class="lead">Choose an example, change it and run it. The compiler of version VERSION is inside of this page, and your program stays in it.</p>
+<div class="play">
+  <section aria-label="Program">
+    <div class="bar">
+      <label for="example">Example</label>
+      <select id="example">EXAMPLES</select>
+      <button class="button" id="run">Run</button>
+      <button class="button plain" id="check">Check</button>
+      <button class="button plain" id="test">Test</button>
+      <button class="button plain" id="format">Format</button>
+    </div>
+    <div class="editor">
+      <pre id="lines" aria-hidden="true"></pre>
+      <textarea id="code" aria-label="main.ty" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off">SOURCE</textarea>
+    </div>
+  </section>
+  <section aria-label="Result">
+    <label for="input">Input of the program</label>
+    <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" rows="4"></textarea>
+    <div class="terminal">
+      <div class="bar"><p id="state" role="status">Ready</p><button id="stop" disabled>Stop</button></div>
+      <pre id="result" tabindex="0" aria-label="Result"></pre>
+    </div>
+  </section>
+</div>
+<div class="split even facts">
+  <p><strong>Measure speed on your computer.</strong> Here the program goes through an emulator, and its time says nothing about the real one. It stops after 10 seconds, and has no network, no threads and no access to your files.</p>
+  <p>To get a program that runs on your computer, open your project in <a href="ROOTcompile/">Compile</a>. The <a href="ROOTdocs/manual/">manual</a> has the whole language.</p>
+</div>
+</div>

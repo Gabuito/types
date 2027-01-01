@@ -1,0 +1,25 @@
+// Nothing converts by itself, and what does not fit is an error that you have to handle.
+function priceOf(units: u32, cents: u32): u32 throws Overflow {
+  return try checked(units * cents);
+}
+
+function show(units: u32, cents: u32): void uses io.out {
+  try {
+    const total = try priceOf(units, cents);
+    print(`${units} x ${cents} = ${(f64(total) / 100).toFixed(2)}`);
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+        print(`${units} x ${cents} does not fit in 32 bits`);
+        break;
+    }
+  }
+}
+
+export function main(): void uses io.out {
+  show(12, 450);
+  show(4000000, 1999);
+  const small: u8 = 200;
+  print(wrap<u8>(small + 100)); // the low 8 bits, on purpose
+  print(u32(small) + 100);
+}

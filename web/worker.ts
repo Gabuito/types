@@ -4,9 +4,9 @@ import { type Ending, FOLDER, type Files, execute } from "./system.ts";
 export type Target = "linux-x64" | "windows-x64";
 export type Request =
   | { action: "format"; source: string }
-  | { action: "check" | "test" | "run"; program: Program }
-  | { action: "build"; program: Program; target: Target }
-  | { action: "guide"; topic: string };
+  | { action: "check" | "test"; program: Program }
+  | { action: "run"; program: Program; input?: string }
+  | { action: "build"; program: Program; target: Target };
 
 /** One file, or the files of a project, by path. */
 export type Program = string | Map<string, Uint8Array<ArrayBuffer>>;
@@ -38,7 +38,7 @@ const why: Record<string, string> = {
 };
 
 async function fetched(name: string): Promise<Response> {
-  const response = await fetch(name);
+  const response = await fetch(new URL(name, import.meta.url));
   if (!response.ok) throw new Error(`${name}: ${response.status}`);
   return response;
 }
@@ -62,7 +62,7 @@ function told(ending: Ending): string {
 async function answer(request: Request): Promise<Answer> {
   const [emulator, types] = await ready;
   const files: Files = new Map();
-  const source = request.action === "format" ? request.source : request.action === "guide" ? new Map() : request.program;
+  const source = request.action === "format" ? request.source : request.program;
   if (typeof source === "string") files.set(MAIN, new TextEncoder().encode(source));
   else for (const [path, content] of source) files.set(`${FOLDER}/${path}`, content);
   const main = typeof source === "string" ? ["main.ty"] : []; // a project has it in types.json
@@ -70,10 +70,6 @@ async function answer(request: Request): Promise<Answer> {
   const compile = (...args: string[]) => execute(emulator, types, ["types", ...args], files, limits);
   const succeeded = (ending: Ending) => ending.stop === "exit" && ending.exit === 0;
 
-  if (request.action === "guide") {
-    const ending = compile("guide", ...request.topic.split(/\s+/).filter(Boolean));
-    return { ok: succeeded(ending), text: told(ending) };
-  }
   if (request.action === "check") {
     const ending = compile("check", ...main);
     return { ok: succeeded(ending), text: told(ending) || "No errors.\n" };
@@ -95,7 +91,11 @@ async function answer(request: Request): Promise<Answer> {
   if (request.action === "build") {
     return { ok: true, text: `Built for ${target}: ${program.length.toLocaleString("en")} bytes.\n`, program };
   }
-  const ran = execute(emulator, program, ["program"], new Map(), { ms: RUN_SECONDS * 1000, output: OUTPUT });
+  const ran = execute(emulator, program, ["program"], new Map(), {
+    ms: RUN_SECONDS * 1000,
+    output: OUTPUT,
+    ...(request.action === "run" && request.input && { input: new TextEncoder().encode(request.input) }),
+  });
   const code = ran.stop === "exit" ? `Exit code ${ran.exit}.\n` : "";
   const text = told(ran);
   // An exit code is an answer of the program, not a failure of the page.

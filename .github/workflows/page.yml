@@ -1,11 +1,11 @@
-# Publishes the page of web/ at https://gabuito.github.io/types/, with the `types` of the latest release.
-# It runs when web/ changes in main. After a release, run it by hand: web/README.md says how.
+# Publishes the site of web/ at https://gabuito.github.io/types/, with the `types` of the latest release.
+# It runs when web/, or a document that the site shows, changes in main. After a release, run it by hand: web/README.md says how.
 name: Page
 
 on:
   push:
     branches: [main]
-    paths: ["web/**", ".github/workflows/page.yml"]
+    paths: ["web/**", "docs/*.md", "compiler/README.md", "examples/**", ".github/workflows/page.yml"]
   workflow_dispatch:
 
 permissions:

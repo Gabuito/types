@@ -1,0 +1,42 @@
+<div class="wide tool">
+<h1>Compile in your browser</h1>
+<p class="lead">Open the folder of a project in Types, check it, run its tests and download the program for Linux or Windows. Your files are not sent anywhere: the compiler of version VERSION runs inside of this page.</p>
+
+<div id="drop">
+  <button class="button" id="open">Open a folder</button>
+  <p>or drop it anywhere on this page</p>
+  <p class="quiet">The browser may call this an “upload”. Nothing leaves your computer: the files only go to the memory of this page.</p>
+  <p class="quiet" id="no-folder" hidden>This browser cannot choose a folder. Try it in a browser of a computer.</p>
+  <p>No project at hand? <button class="link" id="example">Use an example</button>, an MCP server that reads notes.</p>
+  <input id="folder" type="file" webkitdirectory hidden>
+</div>
+<p id="problem" role="alert" hidden></p>
+
+<div id="project" hidden>
+  <div class="head">
+    <div><h2 id="name"></h2><p class="quiet" id="size"></p></div>
+    <p><button class="button plain" id="again">Open again</button> <button class="button plain" id="close">Close</button></p>
+  </div>
+  <details><summary>Files</summary><ul id="files"></ul></details>
+  <div class="bar">
+    <button class="button" id="linux">Build for Linux</button>
+    <button class="button" id="windows">Build for Windows</button>
+    <button class="button plain" id="check">Check</button>
+    <button class="button plain" id="test">Test</button>
+  </div>
+  <div class="terminal">
+    <div class="bar"><p id="state" role="status">Ready</p><button id="stop" disabled>Stop</button></div>
+    <pre id="result" tabindex="0" aria-label="Result"></pre>
+  </div>
+  <p><a class="button" id="file" hidden></a></p>
+</div>
+
+<div class="split even facts">
+  <div><h2>What it needs</h2>
+    <p>A folder with a <code>types.json</code>. The page reads that file and the <code>.ty</code> files, up to 8 MB, and skips all the others, <code>node_modules</code> and hidden folders. It cannot change your files. <a href="ROOTdocs/getting-started/">Getting started</a> shows how to make a project.</p>
+    <p>To write a program here, use the <a href="ROOTplayground/">playground</a>.</p></div>
+  <div><h2>What to expect</h2>
+    <p>The program is the same, byte by byte, that the installed compiler makes. In a project of a hundred thousand lines, each command takes about a minute here.</p>
+    <p>A test that takes more than 10 seconds is stopped, and one that reads another file of the project fails. Run a program that you downloaded only if you trust its source.</p></div>
+</div>
+</div>

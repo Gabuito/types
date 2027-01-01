@@ -9,7 +9,9 @@ Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela o
   - `Mutex<T>`: qualquer dado, também um `Map` de objetos. Só se mexe nele dentro de `lock((ref value) => ...)`, e nada espera ali dentro. Um de objetos tem uma área própria, de uns 16 KiB: um processo no Linux aguenta cerca de 13.000 deles.
   - `Channel<T>`: uma fila entre threads, de números, textos, `struct`, `Shared`, listas `own` e recursos.
 - **Tarefas:** `scope({ threads, stackSize, cores, priority }, (ref tasks) => { ... })` abre threads do sistema e só termina quando todas acabaram. O primeiro erro de uma tarefa cancela as outras e sobe pelo `scope`.
-- **Cancelar:** a tarefa acaba na próxima espera, sem passar por `catch`, e os seus `own` são soltos.
+- **Cancelar:** a tarefa acaba na próxima chamada que pode esperar, sem passar por `catch`, e os seus `own` são soltos. A espera interrompida não fez nada: nenhum valor some de um canal.
+- **`own` de fora:** o corpo do `scope` leva cada `own` que usa, e dele uma tarefa pode levá-lo. Para usá-lo depois, o corpo o devolve com `return`. Ainda não está no compilador.
+- **Com `containDefects: true`,** as outras tarefas continuam quando uma tem defeito. Por isso, quem espera por ela usa `timeout`.
 - **Esperar:** uma só função para cada ação. Em uma função `async`, a chamada que espera leva `await` e deixa a thread livre. Em uma comum, a mesma chamada, sem `await`, ocupa a thread até terminar. Vale também para as funções `async` do programa. Não há `then`, `Promise.all` nem espera esquecida. O caso que o compilador não vê para com o defeito `D0011`, em vez de travar o servidor.
 - **Travas:** dentro de `lock` nada pode esperar, nem por outra trava: o compilador recusa. Assim não há ciclo de travas, e cancelar não deixa dados pela metade em um `Mutex`. Uma trava que um defeito deixou pela metade é recusada com `D0012`, até um `repair`. Uma conexão usada por várias tarefas fica em um `Channel`.
 - **O que sai de uma área:** um erro só leva campos que podem atravessar, uma variável de fora não é alterada de dentro de `lock` ou `region`, e um arquivo em gravação não vai para `Channel` nem `Mutex`.

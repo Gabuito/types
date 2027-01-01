@@ -890,7 +890,7 @@ array_slice:
         ja      .some
         xor     edi, edi
 .some:  mov     rax, rdi
-        mov     edx, [rbx+OBJ_KIND]
+        movzx   edx, byte [rbx+OBJ_KIND] ; without KIND_PACKED
         push    rcx
         call    new_array
         pop     rcx
@@ -1135,6 +1135,8 @@ text_exhausted:
 ; #inputFill(): usize, how many bytes are in the buffer; it reads if there are none, and 0 is
 ; the end. Throws ReadFailed.
 input_fill:
+        mov     ecx, 1
+        call    turn_reader
         mov     rax, [D(D_INEND)]
         sub     rax, [D(D_INPOS)]
         jnz     .r
@@ -1182,10 +1184,16 @@ input_fill:
         js      .fail
         mov     qword [D(D_INPOS)], 0
         mov     [D(D_INEND)], rax
+        test    rax, rax
+        jnz     .r
+        call    .let                    ; the end: nothing will be taken
 .r:     xor     edx, edx
         ret
-.fail:  mov     edx, 1
+.fail:  call    .let
+        mov     edx, 1
         ret
+.let:   xor     ecx, ecx
+        jmp     turn_reader
 
 ; #inputLine(): usize, the distance to the next LF in the buffer, or to its end
 input_line:
@@ -1218,6 +1226,8 @@ input_line:
 
 ; #inputTake(count): string, the next bytes of the buffer, which leave it
 input_take:
+        test    rax, rax
+        js      .past
         push    rax
         call    new_text
         pop     rcx
@@ -1233,4 +1243,8 @@ input_take:
         pop     rax
         pop     rdi
         pop     rsi
+        ret
+.past:  inc     qword [D(D_INPOS)]
+        xor     ecx, ecx
+        call    turn_reader
         ret

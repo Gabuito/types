@@ -68,6 +68,7 @@ heap_new:
         lea     rbx, [rax+TH_SIZE]
         mov     [rbx], rbx
         mov     rax, r12
+        mov     edx, OTHER_BITS
         call    heap_open
         test    rax, rax
         jz      .r

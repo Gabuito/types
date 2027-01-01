@@ -1,3 +1,4 @@
+import { checkThreadMethod, refuseTasks, threadType } from "./thread.ty";
 import { mendToString } from "./foreign.ty";
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
 import {
@@ -87,6 +88,8 @@ import {
   L_ARGS,
   L_CALL,
   L_CALL_LONG,
+  L_CLOSE,
+  L_COLLECT,
   L_COMPARE,
   L_COMPARE_FLOAT,
   L_CONNECTION_FINISH,
@@ -95,16 +98,22 @@ import {
   L_CONNECTION_WRITE,
   L_COPY,
   L_COS,
+  L_COUNT,
+  L_DROP,
+  L_ENTER,
   L_ENVIRONMENT,
+  L_EXCHANGE,
   L_EXHAUSTED,
   L_EXP,
   L_EXP_SINGLE,
   L_FAILURE,
+  L_FIELDS,
   L_FILLED,
   L_FILL_ALL,
   L_FIND,
   L_FLUSH,
   L_FROM_BITS,
+  L_GIVE,
   L_HASH_NUMBER,
   L_HASH_TEXT,
   L_IMPORTED,
@@ -117,23 +126,24 @@ import {
   L_INPUT_FILL,
   L_INPUT_LINE,
   L_INPUT_TAKE,
+  L_IS_LOOSE,
   L_JOIN,
   L_KEYS,
   L_KEY_BITS,
+  L_LEAVE,
+  L_LET_OUTPUT,
   L_LISTENER_ACCEPT,
   L_LISTENER_PORT,
   L_LOG,
   L_MAP,
   L_MAP_GET,
   L_MAP_KEYS,
+  L_MEMORY,
   L_MISUSE,
   L_MULTIPLY_HIGH,
   L_NO_RANDOM,
-  L_COLLECT,
-  L_IS_LOOSE,
-  L_MEMORY,
   L_ON_STOP,
-  L_SETTLE,
+  L_OPEN,
   L_PAD_START,
   L_PARSE_F64,
   L_PARSE_I8,
@@ -153,13 +163,17 @@ import {
   L_REPEAT,
   L_REPLACE_ALL,
   L_REPORT,
+  L_RESULT,
   L_REVERSE,
   L_REVERSE_ALL,
   L_ROOM,
   L_SAME,
+  L_SEAL,
+  L_SETTLE,
   L_SET_ADD,
   L_SET_OF,
   L_SET_OF_FLOATS,
+  L_SHARE,
   L_SHIFT,
   L_SIN,
   L_SLICE,
@@ -170,16 +184,22 @@ import {
   L_SPLIT,
   L_STARTS_WITH,
   L_STOPS,
+  L_SWAP,
   L_TABLE,
+  L_TAKE,
   L_TEXT,
   L_TEXT_FLOAT,
   L_TEXT_OF,
   L_TEXT_SIGNED,
   L_TEXT_SINGLE,
   L_TEXT_UNSIGNED,
+  L_THROWER,
+  L_THROW_FIELDS,
   L_TO_FIXED,
   L_TRIM,
+  L_TRY_RUN,
   L_UNKEYS,
+  L_UNSEAL,
   L_VALUE_AT,
   L_WALK,
   L_WINDOWS,
@@ -619,6 +639,16 @@ export function checkObject(
     if (isUnion(m, type)) {
       type = try caseOfObject(ref m, ref n, type);
     }
+    if (threadType(m, type) !== 0 && !m.func!.library) {
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        "%2t is not an object that the program writes: it comes from `std/thread`, as in `new Atomic<u64>(0)`",
+        type,
+        0,
+      );
+    }
   }
   let last: Node | null = null;
   let count: u64 = 0;
@@ -843,6 +873,7 @@ export function checkArray(ref m: Compiler, ref n: Node, wanted: u64): u64 throw
     }
   }
   const made: u64 = try arrayType(ref m, element, false);
+  try refuseTasks(ref m, n, made);
   if (spreads) {
     try joinArrays(ref m, ref n, element, made);
   }
@@ -1241,6 +1272,9 @@ export function checkMethod(
   }
   if (!isLinear(type) && isCollection(m, type)) {
     return try checkCollectionMethod(ref m, ref n, type);
+  }
+  if (threadType(m, type) !== 0) {
+    return try checkThreadMethod(ref m, ref n, type, wanted);
   }
   if (
     !isLinear(type) && (isUnion(m, type) || hasFields(m, type)) && fieldOfMethod(m, type, n.value)
@@ -1906,6 +1940,25 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_IS_LOOSE, TY_BOOLEAN, 0);
   try managedFunction(ref m, L_SETTLE, TY_VOID, 0);
   try managedFunction(ref m, L_MEMORY, word, word);
+  try managedFunction(ref m, L_ENTER, word, 0);
+  try managedFunction(ref m, L_LEAVE, all, word | word << 8 | all << 16);
+  try managedFunction(ref m, L_SEAL, word, all);
+  try managedFunction(ref m, L_UNSEAL, all, word);
+  try managedFunction(ref m, L_DROP, TY_VOID, word);
+  try managedFunction(ref m, L_SHARE, all, word | word << 8);
+  try managedFunction(ref m, L_OPEN, TY_BOOLEAN, all | word << 8 | word << 16);
+  try managedFunction(ref m, L_CLOSE, TY_VOID, word);
+  try managedFunction(ref m, L_TAKE, word, word);
+  try managedFunction(ref m, L_GIVE, TY_VOID, word | word << 8);
+  try managedFunction(ref m, L_SWAP, word, word | all << 8);
+  try managedFunction(ref m, L_EXCHANGE, TY_BOOLEAN, word | all << 8 | all << 16);
+  try managedFunction(ref m, L_COUNT, word, word | word << 8);
+  try managedFunction(ref m, L_FIELDS, word, 0);
+  try managedFunction(ref m, L_THROW_FIELDS, TY_VOID, all);
+  try managedFunction(ref m, L_LET_OUTPUT, TY_VOID, 0);
+  try managedFunction(ref m, L_TRY_RUN, word, all);
+  try managedFunction(ref m, L_THROWER, all, word);
+  try managedFunction(ref m, L_RESULT, all, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

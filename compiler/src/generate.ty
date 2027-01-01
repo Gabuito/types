@@ -1,3 +1,4 @@
+import { numberOf } from "./thread.ty";
 import { noteCost, noteFree, noteReach } from "./costs.ty";
 import { errorsOf, importOf } from "./check.ty";
 import {
@@ -59,9 +60,11 @@ import {
   L_CALL,
   L_CALL_LONG,
   L_COLLECT,
+  L_ENTER,
   L_ENVIRONMENT,
   L_FAILURE,
   L_FLUSH,
+  L_GIVEN,
   L_HASH_NUMBER,
   L_HASH_TEXT,
   L_IMPORTED,
@@ -69,8 +72,9 @@ import {
   L_INPUT_TAKE,
   L_INSIDE,
   L_IS_LOOSE,
-  L_MISUSE,
+  L_LET_OUTPUT,
   L_MEMORY,
+  L_MISUSE,
   L_ON_STOP,
   L_OWNED,
   L_PEEK,
@@ -79,9 +83,9 @@ import {
   L_POKE,
   L_POWER,
   L_REPORT,
-  L_SETTLE,
   L_ROOM,
   L_RUN,
+  L_SETTLE,
   L_STOPS,
   L_THROWN,
   L_WINDOWS,
@@ -138,6 +142,7 @@ import {
   S_SWITCH,
   S_THROW,
   S_TRY,
+  THREAD_FUNCTIONS,
   TY_BOOLEAN,
   TY_ELEMENT,
   TY_F32,
@@ -251,6 +256,7 @@ import {
   PART_STATS,
   PART_STOP,
   PART_SYSTEM,
+  PART_THREAD,
   PART_WAIT,
   PE_BASE,
   PE_CONST,
@@ -445,7 +451,7 @@ function countRunning(ref m: Compiler, c: ref u8[], f: Func, operation: u64): vo
   emit3(ref m, ref c, 0x48, 0x8b, 0x0d); // mov rcx, [D_ACTIVE]
   const site: u64 = m.pos;
   emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - ACTIVE_AT, 0));
-  emit2(ref m, ref c, 0xff, u8(operation)); // inc or dec dword [rcx + its place]
+  emit3(ref m, ref c, 0xf0, 0xff, u8(operation)); // lock, and inc or dec dword [rcx + its place]
   emit32(ref m, ref c, (f.slot - 1) * 4);
 }
 
@@ -717,6 +723,8 @@ function inLibrary(m: Compiler): boolean {
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
 // not use are filled with int3, and those after the last that it uses are not there at all.
+const INNER_ENTRIES: u64 = 9; // of runtime/thread.inc, before those with a name here
+
 export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const live: boolean = m.live !== null;
   m.managed = m.managed || live;
@@ -758,6 +766,10 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
         : LAST_MANAGED + 8 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
+    }
+    for (let i: u64 = 0; i < THREAD_FUNCTIONS; i++) {
+      const f = globalSymbol(m, L_ENTER + i)!.func!;
+      f.address = partStart(m, PART_THREAD) + RT_ENTRY * (INNER_ENTRIES + i);
     }
   }
 }
@@ -804,6 +816,11 @@ export function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_COLLECT) || isPartUsed(m, L_IS_LOOSE) || isPartUsed(m, L_SETTLE)) {
     parts = parts | 1 << PART_WAIT;
   }
+  for (let i: u64 = 0; i < THREAD_FUNCTIONS; i++) {
+    if (isPartUsed(m, L_ENTER + i)) {
+      parts = parts | 1 << PART_THREAD | 1 << PART_COPY | 1 << PART_MANAGED | 1 << PART_MEMORY;
+    }
+  }
   if (isPartUsed(m, L_MEMORY)) {
     parts = parts | 1 << PART_STATS;
   }
@@ -845,6 +862,11 @@ function hostParts(i: u64): u64 {
 // What tells the time to the collector, if the program asks how long it takes.
 export function clockPlace(m: Compiler): u64 {
   return hasPart(partsUsed(m), PART_STATS) ? partStart(m, PART_STATS) : 0;
+}
+
+// Where runtime/thread.inc is, if the program has it.
+export function sharePlace(m: Compiler): u64 {
+  return hasPart(partsUsed(m), PART_THREAD) ? partStart(m, PART_THREAD) : 0;
 }
 
 function hasPart(parts: u64, part: u64): boolean {
@@ -2049,6 +2071,11 @@ function generateTry(ref m: Compiler, c: ref u8[], ref n: Node): void throws Lim
     operandFrame(ref m, slot);
     encode(ref m, ref c, 0x8b, RDX, 0);
   }
+  if ((m.func!.throwsMask & m.hidden) !== 0) { // the error that no `catch` sees
+    emit3(ref m, ref c, 0x83, 0xfa, u8(numberOf(m.hidden)));
+    const ends: u64 = try throwLabel(ref m, 0);
+    try jumpIf(ref m, ref c, CC_E, ends);
+  }
   if (n.flag !== 0) {
     const undo = n.second!;
     const symbol = symbolOf(undo)!;
@@ -3236,7 +3263,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     moveThrown(ref m, ref c, 0x8b);
     return;
   }
-  if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED) {
+  if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED && name !== L_GIVEN) {
     try callUser(ref m, ref c, ref n, null);
     return;
   }
@@ -3244,6 +3271,9 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   try generateExpression(ref m, ref c, ref argument);
   m.throwsAt = n.at;
   if (name >= W_MAIN) {
+    if (name === L_GIVEN && argument.kind === E_NAME && isLinear(argument.type)) {
+      clearSymbol(ref m, ref c, symbolOf(argument)!);
+    }
     return; // the same object
   }
   const from: u64 = argument.type;
@@ -3304,6 +3334,8 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     );
     if (name === W_PRINT) {
       callRuntime(ref m, ref c, RT_NEWLINE);
+    } else if (hasPart(partsUsed(m), PART_THREAD)) { // others can write now: a line ends by itself
+      callRuntime(ref m, ref c, globalSymbol(m, L_LET_OUTPUT)!.func!.address);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { refuseEscape, tellTasks, threadType } from "./thread.ty";
 import { caseOfObject, onlyCase } from "./cases.ty";
 import {
   checkArgument,
@@ -185,7 +186,7 @@ export function hasEquality(m: Compiler, type: u64): boolean {
   }
   const limited: u64 = limitOf(m, withoutNull(type));
   return limited === NONE
-    ? !isFunctional(m, withoutNull(type))
+    ? !isFunctional(m, withoutNull(type)) && threadType(m, type) === 0
     : limited >= LIMITED_EQUAL && limited <= LIMITED_NUMERIC;
 }
 
@@ -292,6 +293,11 @@ export function checkGeneric(
         type,
         0,
       );
+    }
+  }
+  if (!generic.library) {
+    for (let given: TypeList | null = found; given !== null; given = given.next) {
+      try refuseEscape(ref m, given.type, at, "it cannot be given to a type parameter");
     }
   }
   if (generic.name === L_SORT_BY) {
@@ -432,6 +438,7 @@ function checkPassed(
         }
       } else {
         try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
+        tellTasks(ref m, passed.first!, parameter.tells);
       }
     } else {
       try checkArgument(ref m, ref passed, type, name);

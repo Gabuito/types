@@ -1,0 +1,799 @@
+# Casos das threads: ver threads.ts. § marca o lugar do erro. #Nome no corpo diz que main também recebe esse erro.
+=== T0323 uma tarefa muda uma lista de fora
+***
+const list: u32[] = [];
+try scope((ref tasks) => { try tasks.spawn(() => { §list.push(1); }); });
+=== T0323 uma função em uma variável
+***
+const f: () => void = () => {};
+try scope((ref tasks) => { try tasks.spawn(§f); });
+=== T0323 uma função em um parâmetro
+function open(f: () => void): void throws ThreadFailed uses thread.start { try scope((ref tasks) => { try tasks.spawn(§f); }); }
+***
+try open(() => {});
+=== T0323 um let que muda depois
+***
+let count: u32 = 0;
+try scope((ref tasks) => { try tasks.spawn(() => { print(§count); }); });
+count++;
+=== T0411 um own que já foi para a tarefa
+***
+try scope((ref tasks) => { const a = try alloc<u8>(3); try tasks.spawn(() => { free(a); }); print(§a.length); });
+=== T0411 um own que já foi, também quando o spawn falha
+***
+try scope((ref tasks) => {
+  const a = try alloc<u8>(3);
+  try { try tasks.spawn(() => { free(a); }); } catch (e) { switch (e.kind) { case "ThreadFailed": free(§a); break; } }
+});
+=== T0323 um own de fora do corpo do scope
+***
+const a = try alloc<u8>(3);
+try scope((ref tasks) => { try tasks.spawn(() => { free(§a); }); });
+=== T0323 um own emprestado
+function work(ref a: u8[]): void throws ThreadFailed uses thread.start { try scope((ref tasks) => { try tasks.spawn(() => { §a[0] = 1; }); }); }
+***
+const a: u8[] = [1];
+try work(ref a);
+=== T0324 new Shared sem copy
+***
+const a: u32[] = [1];
+const b = new Shared(§a);
+=== T0302 update muda uma variável de fora
+***
+let count: u32 = 0;
+const total = new Atomic<u32>(0);
+total.update((x) => { §count++; return x + 1; });
+=== T0302 update chama um valor de função
+***
+const f: (x: u32) => u32 = (x) => x + 1;
+const total = new Atomic<u32>(0);
+total.update((x) => §f(x));
+=== T0302 update usa um objeto de fora
+***
+const list: u32[] = [1];
+const total = new Atomic<u32>(0);
+total.update((x) => x + §list[0]);
+=== T0302 update com efeito
+***
+const total = new Atomic<u32>(0);
+total.update(§(x) => { print(x); return x + 1; });
+=== T0203 mudar o que um Shared tem
+interface Settings { port: u32; }
+***
+const settings: Settings = { port: 1 };
+const config = new Shared(copy settings);
+§config.read().port = 1;
+=== T0302 uma prioridade que não existe
+***
+try scope({ priority: §"max" }, (ref tasks) => { print("x"); });
+=== T0302 uma Task que pode ser null
+***
+const kept: §Task<u32> | null = null;
+=== T0302 uma Task em let
+***
+try scope((ref tasks) => { let §t = try tasks.spawn(() => u32(1)); t.join(); });
+=== T0515 o corpo devolve as tarefas
+***
+const all = try scope((ref tasks) => §tasks);
+=== T0515 o corpo devolve uma lista de tarefas
+***
+const all = try scope((ref tasks) => { const list: Task<u32>[] = []; list.push(try tasks.spawn(() => u32(1))); return §list; });
+=== T0515 uma função devolve a tarefa
+function open(ref tasks: Tasks): Task<u32> throws ThreadFailed uses thread.start { return §try tasks.spawn(() => u32(1)); }
+***
+try scope((ref tasks) => { print((try open(ref tasks)).join()); });
+=== T0515 um campo com uma tarefa
+interface Kept { task: §Task<u32>; }
+***
+print("x");
+=== T0515 um Map de tarefas
+***
+const all = new Map<u32, §Task<u32>>();
+=== T0515 um literal usa a tarefa
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); const f = () => §t.join(); print(f()); });
+=== T0515 uma tarefa usa as tarefas do scope
+***
+try scope((ref tasks) => { try tasks.spawn(() => { print(§tasks.stats().threads); }); });
+=== T0515 uma tarefa de dentro em uma lista de fora
+***
+try scope((ref tasks) => {
+  const all: Task<u32>[] = [];
+  try scope((ref inner) => { §all.push(try inner.spawn(() => u32(1))); });
+});
+=== T0515 uma tarefa dada a uma função genérica
+function same<T>(x: T): T { return x; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); §same(t); });
+=== T0323 a region muda uma variável de fora
+***
+let count: u32 = 0;
+const made = region(() => { §count = 1; const list: u32[] = [1]; return list; });
+=== T0324 a region usa um objeto de fora sem copy
+***
+const list: u32[] = [1];
+const made = region(() => { const other: u32[] = [§list[0]]; return other; });
+=== T0323 uma region dentro de uma tarefa copia um objeto de fora
+***
+const list: u32[] = [1];
+try scope((ref tasks) => { try tasks.spawn(() => { const made = region(() => copy §list); print(made.read()[0]); }); });
+=== T0324 o resultado sem copy
+interface User { name: string; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => { const u: User = { name: "a" }; return §u; }); print(t.join().name); });
+=== T0324 uma parte do resultado sem copy
+interface User { name: string; }
+interface Both { a: User; n: u32; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => { const u: User = { name: "a" }; const b: Both = { a: u, n: 1 }; return §b; }); print(t.join().n); });
+=== T0324 ... sem copy, com um campo que é objeto
+interface User { name: string; tags: string[]; }
+function find(): User { return { name: "a", tags: [] }; }
+function given(ref tasks: Tasks): void throws ThreadFailed uses thread.start, io.out {
+  const t = try tasks.spawn((): User[] => { const u = find(); return [{ ...§u }]; });
+  print(t.join().length);
+}
+***
+print("x");
+=== T0324 uma função do programa que devolve um objeto
+interface User { name: string; }
+function find(): User { return { name: "a" }; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(§find); print(t.join().name); });
+=== T0323 um erro com um objeto sai da tarefa
+class Bad extends Error { readonly list: u32[]; }
+***
+try scope((ref tasks) => { try tasks.spawn(§() => { throw new Bad({ list: [1] }); }); }); // #Bad
+=== T0323 um erro com um objeto sai da region
+class Bad extends Error { readonly list: u32[]; }
+function build(): u32[] throws Bad { throw new Bad({ list: [1] }); }
+***
+const made = try region(§() => try build()); // #Bad
+=== T0323 a tarefa devolve um FileWriter
+import { createFile, FileFailed } from "std/fs";
+***
+try scope((ref tasks) => { try tasks.spawn(() => §try createFile("a.txt")); });
+=== T0302 um Atomic de texto
+***
+const a = §new Atomic("x");
+=== T0302 um Atomic de texto, no tipo
+function f(a: Atomic<§string>): void {}
+***
+print("x");
+=== T0302 um Shared de número, no tipo
+function f(a: Shared<§u32>): void {}
+***
+print("x");
+=== T0319 um Atomic de qualquer coisa
+function f<T>(a: Atomic<§T>): void {}
+***
+print("x");
+=== T0319 um Shared de qualquer coisa
+function f<T>(a: Shared<§T>): void {}
+***
+print("x");
+=== T0322 copy de um objeto com um Atomic
+interface App { hits: Atomic<u64>; }
+***
+const app: App = { hits: new Atomic<u64>(0) };
+const other = §copy app;
+=== T0302 um Atomic comparado
+***
+const a = new Atomic<u32>(0);
+print(a §=== a);
+=== ok soma em partes
+function sum(part: Shared<u32[]>): u64 { let all: u64 = 0; for (const n of part.read()) { all += u64(n); } return all; }
+***
+const list: u32[] = [];
+for (let i: u32 = 0; i < 1001; i++) { list.push(i); }
+const numbers = new Shared(copy list);
+const total = try scope({ threads: 4 }, (ref tasks) => {
+  const all: Task<u64>[] = [];
+  for (const part of numbers.split(4)) { all.push(try tasks.spawn(() => sum(part))); }
+  let sum: u64 = 0;
+  for (const task of all) { sum += task.join(); }
+  return sum;
+});
+print(total);
+print(numbers.split(4).map((part) => `${part.read().length}`).join(" "));
+print(numbers.split(2000).length);
+---
+500500
+251 250 250 250
+1001
+=== ok split de textos, e uma parte que fica
+***
+const parts = region(() => { const all: string[] = []; for (let i: u32 = 0; i < 10; i++) { all.push(`n${i}`); } return all; }).split(3);
+const kept: Shared<string[]>[] = [parts[2]];
+print(kept[0].read().join(","));
+const again = try scope((ref tasks) => { const part = kept[0]; const t = try tasks.spawn(() => copy part.read()); return t.join(); });
+print(again.join("-"));
+---
+n7,n8,n9
+n7-n8-n9
+=== ok Atomic de cada tipo
+***
+const a = new Atomic<i8>(-3); print(a.update((x) => x * 2)); print(a.read());
+const b = new Atomic<u64>(18446744073709551615); print(b.read());
+const c = new Atomic<f64>(1.5); print(c.update((x) => x / 2.0)); print(c.read());
+const d = new Atomic<f32>(0.5); d.write(2.25); print(d.read());
+const e = new Atomic<boolean>(false); print(e.update((x) => !x)); print(e.read());
+const f = new Atomic<usize>(7); print(f.read());
+---
+-3
+-6
+18446744073709551615
+1.5
+0.75
+2.25
+false
+true
+7
+=== D0002 o update que transborda
+***
+const a = new Atomic<u8>(255);
+a.update((x) => x + 1);
+=== ok todos contam
+***
+const total = new Atomic<u64>(0);
+try scope((ref tasks) => {
+  for (let i: u32 = 0; i < 8; i++) { try tasks.spawn(() => { for (let k: u32 = 0; k < 20000; k++) { total.update((n) => n + 1); } }); }
+});
+print(total.read());
+---
+160000
+=== ok um objeto com um Shared e um Atomic
+interface App { readonly names: Shared<string[]>; readonly hits: Atomic<u64>; }
+***
+const names = region(() => ["a", "b"]);
+const app = region(() => { const made: App = { names, hits: new Atomic<u64>(1) }; return made; });
+try scope((ref tasks) => { for (let i: u32 = 0; i < 4; i++) { try tasks.spawn(() => { const count = u64(app.read().names.read().length); app.read().hits.update((n) => n + count); }); } });
+print(app.read().hits.read());
+---
+9
+=== ok copy mantém o mesmo Shared
+interface Has { list: Shared<u32[]>; n: u32; }
+***
+const list: u32[] = [4, 5];
+const a: Has = { list: new Shared(copy list), n: 1 };
+const b = copy a;
+b.n = 2;
+print(b.list.read()[1] + a.n);
+---
+6
+=== ok uma region com um ciclo e um Map
+interface Item { name: string; next: Item | null; }
+***
+const made = region(() => {
+  const a: Item = { name: "a", next: null };
+  const b: Item = { name: "b", next: a };
+  a.next = b;
+  const all = new Map<string, Item>();
+  all.set("a", a); all.set("b", b);
+  return all;
+});
+const list: string[] = [];
+for (let i: u32 = 0; i < 20000; i++) { list.push(`x${i}`); }
+print(made.read().get("a")!.next!.next!.name);
+print(list.length);
+---
+a
+20000
+=== ok a region lança e a área some
+class Bad extends Error { readonly text: string; }
+function build(n: u32): u32[] throws Bad { if (n > 1) { throw new Bad({ text: `n${n}` }); } return [n]; }
+***
+const all: u32[] = [1, 2];
+for (const n of all) {
+  try { print((try region(() => try build(n))).read()[0]); } catch (e) { switch (e.kind) { case "Bad": print(e.text); break; } }
+}
+---
+1
+n2
+=== ok a tarefa que não devolve nada
+***
+try scope((ref tasks) => {
+  const t: Task<void> = try tasks.spawn(() => {});
+  t.join();
+  t.join();
+  const all: Task<void>[] = [t];
+  for (const one of all) { one.join(); }
+  print("fim");
+});
+---
+fim
+=== ok um own vai e volta
+***
+try scope((ref tasks) => {
+  const a = try alloc<u32>(4);
+  a[1] = 9;
+  const t = try tasks.spawn(() => { a[2] = a[1] + 1; return a; });
+  const b = t.join();
+  print(b[2]);
+  print(b.length);
+});
+---
+10
+4
+=== D0008 o own é dado uma vez
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => try alloc<u8>(1)); const a = t.join(); const b = t.join(); });
+=== ok um own que ninguém pegou
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => try alloc<u32>(100)); try tasks.spawn(() => try alloc<u8>(100)); });
+const kept = try scope((ref tasks) => { const a = try alloc<u8>(5); return a; });
+print(kept.length);
+---
+5
+=== ok um arquivo vai para a tarefa
+import { createFile, closeFile, readText, FileFailed } from "std/fs";
+function write(): void throws ThreadFailed | FileFailed uses fs.write, thread.start {
+  try scope((ref tasks) => {
+    const file = try createFile("threads-file.txt");
+    try file.write("one ");
+    try tasks.spawn(() => { try file.write("two"); try closeFile(file); });
+  });
+}
+***
+try write();
+print("ok");
+---
+ok
+=== ok o corpo termina no join com um own aberto e outras tarefas
+class Bad extends Error { readonly n: u32; }
+function work(n: u32): u32 throws Bad { if (n === 1) { throw new Bad({ n }); } return n; }
+***
+const ended = new Atomic<u32>(0);
+try {
+  try scope({ threads: 3 }, (ref tasks) => {
+    const kept = try alloc<u32>(1000);
+    for (let i: u32 = 0; i < 2; i++) { try tasks.spawn(() => { let x: u64 = 1; for (let k: u64 = 0; k < 3000000; k++) { x = x * 3 % 1000003; } if (x > 0) { ended.update((n) => n + 1); } }); }
+    const t = try tasks.spawn(() => try work(1));
+    const later = try alloc<u32>(1000);
+    try { print(t.join()); try work(2); } catch (e) { switch (e.kind) { case "Bad": print("never"); break; } }
+    print("never");
+    kept[0] = later[0];
+  });
+} catch (e) { switch (e.kind) { case "ThreadFailed": break; case "OutOfMemory": break; case "Bad": print(`bad ${e.n}`); break; } }
+print(ended.read());
+---
+bad 1
+2
+=== ok a tarefa que não começou solta o que recebeu
+class Bad extends Error {}
+function fail(n: u32): void throws Bad { if (n === 0) { throw new Bad(); } }
+***
+const ran = new Atomic<u32>(0);
+try {
+  try scope({ threads: 1 }, (ref tasks) => {
+    for (let i: u32 = 0; i < 20; i++) {
+      const a = try alloc<u32>(100);
+      try tasks.spawn(() => { a[0] = u32(a.length); try fail(u32(0)); ran.update((n) => n + 1); });
+    }
+  });
+} catch (e) { switch (e.kind) { case "ThreadFailed": break; case "OutOfMemory": break; case "Bad": print("bad"); break; } }
+print(ran.read());
+---
+bad
+0
+=== ok join de novo, com tempo, e um resultado com objeto
+interface User { name: string; tags: string[]; }
+***
+try scope((ref tasks) => {
+  const t = try tasks.spawn(() => { const u: User = { name: "ana", tags: ["x", "y"] }; return copy u; });
+  const a = t.join();
+  a.tags.push("z");
+  print(t.join().tags.length);
+  const slow = try tasks.spawn(() => { let x: u64 = 1; for (let k: u64 = 0; k < 60000000; k++) { x = x * 3 % 1000003; } return x; });
+  try { print(try slow.join({ timeout: 1 })); } catch (e) { switch (e.kind) { case "TimedOut": print("tarde"); break; } }
+  print(slow.join() > 0);
+  print((try t.join({ timeout: 5 })).name); // #TimedOut
+});
+---
+3
+tarde
+true
+ana
+=== D0008 join com tempo zero
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); print(try t.join({ timeout: 0 })); }); // #TimedOut
+=== D0008 nenhuma thread
+***
+try scope({ threads: 0 }, (ref tasks) => { try tasks.spawn(() => {}); });
+=== D0008 pilha pequena demais
+***
+try scope({ stackSize: 1000 }, (ref tasks) => { try tasks.spawn(() => {}); });
+=== D0008 nenhum núcleo
+***
+try scope({ cores: [] }, (ref tasks) => { print("x"); }); // #InvalidCores
+=== D0008 split em zero partes
+***
+const list: u32[] = [1];
+print(new Shared(copy list).split(0).length);
+=== ok um núcleo que não há
+***
+try { try scope({ cores: [100000] }, (ref tasks) => { print("never"); }); } catch (e) { switch (e.kind) { case "InvalidCores": print(e.core); break; } }
+---
+100000
+=== ok um scope dentro de outro
+***
+print(try scope((ref tasks) => {
+  const a = try tasks.spawn(() => try scope((ref inner) => { const x = try inner.spawn(() => u32(2)); const y = try inner.spawn(() => u32(3)); return x.join() * y.join(); }));
+  return try scope((ref inner) => { const b = try inner.spawn(() => u32(1)); const c = try tasks.spawn(() => u32(10)); return a.join() + b.join() + c.join(); });
+}));
+---
+17
+=== ok uma função recebe as tarefas
+function open(ref tasks: Tasks, ref all: Task<u32>[], n: u32): void throws ThreadFailed uses thread.start { all.push(try tasks.spawn(() => n * n)); }
+function sum(all: readonly Task<u32>[]): u32 { let total: u32 = 0; for (const t of all) { total += t.join(); } return total; }
+***
+print(try scope((ref tasks) => {
+  const all: Task<u32>[] = [];
+  for (let i: u32 = 0; i < 5; i++) { try open(ref tasks, ref all, i); }
+  return sum(all);
+}));
+---
+30
+=== ok o corpo lança, e as outras acabam
+class Bad extends Error { readonly text: string; }
+function check(n: u32): u32 throws Bad { if (n > 0) { throw new Bad({ text: `b${n}` }); } return n; }
+***
+const ended = new Atomic<u32>(0);
+try {
+  try scope((ref tasks) => { try tasks.spawn(() => { ended.update((n) => n + 1); }); try check(3); });
+} catch (e) { switch (e.kind) { case "ThreadFailed": break; case "Bad": print(e.text); break; } }
+print(ended.read() < 2);
+---
+b3
+true
+=== ok stats
+***
+try scope({ threads: 2 }, (ref tasks) => {
+  const a = try tasks.spawn(() => {}); const b = try tasks.spawn(() => {}); const c = try tasks.spawn(() => {});
+  a.join(); b.join(); c.join();
+  const s = tasks.stats();
+  print(`${s.threads <= 2} ${s.running} ${s.waiting} ${s.finished}`);
+});
+print(cpuCount() > 0);
+---
+true 0 0 3
+true
+=== ok muito lixo em cada thread
+interface Node { left: Node | null; right: Node | null; }
+function tree(depth: u32): Node { return depth === 0 ? { left: null, right: null } : { left: tree(depth - 1), right: tree(depth - 1) }; }
+function count(node: readonly Node): u64 { return 1 + (node.left === null ? 0 : count(node.left!)) + (node.right === null ? 0 : count(node.right!)); }
+***
+const shared = region(() => tree(10));
+print(try scope((ref tasks) => {
+  const all: Task<u64>[] = [];
+  for (let i: u32 = 0; i < 4; i++) { all.push(try tasks.spawn(() => { let total: u64 = 0; for (let k: u32 = 0; k < 40; k++) { total += count(tree(10)) + count(shared.read()); } return total; })); }
+  let sum: u64 = 0;
+  for (let k: u32 = 0; k < 40; k++) { sum += count(tree(10)); }
+  for (const t of all) { sum += t.join(); }
+  return sum;
+}));
+---
+736920
+=== T0302 a tarefa lança o que Tasks não diz
+class Bad extends Error {}
+function open(ref tasks: Tasks): void throws ThreadFailed uses thread.start { try tasks.spawn(§() => { throw new Bad(); }); }
+***
+try scope((ref tasks) => { try open(ref tasks); });
+=== T0302 passar as tarefas para quem diz mais
+class Bad extends Error {}
+function open(ref tasks: Tasks<Bad>): void throws ThreadFailed uses thread.start { try tasks.spawn(() => { throw new Bad(); }); }
+function more(ref tasks: Tasks): void throws ThreadFailed uses thread.start { try open(ref §tasks); }
+***
+try scope((ref tasks) => { try more(ref tasks); });
+=== T0201 um erro que não há em Tasks
+function open(ref tasks: Tasks<§Worse>): void throws ThreadFailed uses thread.start { try tasks.spawn(() => {}); }
+***
+try scope((ref tasks) => { try open(ref tasks); });
+=== T0302 Tasks com erros fora de um parâmetro
+***
+const f = (ref tasks: §Tasks<ThreadFailed>): void => {};
+=== T0420 a tarefa não fecha o arquivo
+import { createFile, FileFailed } from "std/fs";
+***
+try scope((ref tasks) => {
+  const w = try createFile("nada.txt");
+  try tasks.spawn(() => { try w.write("x"); §});
+});
+=== ok Tasks diz o que as tarefas lançam
+class Bad extends Error { readonly code: u32; }
+function one(x: u32): u32 throws Bad { if (x === 3) { throw new Bad({ code: x }); } return x * 2; }
+function open(ref tasks: Tasks<Bad>, ref all: Task<u32>[], n: u32): void throws ThreadFailed uses thread.start { all.push(try tasks.spawn(() => try one(n))); }
+function openMore(ref tasks: Tasks<Bad>, ref all: Task<u32>[], n: u32): void throws ThreadFailed uses thread.start { try open(ref tasks, ref all, n); }
+function add(t: Task<u32>): u32 { return t.join(); }
+function total(n: u32): u32 throws ThreadFailed | Bad uses thread.start {
+  return try scope((ref tasks) => {
+    const all: Task<u32>[] = [];
+    for (let i: u32 = 0; i < n; i++) { try openMore(ref tasks, ref all, i); }
+    return all.map(add).reduce((a, b) => a + b, u32(0));
+  });
+}
+***
+for (const n of [u32(3), 5]) {
+  try { print(try total(n)); } catch (e) { switch (e.kind) { case "ThreadFailed": break; case "Bad": print(e.code); break; } }
+}
+---
+6
+3
+=== ok esperar dentro de uma função guardada
+function add(t: Task<u32>): u32 { return t.join(); }
+***
+print(try scope((ref tasks) => {
+  const f: (t: Task<u32>) => u32 = add;
+  const g: (t: Task<u32>) => u32 = (t) => t.join();
+  const a = try tasks.spawn(() => u32(4));
+  return f(a) + g(a);
+}));
+---
+8
+=== ok duas tarefas escrevem por vez
+***
+const turn = new Atomic<u32>(0);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { write("um "); turn.write(1); while (turn.read() !== 2) {} write("três "); });
+  try tasks.spawn(() => { while (turn.read() !== 1) {} write("dois "); turn.write(2); });
+});
+print("fim");
+---
+um dois três fim
+=== ok duas tarefas lançam um milhão de vezes cada
+class A extends Error { readonly n: u64; readonly text: string; }
+class B extends Error { readonly text: string; readonly list: u64[]; }
+function a(n: u64): void throws A { throw new A({ n, text: `a${n}` }); }
+function b(n: u64): void throws B { throw new B({ text: `b${n}`, list: [n, n + 1] }); }
+function wrongA(n: u64): boolean { try { try a(n); return true; } catch (e) { switch (e.kind) { case "A": return e.n !== n || e.text !== `a${n}`; } } }
+function wrongB(n: u64): boolean { try { try b(n); return true; } catch (e) { switch (e.kind) { case "B": return e.text !== `b${n}` || e.list.length !== 2 || e.list[0] !== n || e.list[1] !== n + 1; } } }
+***
+const wrong = new Atomic<u64>(0);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { for (let n: u64 = 0; n < 1_000_000; n++) { if (wrongA(n)) { wrong.update((x) => x + 1); } } });
+  try tasks.spawn(() => { for (let n: u64 = 0; n < 1_000_000; n++) { if (wrongB(n)) { wrong.update((x) => x + 1); } } });
+});
+print(wrong.read());
+---
+0
+=== ok o tipo escrito em scope e em region
+***
+const a = region<u32[]>(() => [1, 2]);
+const b = try scope<u32>({ threads: 1 }, (ref tasks) => { const t = try tasks.spawn(() => u32(3)); return t.join(); });
+print(u32(a.read().length) + b);
+---
+5
+=== T0302 scope com o tipo errado
+***
+const b = try scope<u64>(§(ref tasks) => { const t = try tasks.spawn(() => u32(3)); return t.join(); });
+=== ok a tarefa de fora lança, e um scope de dentro espera por ela
+class Bad extends Error { readonly n: u32; }
+function fail(n: u32): u32 throws Bad { throw new Bad({ n }); }
+function wait(t: Task<u32>): u32 { return scope((ref inner) => t.join()); }
+function start(ref tasks: Tasks<Bad>): u32 throws ThreadFailed uses thread.start { const t = try tasks.spawn(() => try fail(6)); return t.join(); }
+function told(n: u32, run: (n: u32) => void throws Bad | ThreadFailed uses io.out, thread.start): void uses io.out, thread.start {
+  try { try run(n); print("nada"); } catch (e) { switch (e.kind) { case "Bad": print(e.n); break; case "ThreadFailed": break; } }
+}
+***
+told(1, (n) => { try scope((ref tasks) => {
+  const t = try tasks.spawn(() => try fail(n));
+  const list: u32[] = scope((ref inner) => { t.join(); const made: u32[] = [1, 2]; return made; });
+  print(list.length);
+}); });
+told(2, (n) => { try scope((ref tasks) => {
+  const t = try tasks.spawn(() => try fail(n));
+  try { try scope((ref inner) => { const d = try inner.spawn(() => { print("dentro"); }); d.join(); t.join(); }); print("depois"); }
+  catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+  print("depois");
+}); });
+told(3, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); print(wait(t)); }); });
+told(4, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); print(scope((ref a) => scope((ref b) => t.join()))); }); });
+told(5, (n) => { try scope((ref tasks) => { const t = try tasks.spawn(() => try fail(n)); scope((ref inner) => { t.join(); }); print("depois"); }); });
+told(6, (n) => { try scope((ref tasks) => { print(try scope((ref inner) => try start(ref tasks))); }); });
+---
+1
+dentro
+2
+3
+4
+5
+6
+=== T0515 outro nome para as tarefas
+***
+try scope((ref tasks) => { const §same = tasks; try same.spawn(() => { print("x"); }); });
+=== T0515 as tarefas de um scope ou de outro
+***
+try scope((ref tasks) => { try scope((ref inner) => { try (cpuCount() > 1 §? tasks : inner).spawn(() => { print("x"); }); }); });
+=== T0515 uma lista de scopes
+***
+try scope((ref tasks) => { for (const one of §[tasks]) { try one.spawn(() => { print("x"); }); } });
+=== T0302 as tarefas sem ref
+function open(§tasks: Tasks): void throws ThreadFailed uses thread.start { try tasks.spawn(() => u32(1)); }
+***
+try scope((ref tasks) => { try open(tasks); });
+=== T0324 o resultado de um literal curto sem copy
+interface User { name: string; }
+function find(): User { return { name: "a" }; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => §find()); print(t.join().name); });
+=== T0323 um literal curto devolve uma função
+function make(): () => u32 { return () => 7; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => §make()); print(t.join()()); });
+=== T0324 outro campo ao lado de ...copy
+interface User { name: string; tags: string[]; }
+function find(): User { return { name: "a", tags: [] }; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn((): User => { const list: string[] = []; return { ...copy find(), tags: §list }; }); print(t.join().name); });
+=== ok duas cópias do mesmo objeto, e uma de antes de mudar
+interface Two { before: u32[]; after: u32[]; }
+interface Grown { before: u32[]; size: u32; }
+function grow(ref list: u32[]): u32 { list.push(9); return u32(list.length); }
+***
+try scope((ref tasks) => {
+  const a = try tasks.spawn((): Two => { const list: u32[] = [1]; return { before: copy list, after: copy list }; });
+  const two = a.join();
+  two.after.push(2);
+  print(two.before.length);
+  const b = try tasks.spawn((): Grown => { const list: u32[] = [1]; return { before: copy list, size: grow(ref list) }; });
+  print(b.join().before.length);
+  const c = try tasks.spawn(() => { const list: u32[] = [1, 2]; return cpuCount() > 0 ? copy list : copy list; });
+  print(c.join().length);
+});
+---
+1
+1
+2
+=== ok nomes da tarefa iguais aos de um own de fora
+***
+try scope((ref tasks) => {
+  const a = try alloc<u8>(3);
+  const t = try tasks.spawn(() => {
+    let sum: u32 = 0;
+    for (const a of [u32(1), 2]) { sum += a; }
+    for (let a: u32 = 0; a < 3; a++) { sum += a; }
+    if (sum === 6) { const a: u32 = 4; sum += a; }
+    const a: u32 = 10;
+    return sum + a;
+  });
+  print(t.join());
+  print(a.length);
+  const u = try tasks.spawn(() => { if (cpuCount() === 0) { const a: u32 = 4; print(a); } return u32(a.length); });
+  print(u.join());
+});
+---
+20
+3
+3
+=== T0302 read de um Shared de qualquer coisa
+function get<T extends Copyable>(s: Shared<T>): T { return s.§read(); }
+***
+print("x");
+=== ok read de um Shared em um genérico com limite
+function first<T extends Numeric>(s: Shared<T[]>): T { return s.read()[0]; }
+***
+const list: u32[] = [7];
+print(first(new Shared(copy list)));
+---
+7
+=== ok uma pilha maior que os endereços
+***
+try { try scope({ stackSize: 18_446_744_073_709_551_615 }, (ref tasks) => { try tasks.spawn(() => { print("x"); }); }); }
+catch (e) { switch (e.kind) { case "ThreadFailed": print("sem thread"); break; } }
+---
+sem thread
+=== ok quem espera por muito tempo devolve a memória
+import { memoryStats } from "std/memory";
+import { sleep } from "std/time";
+interface P { n: u64; s: string; }
+function peak(): u64 { const all: P[] = []; for (let i: u64 = 0; i < 1_000_000; i++) { all.push({ n: i, s: `n${i}` }); } return all[7].n; }
+function deep(n: u64): u64 { return n === 0 ? peak() : deep(n - 1); } // o que sobra dele na pilha fica fora do alcance
+function mega(): u64 uses memory.read { return memoryStats().processBytes / 1_000_000; }
+***
+print(deep(40));
+try scope((ref tasks) => { const t = try tasks.spawn(() => { sleep(2500); return mega() < 50; }); print(t.join()); });
+try scope((ref tasks) => { const t = try tasks.spawn(() => deep(40)); print(t.join()); const u = try tasks.spawn(() => { sleep(5); }); try tasks.spawn(() => { sleep(2500); print(mega() < 50); }); });
+---
+7
+true
+7
+true
+=== ok os núcleos são os do processo, também em uma tarefa presa
+***
+const all = cpuCount();
+const last = all - 1;
+try { try scope({ cores: [0] }, (ref tasks) => {
+  const t = try tasks.spawn(() => {
+    try { try scope({ cores: [last] }, (ref inner) => { try inner.spawn(() => { print(cpuCount() === all); }); }); }
+    catch (e) { switch (e.kind) { case "ThreadFailed": break; case "InvalidCores": print("recusado"); break; } }
+    return cpuCount() === all;
+  });
+  print(t.join());
+}); } catch (e) { switch (e.kind) { case "ThreadFailed": break; case "InvalidCores": print("sem o 0"); break; } }
+---
+true
+true
+=== ok cada forma da linguagem dentro de uma tarefa
+interface Pair { x: u32; y: u32; }
+struct V { a: f64; b: f64; }
+interface Dot { readonly kind: "dot"; n: u32; }
+interface Bar { readonly kind: "bar"; w: string; }
+type Shape = Dot | Bar;
+interface Node { v: u32; next: Node | null; f: (n: u32) => u32; }
+class Odd extends Error { readonly n: u32; }
+function odd(n: u32): u32 throws Odd { if (n % 2 === 1) { throw new Odd({ n }); } return n; }
+function bump(ref n: u32): void { n += 1; }
+function pair(): Pair { return { x: 1, y: 2 }; }
+function most(b: own u8[]): usize { return b.length; }
+***
+try scope((ref tasks) => { const t = try tasks.spawn(() => {
+  const out: string[] = [];
+  const { x, y } = pair();
+  const { x: left, y: right } = { ...pair(), y: 9 };
+  let p: u32 = x;
+  let q: u32 = y;
+  [p, q] = [q, p];
+  const list: u32[] = [3, 1, 2];
+  [list[0], list[2]] = [list[2], list[0]];
+  const point = pair();
+  [point.x, point.y] = [point.y, point.x];
+  out.push(`${x} ${y} ${left} ${right} ${p} ${q} ${list.map((n) => `${n}`).join(",")} ${point.x}${point.y}`);
+  let total: u32 = 0;
+  for (const one of list) { if (one === 1) continue; total += one; }
+  for (const [i, one] of list.entries()) { if (i === 2) break; total += one; }
+  const names = new Map<string, u32>();
+  names.set("a", 1);
+  names.set("b", 2);
+  for (const [key, value] of names) { total += value + u32(key.length); }
+  const six = new Set<u32>();
+  six.add(5);
+  six.add(6);
+  for (const c of six) { total += c; }
+  while (total > 20) { total--; }
+  for (let i: u32 = 0; i < 3; i++) { bump(ref total); }
+  out.push(`${total}`);
+  const v: V = { a: 1.5, b: 2 };
+  let w = v;
+  w.a = 7;
+  const three: [f64; 3] = [1, 2, v.b];
+  out.push(`${v.a + w.a} ${three[2]} ${three.length}`);
+  const shapes: Shape[] = [{ kind: "dot", n: 4 }, { kind: "bar", w: "ww" }];
+  for (const s of shapes) { switch (s.kind) { case "dot": out.push(`${s.n}`); break; case "bar": out.push(s.w); break; } }
+  switch (total) { case 1: case 2: out.push("no"); break; default: out.push("other"); }
+  const node: Node = { v: 1, next: { v: 2, next: null, f: (n) => n * 3 }, f: (n) => n + 1 };
+  const after = node.next?.next?.v ?? 8;
+  out.push(`${after} ${node.next!.f(5)} ${node.next?.v ?? 0} ${(node.next === null ? 1 : node.f(1))}`);
+  if (node.next !== null && !(node.v > 5) || false) { out.push("yes"); } else if (node.v === 3) out.push("three"); else { out.push("no"); }
+  try { total = try odd(4); total = try odd(5); } catch (e) { switch (e.kind) { case "Odd": out.push(`odd ${e.n}`); break; } }
+  try { total = try checked(total - 100); } catch (e) { switch (e.kind) { case "Overflow": out.push("over"); break; } }
+  const bytes = try alloc<u8>(4);
+  bytes[1] = wrap<u8>(u32(bytes[0]) * 99);
+  const kept = copy point;
+  kept.x = 50;
+  const base: u32 = 10;
+  const add = (n: u32) => n + base + point.x;
+  out.push(`${bytes[1]} ${kept.x} ${add(1)} ${list.map((n) => n * 2).filter((n) => n > 2).map((n) => `${n}`).join("-")} ${list.reduce((a: u32, n) => a + n, 0)}`);
+  out.push(`${most(bytes)} ${~base & 0xff} ${-i32(base)} ${parse<u32>("12") ?? 0}`);
+  const t = "é\n" + "x".repeat(2);
+  return `${out.join("|")}|${t.length}`;
+}); print(t.join()); });
+---
+1 2 1 9 2 1 2,1,3 21|23|8.5 2 3|4|ww|other|8 15 2 2|yes|odd 5|over|0 50 13 4-6 6|4 245 -10 12|5
+=== ok desmontar e trocar com um own de fora
+interface Pair { x: u32; y: usize; }
+function pair(): Pair { return { x: 1, y: 2 }; }
+function made(b: ref u8[]): Pair { b[0] = 5; return { x: u32(b[0]), y: b.length }; }
+***
+try scope((ref tasks) => {
+  const big = try alloc<u8>(8);
+  const t = try tasks.spawn(() => { const { x, y } = made(ref big); return usize(x) + y; });
+  const two = try alloc<u32>(2);
+  two[1] = 9;
+  const u = try tasks.spawn(() => { [two[0], two[1]] = [two[1], two[0]]; return two[0] * 10 + two[1]; });
+  const other = try alloc<u8>(3);
+  const w = try tasks.spawn(() => { const { x: other, y } = pair(); return usize(other) + y; });
+  print(t.join() + w.join() + usize(u.join()) + other.length);
+  free(other);
+});
+---
+109

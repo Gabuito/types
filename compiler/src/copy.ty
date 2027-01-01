@@ -1,4 +1,5 @@
-import { checkExpression } from "./check.ty";
+import { threadType } from "./thread.ty";
+import { checkExpression, firstToken } from "./check.ty";
 import {
   arrayType,
   baseOf,
@@ -28,6 +29,8 @@ import {
   TY_EXIT,
   TY_STRING,
   TY_VOID,
+  W_ATOMIC,
+  W_SHARED,
 } from "./defs.ty";
 import { inInstance } from "./generic.ty";
 import { Limit, Rejected, become, reject } from "./memory.ty";
@@ -51,7 +54,13 @@ interface Obstacle {
 
 // The first part of the type that cannot be copied, or null. The types in seen are fine, or being
 // looked at.
-function obstacle(m: Compiler, type: u64, way: Way, ref seen: Set<u64>): Obstacle | null {
+function obstacle(
+  m: Compiler,
+  type: u64,
+  way: Way,
+  ref seen: Set<u64>,
+  shares: boolean,
+): Obstacle | null {
   if (isLinear(type)) {
     return { type, way };
   }
@@ -69,6 +78,10 @@ function obstacle(m: Compiler, type: u64, way: Way, ref seen: Set<u64>): Obstacl
     return null;
   }
   seen.add(inner);
+  const shared: u64 = threadType(m, inner);
+  if (shared !== 0) { // a `Shared` stays the same one
+    return shared === W_SHARED || (shares && shared === W_ATOMIC) ? null : { type: inner, way };
+  }
   const record = typeRecord(m, inner);
   const kind: u64 = record.kind;
   if (kind === TR_PARAMETER) {
@@ -83,16 +96,16 @@ function obstacle(m: Compiler, type: u64, way: Way, ref seen: Set<u64>): Obstacl
     return { type: inner, way };
   }
   if (kind === TR_ARRAY) {
-    return obstacle(m, record.element, { field: 0, before: way }, ref seen);
+    return obstacle(m, record.element, { field: 0, before: way }, ref seen, shares);
   }
   if (kind === TR_COLLECTION) {
     return record.values === 0
       ? null
-      : obstacle(m, record.values, { field: 0, before: way }, ref seen);
+      : obstacle(m, record.values, { field: 0, before: way }, ref seen, shares);
   }
   if (kind === TR_INTERFACE) {
     for (let field: Field | null = record.fields; field !== null; field = field.next) {
-      const found = obstacle(m, field.type, { field: field.name, before: way }, ref seen);
+      const found = obstacle(m, field.type, { field: field.name, before: way }, ref seen, shares);
       if (found !== null) {
         return found;
       }
@@ -100,7 +113,7 @@ function obstacle(m: Compiler, type: u64, way: Way, ref seen: Set<u64>): Obstacl
   }
   if (kind === TR_UNION) {
     for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
-      const found = obstacle(m, entry.type, way, ref seen);
+      const found = obstacle(m, entry.type, way, ref seen, shares);
       if (found !== null) {
         return found;
       }
@@ -111,7 +124,13 @@ function obstacle(m: Compiler, type: u64, way: Way, ref seen: Set<u64>): Obstacl
 
 function obstacleOf(m: Compiler, type: u64): Obstacle | null {
   const seen = new Set<u64>();
-  return obstacle(m, type, { field: 0, before: null }, ref seen);
+  return obstacle(m, type, { field: 0, before: null }, ref seen, false);
+}
+
+// A Shared can have it: what `copy` accepts, and also an Atomic, which a `region` puts there.
+export function canShare(m: Compiler, type: u64): boolean {
+  const seen = new Set<u64>();
+  return obstacle(m, type, { field: 0, before: null }, ref seen, true) === null;
 }
 
 export function canCopy(m: Compiler, type: u64): boolean {
@@ -152,7 +171,10 @@ export function rejectCopyable(ref m: Compiler, type: u64, at: u64): void throws
 export function checkCopy(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   const value = n.first!;
   const at: u64 = n.at;
+  const copied = m.copied;
+  m.copied = firstToken(m, value);
   const type: u64 = try checkExpression(ref m, ref value, 0);
+  m.copied = copied;
   const inner: u64 = isLinear(type) ? type : withoutNull(type);
   if (isUnknown(m, inner) || isBroken(m, inner)) {
     return type;

@@ -25,14 +25,16 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts lê de layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT e JOB_IMPORT.
+// heap.ts lê de layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, PLAN_PARTS, PART_THREAD, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT e JOB_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD, D_HELD = CONST_SIZE + HELD_FIELD };
 enum { NEW_OBJECT = 1, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = MANAGED_CODE + 2 };
-enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8, HP_READY = 40 / 8, HP_GONE = 152 / 8 };
+enum { AREA_ENTER = 9, AREA_LEAVE = 10 }; // na parte das threads
+enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8, HP_READY = 40 / 8, HP_GONE = 152 / 8, HP_STACKED = 104 / 8, HP_MARKEND = 240 / 8 };
 
 static unsigned char *text, *entries;
 static u64 rounds = 1000000;
 static volatile int finished[THREADS];
+static volatile u64 tables[THREADS]; // no Windows, a pilha de marcação e a página da tabela de blocos, que lá também contam
 static volatile u64 blocks[THREADS], returned[THREADS]; // o que cada área tem do sistema no fim, e quantas vezes devolveu
 static u64 expected[THREADS][SLOTS]; // o que cada lugar precisa conter, fora da área gerenciada
 
@@ -183,6 +185,9 @@ static void work(int id, u64 stackEnd) {
   if (heapOfThread != (u64)heap) fail("a área não está na variável da thread");
 #endif
   blocks[id] = heap[HP_READY] - heap[HP_GONE];
+#ifdef _WIN32
+  tables[id] = heap[HP_MARKEND] - heap[HP_STACKED] + 4096;
+#endif
   __atomic_store_n(&finished[id], 1, __ATOMIC_SEQ_CST);
 }
 
@@ -191,11 +196,30 @@ static void work(int id, u64 stackEnd) {
 static void checkHeld(unsigned char *region) {
   u64 total = 0;
   for (int i = 0; i < THREADS; i++) {
-    total += blocks[i] << 16;
+    total += (blocks[i] << 16) + tables[i];
     if (rounds > 100000 && !returned[i]) fail("nenhum bloco voltou para o sistema");
   }
   if (*(u64 *)(region + D_HELD) != total) fail("a conta da memória não é a soma das áreas");
 }
+#if defined(_WIN32) || defined(LIBRARY)
+// Uma área com mais de 256 MiB, que no Windows usa outra página da tabela: ao fechar, a conta volta ao que era.
+static void checkLarge(unsigned char *region, u64 stackEnd) {
+  enter(HEAP_NEW, stackEnd, 0, 0);
+  enter(TEXT_NEW, 8, 0, 0); // no Linux, os primeiros blocos só vêm com o primeiro uso
+  const u64 before = *(u64 *)(region + D_HELD);
+  unsigned char *all = entries;
+  entries = text + *(uint32_t *)(region + PLAN_PARTS + PART_THREAD * 4);
+  u64 area = enter(AREA_ENTER, 0, 0, 0);
+  unsigned char *leaveArea = entries + AREA_LEAVE * ENTRY_SIZE;
+  entries = all;
+  Array *big = (Array *)enter(NEW_ARRAY, 40 << 20, 8, 3);
+  if (big->capacity < 40 << 20 || *(u64 *)(region + D_HELD) < before + (320 << 20)) fail("a área grande não conta");
+  u64 value = enter(TEXT_NEW, 8, 0, 0); // #leave(area, failed, value), com failed: fica só uma cópia dele, na área de antes
+  __asm__ volatile("push $1\n push %1\n call *%2\n add $16, %%rsp" : "+a"(value) : "r"(area), "r"(leaveArea)
+    : "rcx", "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "memory", "cc");
+  if (*(u64 *)(region + D_HELD) != before) fail("a conta não volta ao que era depois de uma área de mais de 256 MiB");
+}
+#endif
 static void prepare(unsigned char *region, u64 size) {
   // O arquivo, constantes e código, foi lido para depois do espaço dos dados. Os dados ficam no meio.
   unsigned char *file = region + DATA_SIZE;
@@ -263,6 +287,7 @@ int main(int argc, char **argv) {
   WaitForMultipleObjects(THREADS, threads, TRUE, INFINITE);
   for (int i = 0; i < THREADS; i++) if (!finished[i]) fail("uma thread não terminou");
   checkHeld(region);
+  checkLarge(region, (u64)((NT_TIB *)NtCurrentTeb())->StackBase);
   // Nenhuma área reserva endereços muito antes de precisar.
   if (largeReserves() != reserved) fail("endereços demais reservados");
   sayNumber(THREADS); say(PLACE); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
@@ -290,6 +315,12 @@ int main(int argc, char **argv) {
   for (int i = 0; i < THREADS; i++) if (pthread_create(&threads[i], 0, threadMain, (void *)(intptr_t)i)) fail("pthread_create");
   for (int i = 0; i < THREADS; i++) if (pthread_join(threads[i], 0) || !finished[i]) fail("uma thread não terminou");
   checkHeld(region);
+  // A área de quem já terminou fica, e a desta thread é outra.
+  pthread_attr_t attributes;
+  void *low;
+  size_t stack;
+  if (pthread_getattr_np(pthread_self(), &attributes) || pthread_attr_getstack(&attributes, &low, &stack)) fail("pilha");
+  checkLarge(region, (u64)low + stack);
   sayNumber(THREADS); say(" threads com a biblioteca C, "); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
   return 0;
 }

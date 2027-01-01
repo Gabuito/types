@@ -1,3 +1,4 @@
+import { numberOf } from "./thread.ty";
 import { errorsOf } from "./check.ty";
 import {
   elementOf,
@@ -35,8 +36,8 @@ import {
   E_CONCAT,
   E_FIELD,
   E_FLOAT,
-  E_INDEX,
   E_GROW,
+  E_INDEX,
   E_INT,
   E_LAMBDA,
   E_LENGTH,
@@ -56,6 +57,8 @@ import {
   E_WIDEN,
   E_WRITE,
   LAST_ERROR,
+  L_ENTER,
+  L_GIVEN,
   L_IMPORTED,
   L_INSIDE,
   L_OWNED,
@@ -1838,12 +1841,16 @@ function callExpression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
   if (name === L_THROWN) {
     return put(ref g, I_CAUGHT, TY_U64, 0, 0, 0);
   }
-  if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED) {
+  if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED && name !== L_GIVEN) {
     return callFunction(ref m, ref g, ref n, null);
   }
   const argument = n.first!.first!;
   if (name >= W_MAIN) {
-    return expression(ref m, ref g, ref argument); // the same object
+    const value: u64 = expression(ref m, ref g, ref argument); // the same object
+    if (name === L_GIVEN && argument.kind === E_NAME && isLinear(argument.type)) {
+      consume(ref g, argument);
+    }
+    return value;
   }
   const from: u64 = argument.type;
   if (name <= W_STRING) {
@@ -1999,7 +2006,7 @@ function callFunction(ref m: Compiler, ref g: Graph, ref n: Node, into: Place | 
   if (f.isRaw) {
     const fails: boolean = f.hostError !== 0 || f.throwsMask !== 0;
     const i: u64 = codeWith(ref m, ref g, ref n, fails ? CODE_THROWS : 0);
-    if (!onlyReads(f)) {
+    if (!onlyReads(f) || f.name >= L_ENTER) { // and those of runtime/thread.inc also change what is not an argument
       changeAll(ref g, i);
     }
     if (fails) {
@@ -2885,6 +2892,15 @@ function tryStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
   }
   const error: u64 = read(ref g, variable, TY_U64);
   releaseMask(ref g, n.note);
+  if ((m.func!.throwsMask & m.hidden) !== 0) { // the error that no `catch` sees
+    const hidden: u64 = constant(ref g, numberOf(m.hidden));
+    const ends: u64 = nextBlock(ref g);
+    const next: u64 = nextBlock(ref g);
+    branch(ref g, compared(ref g, OP_EQ, TY_U64, error, hidden), ends, next);
+    startSealed(ref g, ends);
+    throwError(ref g, hidden);
+    startSealed(ref g, next);
+  }
   if (n.flag !== 0) {
     const undo = n.second!;
     const symbol = symbolOf(undo)!;

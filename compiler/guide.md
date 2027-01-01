@@ -433,7 +433,7 @@ export function main(): 0 | 1 uses io.out {
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
-- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: they are to measure, or for after a large file.
+- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: these measure, or are for after a large file.
 - `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`, for threads. No two threads reach a value that one can change: the compiler refuses what a task captures or returns if it does not cross.
 
 ```ts
@@ -463,7 +463,7 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.
-- `std/http`: `serve simulate matchPath queryValues findHeader header textResponse jsonResponse fileResponse sendRequest`. A defect in an answer is only a 500.
+- `std/http`: `serve simulate matchPath queryValues findHeader header textResponse jsonResponse fileResponse sendRequest`. A defect in an answer is a 500.
 
 ```ts
 import { fileResponse, matchPath, Request, Response, serve, simulate, textResponse } from "std/http";

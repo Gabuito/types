@@ -66,7 +66,7 @@ for (const { file, debug } of programs) {
   }]);
   if (limited !== null) jobs.push(["memories", async () => {
     const ended = await start([file, "memories"], true).ended;
-    const one = [0, 1, 2, 3, 4, 5, 6, 7].map((kind) => `${kind} 0 ${kind === 1} ${kind === 4 || kind === 5}\n${kind === 1 || kind === 4 || kind === 5 ? "false 0\n" : ""}true\n`).join("");
+    const one = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((kind) => `${kind} 0 ${kind === 1} ${[4, 5, 8].includes(kind)}\n${[1, 4, 5, 8].includes(kind) ? "false 0\n" : ""}true\ntrue\n`).join("");
     expect(`memories ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, one.repeat(3), true], ended.err);
   }]);
 }
@@ -133,6 +133,12 @@ if (limited !== null) {
       expect("memory", (await ask(port, "/memory")).slice(0, 3), "503");
       expect("after it", await ask(port, "/"), "200 ok");
     }
+    // No memory for a copy out of a Mutex: after it, the area of the thread still collects by itself
+    await ask(port, "/fill");
+    expect("copy", (await ask(port, "/out")).slice(0, 3), "503");
+    await ask(port, "/repair");
+    const churned = Number((await ask(port, "/churn")).slice(4));
+    expect("collects after a copy", churned > 0 && churned < 30_000_000 || churned, true);
     // Bodies that never end, which together are larger than the memory
     const closed: number[] = [];
     const all = Array.from({ length: 120 }, (_, i) => {

@@ -64,6 +64,11 @@ function exhaust(kind: u32, m: Mutex<Map<u64, Row>>, l: Mutex<string[]>, out: At
   if (kind === 3) { region(() => { const all: string[] = []; let n: u64 = 1; while (n !== 0) { all.push(`x${n}`); n++; } return all; }); }
   if (kind === 4) { l.lock((ref all) => { const t = "abcdefgh".repeat(100_000); while (all.length < 1_000_000) { all.push(`${t}${all.length}`); } }); }
   if (kind === 5) { const all = l.lock((ref all) => { for (let i: u64 = 0; i < 36; i++) { all.push("x".repeat(1_000_000)); } return copy all; }); out.update((x) => x + 1); }
+  if (kind === 8) { // no memory for what goes into the area
+    const big: string[] = [];
+    for (let i: u64 = 0; i < 20; i++) { big.push("x".repeat(1_000_000)); }
+    l.lock((ref all) => { for (const text of copy big) { all.push(text); } });
+  }
   if (kind === 6) { const keep: Shared<string[]>[] = []; while (n !== 0) { const s = region(() => ["a".repeat(500_000)]); keep.push(s); n++; } }
   if (kind === 7) {
     const c = new Channel<string>(1_000_000);
@@ -75,7 +80,7 @@ function exhaust(kind: u32, m: Mutex<Map<u64, Row>>, l: Mutex<string[]>, out: At
 function memories(): void uses io.out, thread.start, memory.read, memory.collect {
   const out = new Atomic<u64>(0);
   for (let round: u32 = 0; round < 3; round++) {
-    for (let k: u32 = 0; k < 8; k++) {
+    for (let k: u32 = 0; k < 9; k++) {
       const kind = k;
       const m = new Mutex<Map<u64, Row>>(new Map());
       const l = new Mutex<string[]>([]);
@@ -90,6 +95,12 @@ function memories(): void uses io.out, thread.start, memory.read, memory.collect
       if (l.isBroken()) { l.repair((ref all) => { all.splice(0, all.length); }); print(`${l.isBroken()} ${l.lock((ref all) => all.length)}`); }
       collectMemory();
       print(memoryStats().ownBytes < 4_000_000);
+      const then = memoryStats().processBytes;
+      const grew = l.lock((ref all) => { // the area still collects by itself, also after a copy out of it that had no memory
+        for (let i: u64 = 0; i < 400; i++) { all.push("x".repeat(100_000)); all.pop(); }
+        return memoryStats().processBytes;
+      });
+      print(grew < then + 16_000_000);
     }
   }
 }
@@ -152,12 +163,23 @@ function answer(path: string, ref kept: Kept): Response uses io.out {
   return textResponse(200, "ok");
 }
 
-function server(contains: boolean): void throws NetFailed uses io.out, io.err, net.listen {
+function server(contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, memory.read {
   let kept: Kept = { first: null };
+  const large = new Mutex<string[]>([]);
   const listener = try listen({ port: 0 });
   print(`port ${listener.port()}`);
   try serve(listener, { containDefects: contains }, (request, control) => {
     if (request.path === "/stop") { control.stop(); }
+    if (request.path === "/fill") {
+      large.lock((ref all) => { for (let i: u64 = 0; i < 30; i++) { all.push("x".repeat(1_000_000)); } });
+    }
+    if (request.path === "/out") { return textResponse(200, `${large.lock((ref all) => copy all).length}`); }
+    if (request.path === "/repair") { large.repair((ref all) => { all.splice(0, all.length); }); }
+    if (request.path === "/churn") {
+      let last = "";
+      for (let i: u64 = 0; i < 400; i++) { last = "x".repeat(100_000); }
+      return textResponse(200, last.length === 100_000 ? `${memoryStats().processBytes}` : "");
+    }
     return answer(request.path, ref kept);
   });
   print("stopped");

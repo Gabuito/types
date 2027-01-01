@@ -698,16 +698,24 @@ weigh:
         mov     [rax+PK_SERIAL], rcx    ; if another thread does it too, one of the two counts it twice
 .numbered:
         mov     edx, ecx
-        and     edx, KNOWN-1
-        lea     r8, [rbx+rdx*8+HP_KNOWN]
-        shl     rcx, 12
+        and     edx, KNOWN/2-1
+        shl     edx, 4
+        lea     r8, [rbx+rdx+HP_KNOWN]
+        shl     rcx, 20
         or      rcx, r10
         mov     rdx, [r8]
         cmp     rdx, rcx
         je      .seen
         mov     [r8], rcx
         xor     rdx, rcx
-        cmp     rdx, 4096
+        cmp     rdx, CYCLES
+        jb      .had
+        xor     rdx, rcx                ; what was the first goes to the second place, and out of there what was in it
+        xchg    rdx, [r8+8]
+        cmp     rdx, rcx
+        je      .seen
+        xor     rdx, rcx
+        cmp     rdx, CYCLES
         jb      .had
 .new:   add     [rbx+HP_SINCE], r11
 .had:   add     [rbx+HP_OUTSIDE], r11
@@ -1819,7 +1827,14 @@ input_begin:
         push    rbx
         push    rsi
         push    rdi
-        sub     rsp, 32
+        push    r12
+        sub     rsp, 40
+        mov     r12, -1                 ; how many milliseconds to wait, and then to look again
+        call    gc_loose                ; if nothing comes for a second, it is time to collect
+        test    eax, eax
+        jz      .tied
+        mov     r12d, 1000
+.tied:  THREAD  r10
         mov     rax, [r10+TH_BELL]
         test    rax, rax
         jnz     .has
@@ -1828,7 +1843,7 @@ input_begin:
         mov     eax, 290                ; eventfd2
         syscall
         test    rax, rax
-        js      .none                   ; this one will only see it after it reads
+        js      .alone
         inc     rax
         THREAD  r10
         mov     [r10+TH_BELL], rax
@@ -1842,7 +1857,7 @@ input_begin:
         mov     dword [rsp+12], 1
         mov     rdi, rsp
         mov     esi, 2
-        mov     rdx, -1
+        mov     rdx, r12
         mov     eax, 7                  ; poll
         syscall
         xor     r8d, r8d
@@ -1853,6 +1868,7 @@ input_begin:
         je      .again
         test    rsi, rsi
         js      .none
+        jz      .late
         cmp     word [rsp+6], 0
         jne     .none
         mov     edi, ebx                ; what rang was for something before
@@ -1861,7 +1877,16 @@ input_begin:
         xor     eax, eax                ; read
         syscall
         jmp     .again
-.none:  add     rsp, 32
+.alone: mov     ebx, -1                 ; the system refused the bell, and does not look at this number
+        mov     r12d, 100
+        jmp     .again
+.late:  cmp     r12d, 1000
+        jne     .again
+        mov     r12, -1
+        call    gc_settle
+        jmp     .again
+.none:  add     rsp, 40
+        pop     r12
         pop     rdi
         pop     rsi
         pop     rbx

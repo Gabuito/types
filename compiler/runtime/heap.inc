@@ -95,15 +95,16 @@
 %define HP_LEADS     0x108              ; what #lock looks at in the end. Bit 0: a handle that came here can lead to a `Mutex` or a
                                         ; `Channel`: see area_settle. Bit 1: what came is too large to stay: see weigh
 %define HP_OUTSIDE   0x110              ; bytes of what came here with handles since the last collection
-%define HP_CYCLE     0x118              ; a number that is another one after each collection, below 4096
+%define HP_CYCLE     0x118              ; a number that is another one after each collection, below CYCLES
 %define HP_PTR       0x120              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
 %define HP_AVAILABLE (HP_CURRENT + CLASSES*8) ; and other blocks with free slots
 %define HP_FEW       (HP_AVAILABLE + CLASSES*8) ; where HP_RANGES is when they are few: the system takes longer than all the
 %define FEW_RANGES   16                 ; rest of a small collection
-%define HP_KNOWN     (HP_FEW + FEW_RANGES*24) ; the last packs that weigh counted here: PK_SERIAL << 12 | HP_CYCLE, at the place of
-%define KNOWN        64                 ; the serial. A power of two
+%define HP_KNOWN     (HP_FEW + FEW_RANGES*24) ; the last packs that weigh counted here: PK_SERIAL << 20 | HP_CYCLE, in the pair
+%define CYCLES       0x100000
+%define KNOWN        64                 ; of places that the serial gives, the last one first. A power of two
 %if HP_SIZE != HP_KNOWN + KNOWN*8
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
@@ -1314,7 +1315,7 @@ gc_sweep:
 new_cycle:
         mov     eax, 1
         lock xadd [D(D_CYCLE)], rax
-        and     eax, 4095
+        and     eax, CYCLES-1
         mov     [rbx+HP_CYCLE], rax
         ret
 

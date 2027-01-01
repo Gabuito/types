@@ -14,6 +14,10 @@ export function listenHere(): u64 {
   return NO_BELL;
 }
 
+export function lookAgain(_bell: u64, ms: u64): u64 {
+  return ms;
+}
+
 export function wasStopped(_bell: u64): boolean {
   return false;
 }

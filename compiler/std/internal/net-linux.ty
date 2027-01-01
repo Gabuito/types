@@ -5,7 +5,7 @@ import {
   withCode, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
-import { listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
+import { lookAgain, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
 
 const CALL_POLL: u64 = 7;
 const CALL_SOCKET: u64 = 41;
@@ -110,7 +110,7 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
       }
       put32(ref entry, 8, bell); // a negative number does not count
       put32(ref entry, 12, TO_READ);
-      const count: u64 = #call(CALL_POLL, addressOf(entry), 2, isLoose ? IDLE : ms, 0, 0, 0);
+      const count: u64 = #call(CALL_POLL, addressOf(entry), 2, lookAgain(bell, isLoose ? IDLE : ms), 0, 0, 0);
       if (wasStopped(bell)) {
         return STOPPED;
       }
@@ -120,7 +120,7 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
         }
         continue;
       }
-      if (count === 0 && isLoose) {
+      if (count === 0 && isLoose) { // sooner than usual if there is no bell
         #settle();
         isLoose = false;
       }
@@ -282,7 +282,7 @@ export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
   }
   // The system writes to an array no more than the events that fit in it.
   raw {
-    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), bell === NO_BELL ? now : 0, 0, 0);
+    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), bell === NO_BELL ? lookAgain(bell, now) : 0, 0, 0);
     if (count === 0 && isLoose) {
       #settle();
     }

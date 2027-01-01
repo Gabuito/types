@@ -5,7 +5,7 @@ import {
   word16, word32, word64, zeros,
 } from "std/internal/bytes";
 import { steady, wideOf } from "std/internal/system";
-import { isInside, isOver, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
+import { isInside, isOver, lookAgain, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
 
 // Places in the list of src/image.ty: from 59 on, they are from ws2_32.dll.
 const WAIT: u64 = 18; // WaitForSingleObject
@@ -142,7 +142,7 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
       isLoose = isLoose && ms > IDLE;
-      const count = answerOf(#call(#imported(POLL), addressOf(entry), bell === NO_BELL ? 1 : 2, isLoose ? IDLE : ms, 0, 0, 0));
+      const count = answerOf(#call(#imported(POLL), addressOf(entry), bell === NO_BELL ? 1 : 2, lookAgain(bell, isLoose ? IDLE : ms), 0, 0, 0));
       if (wasStopped(bell)) {
         return STOPPED;
       }

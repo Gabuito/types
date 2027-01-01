@@ -445,9 +445,31 @@ launch:
         mov     rcx, r13
         mov     rdx, [r14+RP_PROC]
         SYSTEM  AssignJob
+.wait:  mov     rcx, [r14+RP_PROC]
+        mov     edx, -1
+        THREAD  r10
+        cmp     qword [r10+TH_CONTEXT], 0
+        je      .long
+        mov     edx, 20                 ; a task can be cancelled meanwhile
+.long:  SYSTEM  WaitObject
+        cmp     eax, 0x102              ; WAIT_TIMEOUT
+        jne     .ended
+        xor     r8d, r8d
+        SHARED  37                      ; publish
+        jz      .wait
+        mov     rcx, r13                ; the task that runs it was cancelled: the program ends with its job
+        SYSTEM  CloseHandle
         mov     rcx, [r14+RP_PROC]
         mov     edx, -1
         SYSTEM  WaitObject
+        mov     rcx, [r14+RP_PROC]
+        SYSTEM  CloseHandle
+        mov     rcx, [r14+RP_PROC+8]
+        SYSTEM  CloseHandle
+        mov     rcx, rdi
+        SYSTEM  DeleteFileW
+        STOP_HERE
+.ended:
         mov     rcx, [r14+RP_PROC]
         lea     rdx, [r14+RP_LINE]
         SYSTEM  GetExitCode

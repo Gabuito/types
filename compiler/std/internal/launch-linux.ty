@@ -10,7 +10,7 @@ import {
   placeOf, put32, put64, roomOf, Running, textAt, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
 import { ask, askPath, closeHandle, listNames, lookAt, openFile, outcome, readFrom, steady, variable } from "std/internal/system";
-import { listenHere, STOPPED, wasStopped } from "std/internal/waits";
+import { lookAgain, listenHere, STOPPED, wasStopped } from "std/internal/waits";
 
 const CALL_WRITE: u64 = 1;
 const CALL_POLL: u64 = 7;
@@ -432,7 +432,7 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   }
   put32(ref list, 32, bell);
   put32(ref list, 36, 1);
-  const ready = ask(CALL_POLL, addressOf(list), 5, Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff)));
+  const ready = ask(CALL_POLL, addressOf(list), 5, lookAgain(bell, Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff))));
   if (wasStopped(bell) || failed(ready)) {
     r.result = failed(ready) ? ready : STOPPED;
     return true;
@@ -574,7 +574,7 @@ function waitFor(guard: u64, pipes: u8[], isEnding: boolean): void uses memory.r
 // Ends what is left of the program, if it did not end by itself.
 export function finish(ref r: Running): void {
   const result = r.result;
-  const isEnding = r.order.ends || isFailure(result, TIMED_OUT) || isFailure(result, TOO_LONG) || isFailure(result, OTHER);
+  const isEnding = r.order.ends || result === STOPPED || isFailure(result, TIMED_OUT) || isFailure(result, TOO_LONG) || isFailure(result, OTHER);
   for (const helper of r.handles) {
     ask(CALL_KILL, helper, isEnding ? END_ALL : LEAVE, 0);
     waitFor(helper, r.pipes, isEnding);

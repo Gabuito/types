@@ -234,7 +234,7 @@ A queue between threads. `T` is a scalar, `string`, a type of literals, `struct`
 
 ### No circles between shared values
 
-The `T` of a `Mutex` or a `Channel` cannot reach, by its type, another `Mutex` or `Channel`: `T0325`. These values are freed when the last one lets them go, and one that contained itself never would be. What the type does not show cannot make one either: neither [`lock`](#mutext) nor `region` keeps what its function only used.
+The `T` of a `Mutex` or a `Channel` cannot reach, by its type, another `Mutex` or `Channel`: `T0325`. These values are freed when the last one lets them go, and one that contained itself never would be. What the type does not show cannot make one either: neither [`lock`](#mutext) nor `region` keeps something that leads to a `Mutex` or a `Channel` only because its function used it. Another `Shared` that `f` used in `lock` is let go in a later collection of the area, which only comes with another `lock`.
 
 ## 4. Tasks
 

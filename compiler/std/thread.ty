@@ -105,6 +105,7 @@ function partOf<T>(shared: Shared<T[]>, start: u64, length: u64, size: u64): Sha
   const items = held + 48;
   const handle = items + 48;
   put(pack, 1);
+  put(pack + PACK_KIND, word(shared.#pack + PACK_KIND) >> 32 << 32); // PK_LEADS: this leads where the whole does
   put(pack + PACK_HANDLES, handle);
   put(pack + PACK_START, pack);
   put(pack + PACK_END, pack + PART);

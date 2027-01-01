@@ -3527,6 +3527,7 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
     reader.name = name;
     reader.library = true;
     reader.rests = true;
+    reader.finished = true;
     try noteNamed(ref m, call, reader, name);
   } else if (name === W_PRINT || name === W_WRITE) {
     usesHere(ref m, USES_OUT);

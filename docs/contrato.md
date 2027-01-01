@@ -21,7 +21,7 @@ The language, the commands, the exit codes and the messages of the compiler are 
 
 ## Running
 
-Everything runs on the host of the session, which is Linux. Nothing is tested on the infrastructure of GitHub.
+Everything runs on the host of the session, which is Linux. Nothing is tested on the infrastructure of GitHub. The only exception already accepted is for [ARM64](plano.md#types-6a-arm64), when that stage starts.
 
 ```
 tools/setup-host.sh                                      # once per host

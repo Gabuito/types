@@ -259,10 +259,19 @@ Windows on ARM64 and macOS on x64 are not in this plan.
 
 - The same tests pass on Linux ARM64 and on macOS ARM64, and the random programs give the same output as on x64, byte by byte.
 - Each place of the table above has its order written in the code, and was read by someone who did not write it.
-- The tests with threads pass on a real ARM64 machine, many times. **An emulator on an x64 is not proof here:** it runs the program on a processor that keeps the stronger order, so it can hide exactly this mistake.
-- The speed is measured against `clang -O2` on a real ARM64 machine, never in the emulator. The norm of the stage fixes the limit before the measurement.
+- The tests with threads pass many times on ARM64 processors, on both systems. **An emulator on an x64 does not count here:** it runs the program on a processor that keeps the stronger order, so it can hide exactly this mistake.
+- The speed is measured against `clang -O2` on a real ARM64 machine, never in an emulator and never on a shared one. The norm of the stage fixes the limit before the measurement.
 
-**What it depends on:** a real machine with Linux ARM64, and a real Mac with an Apple processor. The project does not count on having either of them. Without the Mac, the part of macOS waits and is not announced as supported, and the next stages go on.
+**Where it is tested**
+
+GitHub offers [ARM64 machines at no cost to public repositories](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): Linux with 4 cores, and macOS with 3 cores of an Apple M1. The owner of the project accepted them for this stage, as the exception to the rule that [nothing is tested on the infrastructure of GitHub](contrato.md#running). They run the program on an ARM64 processor, without emulating it, so the weaker order is there. The common work still uses the emulator, which needs no one else.
+
+**What stays without a proof**
+
+- **The speed.** These machines are virtual, shared and have few cores. Their times are not published as a measure. The official one needs a machine of our own or rented, of each system, and until then the speed on ARM64 is "not measured".
+- **The order of the memory.** Passing many times shows that no mistake appeared, in those processors and with 3 or 4 cores, and not that there is none. That is why the reading of the table above is also a criterion.
+- **Other processors and versions of macOS,** besides those that GitHub offers.
+- **What a person sees on a Mac,** such as the warning about a program downloaded by the browser. A signature without an identity does not avoid it.
 
 ## Types-7: borders with TypeScript
 

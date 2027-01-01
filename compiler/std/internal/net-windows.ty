@@ -4,8 +4,8 @@ import {
   addressOf, CLOSED, DENIED, failed, IDLE, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, TIMED_OUT, UNREACHABLE, withCode,
   word16, word32, word64, zeros,
 } from "std/internal/bytes";
-import { isInside, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/stop";
 import { steady, wideOf } from "std/internal/system";
+import { isInside, isOver, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
 
 // Places in the list of src/image.ty: from 59 on, they are from ws2_32.dll.
 const WAIT: u64 = 18; // WaitForSingleObject
@@ -356,7 +356,7 @@ export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
       if (p.count === 0) {
         #call(#imported(SLEEP), now, 0, 0, 0, 0, 0);
       } else {
-        if (#publish(0)) { // cancelled: LONGEST_WAIT is soon enough to see it
+        if (isOver()) { // cancelled: LONGEST_WAIT is soon enough to see it
           break;
         }
         count = #call(#imported(POLL), addressOf(p.entries), u64(p.count), now, 0, 0, 0) & 0xffffffff;
@@ -448,7 +448,7 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
       const ms: u64 = now >= deadline ? 0 : Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       const end = now + ms * 1_000_000;
       isLate = true;
-      while (isLate && !#publish(0)) { // a task can be cancelled meanwhile
+      while (isLate && !isOver()) { // a task can be cancelled meanwhile
         const time = steady();
         if (time >= end) {
           break;

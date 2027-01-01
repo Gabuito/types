@@ -9,8 +9,8 @@ import {
   addressOf, addressOfText, asKind, blankFacts, collect, Collected, DENIED, failed, IS_FILE, isFailure, newRunning, NOT_FOUND, NOTHING, Order, OTHER,
   placeOf, put32, put64, roomOf, Running, textAt, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
-import { listenHere, STOPPED, wasStopped } from "std/internal/stop";
 import { ask, askPath, closeHandle, listNames, lookAt, openFile, outcome, readFrom, steady, variable } from "std/internal/system";
+import { listenHere, STOPPED, wasStopped } from "std/internal/waits";
 
 const CALL_WRITE: u64 = 1;
 const CALL_POLL: u64 = 7;

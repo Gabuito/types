@@ -4,8 +4,8 @@ import {
   addressOf, addressOfText, asKind, blankFacts, collect, Collected, DENIED, failed, INVALID_PATH, IS_FILE, newRunning, NOT_FOUND, Order, OTHER,
   placeOf, put32, put64, roomOf, Running, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
-import { STOPPED } from "std/internal/stop";
 import { closeHandle, failure, failureFor, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
+import { isOver, STOPPED } from "std/internal/waits";
 
 // Places in the list of runtime/layout.inc.
 const WRITE_FILE: u64 = 2;
@@ -211,7 +211,7 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   // The system writes the exit code to an array that is alive, with room for it.
   raw {
     while (true) {
-      if (#publish(0)) {
+      if (isOver()) {
         r.result = STOPPED;
         return true;
       }

@@ -12,6 +12,7 @@ import {
 } from "std/internal/net";
 import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
+import { runThen } from "std/internal/waits";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
 import { extensionOf } from "std/path";
@@ -740,7 +741,6 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
 
 // ---------------------------------------------------------------- serving
 
-const ENDED: u64 = 0xffffffff; // what #tryRun returns when what it called was stopped
 const SECOND: u64 = 1_000_000_000;
 const PIECE: u64 = 16384; // each one that is received or sent gives a second more
 const READ_AT_ONCE: usize = 65536;
@@ -835,25 +835,15 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
       goes = try welcome(ref hall);
     }
   };
-  const failed = #tryRun(all); // the clients are not values with an owner
-  const fields = #fields();
-  if (failed !== 0) {
-    for (const client of hall.clients) {
+  try runThen(all, () => {
+    for (const client of hall.clients) { // some are left if it throws or is cancelled: they are not values with an owner
       if (client !== null && client.stage !== "closed") {
         closeSocket(client.socket);
       }
     }
-  }
-  closePoller(ref hall.poller);
-  inside.handle = hall.door; // it is closed
-  if (failed === ENDED) {
-    #end();
-  }
-  if (failed !== 0) {
-    const again: () => void throws NetFailed = #thrower(failed);
-    #throwFields(fields); // nothing comes between this and the error, because a collection would not see it
-    try again();
-  }
+    closePoller(ref hall.poller);
+    inside.handle = hall.door; // it is closed
+  });
 }
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {

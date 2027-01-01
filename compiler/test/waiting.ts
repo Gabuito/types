@@ -83,8 +83,8 @@ const folder = join(root, "compiler/std");
 function read(system: string): Map<string, string> {
   const other = system === "linux" ? "-windows.ty" : "-linux.ty";
   const files = [...readdirSync(folder), ...readdirSync(join(folder, "internal")).map((name) => `internal/${name}`)];
-  return new Map(files.filter((name) => name.endsWith(".ty") && !name.endsWith(other))
-    .map((name) => [`std/${name.replace(/(-linux|-windows)?\.ty$/, "")}`, readFileSync(join(folder, name), "utf8")]));
+  return new Map(files.filter((name) => name.endsWith(".ty") && !name.endsWith(other) && !name.endsWith("-alone.ty"))
+    .map((name) => [`std/${name.replace(/(-linux|-windows|-task)?\.ty$/, "")}`, readFileSync(join(folder, name), "utf8")]));
 }
 
 // What is wrong with std for this system.

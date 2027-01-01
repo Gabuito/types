@@ -4,8 +4,8 @@ import {
   addressOf, CLOSED, DENIED, failed, IDLE, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE,
   withCode, word32, word64, zeros,
 } from "std/internal/bytes";
-import { listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/stop";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
+import { listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
 
 const CALL_POLL: u64 = 7;
 const CALL_SOCKET: u64 = 41;

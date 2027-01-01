@@ -23,8 +23,9 @@ const NUMBER: u64 = 32; // of the thread, while it reads the input
 const AT_BELL: u64 = 1;
 const LOW: u64 = 0xffffffff;
 
-export const STOPPED: u64 = 0xffffffffffffffef; // a failure: it was cancelled while it waited, and has to end
-export const NO_BELL: u64 = 0xffffffffffffffff;
+// As in waits-task.ty
+const STOPPED: u64 = 0xffffffffffffffef;
+const NO_BELL: u64 = 0xffffffffffffffff;
 
 function field(at: u64): u64 uses memory.raw {
   // They are of this thread.

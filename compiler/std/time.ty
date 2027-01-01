@@ -1,8 +1,6 @@
 // The clock and dates. A moment is how many milliseconds passed since 1970, in UTC.
-import { IDLE } from "std/internal/bytes";
-import { eventHere, isInside, seenHere } from "std/internal/stop";
 import { pause, steady, today } from "std/internal/system";
-import { waitWhile } from "std/internal/thread";
+import { isInside, restHere } from "std/internal/waits";
 
 const DAY: i64 = 86_400_000;
 const DAYS_BEFORE: i64 = 719_468; // from March 1st of the year 0 to 1970
@@ -27,29 +25,6 @@ export function sleep(ms: u32): void uses time.sleep {
   } else {
     pause(ms);
   }
-}
-
-// The same for a thread that can be told to stop: who cancels changes the number at eventHere.
-function restHere(end: u64): void {
-  const event = eventHere();
-  let isLoose = #isLoose();
-  while (true) {
-    const now = steady();
-    if (now >= end) {
-      break;
-    }
-    const isLong = isLoose && end - now > IDLE * 1_000_000;
-    const seen = seenHere();
-    if (#publish(event)) {
-      break;
-    }
-    waitWhile(event, seen, isLong ? IDLE * 1_000_000 : end - now);
-    if (isLong) {
-      isLoose = false;
-      #settle();
-    }
-  }
-  #publish(0);
 }
 
 // The moment as in 2026-12-24T09:30:00.000Z. A year that does not have four digits has a sign and

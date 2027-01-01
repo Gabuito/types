@@ -1,7 +1,7 @@
 // How a thread that waits in the system learns that what it runs was cancelled, on Linux. stop-windows.ty has the same
 // functions. Each thread says where it waits in its own fields, which #here gives, and who cancels looks there: see publish
 // in runtime/thread.inc. A thread that runs no task, nor the body of a scope, has nothing of this.
-import { addressOf, failed, NOTHING, zeros } from "std/internal/bytes";
+import { addressOf, zeros } from "std/internal/bytes";
 
 const CALL_READ: u64 = 0;
 const CALL_WRITE: u64 = 1;
@@ -13,8 +13,9 @@ const CONTEXT: u64 = 24;
 const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
 const AT_BELL: u64 = 1;
 
-export const STOPPED: u64 = 0xffffffffffffffef; // a failure: it was cancelled while it waited, and has to end
-export const NO_BELL: u64 = 0xffffffffffffffff; // the system does not look at it
+// As in waits-task.ty
+const STOPPED: u64 = 0xffffffffffffffef;
+const NO_BELL: u64 = 0xffffffffffffffff; // the system does not look at it
 
 function field(at: u64): u64 uses memory.raw {
   // They are of this thread.

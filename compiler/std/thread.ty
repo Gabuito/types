@@ -56,7 +56,7 @@ function awaken(here: u64): void {
   if (at === AT_BELL) {
     ring(here);
   } else if (at === AT_INPUT) {
-    for (let i: u64 = 0; i < 100 && #count(here + AT, 0) === AT_INPUT && interrupt(here); i++) {
+    for (let i: u64 = 0; i < 1000 && #count(here + AT, 0) === AT_INPUT && interrupt(here); i++) {
       const nothing = #here() + AT; // nobody wakes this one: it only lets some time pass
       waitWhile(nothing, 0, 1_000_000);
     }
@@ -433,6 +433,7 @@ export function #newChannel<T>(capacity: usize, kind: u64): Channel<T> {
 const DONE: u64 = 0;
 const CLOSED: u64 = 1;
 const LATE: u64 = 2;
+const STOPPED: u64 = 3; // who called was cancelled, and its next #waits() ends it
 
 // Who has the lock waits for a change in the number at place + event. False if the time passed. Start is when it began to
 // wait, or 0 before that: who does not wait does not look at the clock.
@@ -465,9 +466,9 @@ function pushPack(place: u64, pack: u64, time: u64): u64 {
   let isLoose: boolean = false;
   let result = DONE;
   put(pack + PACK_KIND, word(place + C_KIND));
-  let isStopped: boolean = false;
+  let isStopped = #publish(0);
   lock(place);
-  while (word(place + C_CLOSED) === 0 && word(place + C_LENGTH) >= word(place + C_CAPACITY)) {
+  while (!isStopped && word(place + C_CLOSED) === 0 && word(place + C_LENGTH) >= word(place + C_CAPACITY)) {
     if (!restUntil(place, C_TAKEN, C_SENDERS, ref start, time, ref isLoose)) {
       result = LATE;
       break;
@@ -477,11 +478,11 @@ function pushPack(place: u64, pack: u64, time: u64): u64 {
       if (word(place + C_LENGTH) < word(place + C_CAPACITY)) {
         tellOne(place, C_TAKEN, C_SENDERS);
       }
-      result = LATE;
-      break;
     }
   }
-  if (word(place + C_CLOSED) !== 0) {
+  if (isStopped) {
+    result = STOPPED;
+  } else if (word(place + C_CLOSED) !== 0) {
     result = CLOSED;
   }
   if (result === DONE) {
@@ -495,9 +496,6 @@ function pushPack(place: u64, pack: u64, time: u64): u64 {
   #drop(place - PACK_VALUE);
   if (result !== DONE) {
     #drop(pack);
-  }
-  if (isStopped) {
-    #end();
   }
   return result;
 }
@@ -561,19 +559,24 @@ function placeOf<T>(channel: Channel<T>): u64 {
 
 // channel.send(value)
 export function #send<T>(channel: Channel<T>, value: T): void throws ChannelClosed {
-  #waits();
-  const held: #Held<T> = { value };
-  if (pushPack(placeOf(channel), #seal(held), NOTHING) === CLOSED) {
+  const held: #Held<T> = { value }; // the pack frees a value with an owner, so nothing ends this before it is there
+  const result = pushPack(placeOf(channel), #seal(held), NOTHING);
+  if (result === STOPPED) {
+    #waits();
+  }
+  if (result === CLOSED) {
     throw new ChannelClosed();
   }
 }
 
 // channel.send(value, { timeout })
 export function #sendWithin<T>(channel: Channel<T>, value: T, timeout: u32): void throws ChannelClosed | TimedOut {
-  #waits();
   const time = patience(timeout);
   const held: #Held<T> = { value };
   const result = pushPack(placeOf(channel), #seal(held), time);
+  if (result === STOPPED) {
+    #waits();
+  }
   if (result === CLOSED) {
     throw new ChannelClosed();
   }
@@ -1213,7 +1216,9 @@ function resultOf<T extends Nullable>(task: u64): #Held<T> {
 
 // Who waits for a task that gives no result ends too: what it is in was cancelled.
 function lost(): void {
-  #waits();
+  if (#publish(0)) {
+    #end();
+  }
   #misuse(8);
 }
 

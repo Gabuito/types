@@ -1,6 +1,6 @@
 # Resumo do Types-5
 
-Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela onde os dois diferirem. **No compilador estão a parte da memória** (`std/memory`, a devolução ao sistema e o limite do contêiner) **e, de `std/thread`, as tarefas com função comum, `Shared`, `region`, `Atomic`, `Mutex` e `Channel`.** Ainda não: `async`, cancelamento (por isso, um erro em uma tarefa ainda não acorda outra que espera em um canal: feche o canal também no `catch`) e o servidor com várias threads.
+Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela onde os dois diferirem. **No compilador estão a parte da memória** (`std/memory`, a devolução ao sistema e o limite do contêiner) **e, de `std/thread`, as tarefas com função comum, `Shared`, `region`, `Atomic`, `Mutex`, `Channel` e o cancelamento.** Ainda não: `async`, `containDefects` e o servidor com várias threads.
 
 - **Áreas de memória:** cada thread tem a sua, cada `Mutex` também, e uma área congelada não muda mais. Um objeto nunca é alcançado por duas threads que possam alterá-lo. O que passa de uma área para outra é número, `struct`, texto (copiado), valor compartilhado, `own` (muda de dono) ou `copy x`, sempre escrito.
 - **Valores compartilhados**, em `std/thread`:

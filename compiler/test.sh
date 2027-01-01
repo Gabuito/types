@@ -71,6 +71,7 @@ start 5-montagens mounts.ts
 start 5-memoria memory.ts
 start 5-tarefas threads.ts
 start 5-tarefas-coleta threads.ts --cases --collect
+start 5-esperas waiting.ts
 start 5-travas locks.ts --seed "$seed"
 start 5-opcoes scope.ts
 start 5-testes tests.ts

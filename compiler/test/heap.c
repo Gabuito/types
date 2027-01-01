@@ -28,11 +28,12 @@ enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
 // heap.ts lê de layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT e JOB_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD, D_HELD = CONST_SIZE + HELD_FIELD };
 enum { NEW_OBJECT = 1, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = MANAGED_CODE + 2 };
-enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8, HP_READY = 40 / 8, HP_GONE = 152 / 8 };
+enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8, HP_READY = 40 / 8, HP_GONE = 152 / 8, HP_STACKED = 104 / 8, HP_MARKEND = 240 / 8 };
 
 static unsigned char *text, *entries;
 static u64 rounds = 1000000;
 static volatile int finished[THREADS];
+static volatile u64 tables[THREADS]; // no Windows, a pilha de marcação e a página da tabela de blocos, que lá também contam
 static volatile u64 blocks[THREADS], returned[THREADS]; // o que cada área tem do sistema no fim, e quantas vezes devolveu
 static u64 expected[THREADS][SLOTS]; // o que cada lugar precisa conter, fora da área gerenciada
 
@@ -183,6 +184,9 @@ static void work(int id, u64 stackEnd) {
   if (heapOfThread != (u64)heap) fail("a área não está na variável da thread");
 #endif
   blocks[id] = heap[HP_READY] - heap[HP_GONE];
+#ifdef _WIN32
+  tables[id] = heap[HP_MARKEND] - heap[HP_STACKED] + 4096;
+#endif
   __atomic_store_n(&finished[id], 1, __ATOMIC_SEQ_CST);
 }
 
@@ -191,7 +195,7 @@ static void work(int id, u64 stackEnd) {
 static void checkHeld(unsigned char *region) {
   u64 total = 0;
   for (int i = 0; i < THREADS; i++) {
-    total += blocks[i] << 16;
+    total += (blocks[i] << 16) + tables[i];
     if (rounds > 100000 && !returned[i]) fail("nenhum bloco voltou para o sistema");
   }
   if (*(u64 *)(region + D_HELD) != total) fail("a conta da memória não é a soma das áreas");

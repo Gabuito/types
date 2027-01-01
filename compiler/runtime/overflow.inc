@@ -67,16 +67,17 @@ watch_stack:
         xor     esi, esi
         mov     eax, 131                ; sigaltstack
         syscall
+        lea     rax, [on_fault]
         call    .handler
         add     rsp, 32
         pop     rdi
         pop     rsi
         ret
-.handler:
+.handler:                               ; rax = who gets it from here on, or 0 = the system, which ends the process
         sub     rsp, 40
-        lea     rax, [on_fault]
         mov     [rsp], rax              ; struct sigaction
-        mov     eax, 0x8c000004         ; SA_SIGINFO, SA_RESTORER, SA_ONSTACK and SA_RESETHAND
+        mov     eax, 0x0c000004         ; SA_SIGINFO, SA_RESTORER and SA_ONSTACK. Not SA_RESETHAND: the stack of
+                                        ; another thread can end before this one puts the handler back
         mov     [rsp+8], rax
         lea     rax, [.restore]
         mov     [rsp+16], rax
@@ -94,8 +95,8 @@ watch_stack:
         syscall
 
 ; What the system calls: rsi = the signal, rdx = the registers. An address with nothing next to
-; rsp is the end of the stack. Anything else is not a defect of the program: it returns, the same
-; happens again, and this time the signal ends the process. One that came from a process does not
+; rsp is the end of the stack. Anything else is not a defect of the program: it gives the signal back to the
+; system and returns, the same happens again, and this time it ends the process. One that came from a process does not
 ; happen again by itself, so it is sent again.
 on_fault:
         cmp     dword [rsi+8], 0        ; SI_USER, SI_QUEUE, SI_TKILL
@@ -113,10 +114,18 @@ on_fault:
         mov     rdx, rcx
         mov     rcx, [r9+152]
         cmp     byte [D(D_THREADED)], 0
-        je      overflowed
+        je      .alone
         SHARED  43                      ; fault_there
-.r:     ret
-.sent:  mov     eax, 39                 ; getpid
+        test    eax, eax
+        jnz     .go
+.r:     xor     eax, eax
+        call    watch_stack.handler
+.go:    ret
+.alone: call    overflowed
+        jmp     .r
+.sent:  xor     eax, eax
+        call    watch_stack.handler
+        mov     eax, 39                 ; getpid
         syscall
         mov     edi, eax
         mov     eax, 186                ; gettid

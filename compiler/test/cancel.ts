@@ -248,9 +248,9 @@ function run(file: string, given: string[], before: string[] = []): Promise<{ ex
     let [out, err] = ["", ""];
     child.stdout.on("data", (text) => (out += text));
     child.stderr.on("data", (text) => (err += text));
-    child.on("close", (exit) => {
+    child.on("close", (exit, signal) => {
       child.stdin.destroy();
-      done({ exit, out: out.replaceAll("\r", "").trim(), err: err.replaceAll("\r", "").trim() });
+      done({ exit, out: out.replaceAll("\r", "").trim(), err: `${err.replaceAll("\r", "").trim()}${signal === null ? "" : `\nended by ${signal}`}` });
     });
   });
 }

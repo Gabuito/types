@@ -1,0 +1,37 @@
+// The stacks of several tasks end at the same moment: each one ends only its own task.
+import { Atomic, scope, Shared, ThreadFailed } from "std/thread";
+
+const TASKS: u32 = 4;
+const ROUNDS: u32 = 300;
+
+function deep(n: u64): u64 {
+  return deep(n + 1) + n;
+}
+
+function round(): void throws ThreadFailed uses thread.start {
+  const ready = new Atomic<u32>(0);
+  try scope({ containDefects: true, stackSize: 131_072 }, (ref tasks) => {
+    for (let i: u32 = 0; i < TASKS; i++) {
+      try tasks.spawn(() => {
+        ready.update((n) => n + 1);
+        while (ready.read() < TASKS) {}
+        deep(0);
+      });
+    }
+  });
+}
+
+export function main(): void uses io.out, thread.start {
+  try {
+    for (let i: u32 = 0; i < ROUNDS; i++) {
+      try round();
+    }
+    print("all ended");
+  } catch (e) {
+    switch (e.kind) {
+      case "ThreadFailed":
+        print("no thread");
+        break;
+    }
+  }
+}

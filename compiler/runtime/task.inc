@@ -339,10 +339,6 @@ fault_there:
         push    r14
         push    r15
         push    r9
-%if WINDOWS == 0
-        call    watch_stack.handler     ; it can happen in another thread before this one ends the process
-        mov     r9, [rsp]
-%endif
         mov     rax, [r9+CX_IP]
         mov     rdx, [r9+CX_SP]
         mov     rcx, [r9+CX_CX]
@@ -352,7 +348,7 @@ fault_there:
         xor     eax, eax
         mov     [r10+TH_RECOVER], rax
         cmp     [r10+TH_FAILED], rax
-        je      .lost
+        je      .r
         lea     rax, [end_here]
         mov     [r9+CX_IP], rax
         mov     rax, [r10+TH_MARK]
@@ -375,23 +371,6 @@ fault_there:
 .tell:  THREAD  r10
         mov     [r10+TH_RECOVER], rsp   ; stay comes back with it
         jmp     overflowed
-.lost:
-%if WINDOWS == 0
-        sub     rsp, 40                 ; the handler is there again: take it away, for the signal to end the process
-        mov     [rsp], rax              ; SIG_DFL
-        mov     [rsp+8], rax
-        mov     [rsp+16], rax
-        mov     [rsp+24], rax
-        mov     edi, 11
-        mov     rsi, rsp
-        xor     edx, edx
-        mov     r10d, 8
-        mov     eax, 13                 ; rt_sigaction
-        syscall
-        add     rsp, 40
-        xor     eax, eax
-%endif
-        jmp     .r
 
 ; stack_room: if the stack is about to end, it ends here, and not in the middle of what changes an area, or of what has one
 ; of the locks of std. Only what runs in a task calls it: out of it, a defect ends the process, and nobody sees the rest.

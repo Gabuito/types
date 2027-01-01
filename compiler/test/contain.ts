@@ -101,6 +101,12 @@ for (const { file, debug } of build("ended").slice(0, 1)) jobs.push(["ended", as
   expect("memory of ended scopes", [ended.exit, grown.length, grown.every((bytes) => bytes < 2 * 1024 * 1024)], [0, 2, true], ended.out + ended.err.slice(-500));
 }]);
 
+// The stacks of several tasks end at the same moment, in together.ty: none of them ends the process.
+for (const { file, debug } of build("together")) jobs.push(["together", async () => {
+  const ended = await start([file], false).ended;
+  expect(`together ${debug}`, [ended.exit, ended.out, ended.err.split("defect D0007 ").length - 1, clean(debug, ended.err)], [0, "all ended\n", 1200, true], ended.err.slice(-500));
+}]);
+
 // ---------------------------------------------------------------- answers
 const over = (port: number) => new Promise<boolean>((done) => {
   const socket = connect(port, "127.0.0.1", () => { socket.destroy(); done(false); }).on("error", () => done(true));

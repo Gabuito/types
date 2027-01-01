@@ -90,6 +90,7 @@ field D_READER,    0x9f8, 8            ; and of the one that is reading the inpu
 field D_COMMON,    0xa00, 16*8         ; blocks that threads freed, for any of them: one list per size class
 field D_PLACE,     0xa80, 8            ; Windows: how many areas got a place after the first one
 field D_DRAWING,   0xa88, 8            ; 1 = some thread is drawing D_SECRET
+field D_AREAS,     0xa90, 8            ; how many heaps there are, besides the first one and those that are frozen
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported

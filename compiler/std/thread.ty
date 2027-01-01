@@ -378,8 +378,13 @@ const DONE: u64 = 0;
 const CLOSED: u64 = 1;
 const LATE: u64 = 2;
 
-// Who has the lock waits for a change in the number at place + event. False if the time passed.
-function restUntil(place: u64, event: u64, waiting: u64, start: u64, time: u64, ref isLoose: boolean): boolean {
+// Who has the lock waits for a change in the number at place + event. False if the time passed. Start is when it began to
+// wait, or 0 before that: who does not wait does not look at the clock.
+function restUntil(place: u64, event: u64, waiting: u64, ref start: u64, time: u64, ref isLoose: boolean): boolean {
+  if (start === 0) {
+    start = steady();
+    isLoose = #isLoose();
+  }
   const spent = time === NOTHING ? 0 : steady() - start;
   if (spent > time) {
     return false;
@@ -400,13 +405,13 @@ function tellOne(place: u64, event: u64, waiting: u64): void {
 
 // The pack is of the channel from here on, or goes away.
 function pushPack(place: u64, pack: u64, time: u64): u64 {
-  const start = steady();
-  let isLoose = #isLoose();
+  let start: u64 = 0;
+  let isLoose: boolean = false;
   let result = DONE;
   put(pack + PACK_KIND, word(place + C_KIND));
   lock(place);
   while (word(place + C_CLOSED) === 0 && word(place + C_LENGTH) >= word(place + C_CAPACITY)) {
-    if (!restUntil(place, C_TAKEN, C_SENDERS, start, time, ref isLoose)) {
+    if (!restUntil(place, C_TAKEN, C_SENDERS, ref start, time, ref isLoose)) {
       result = LATE;
       break;
     }
@@ -431,8 +436,8 @@ function pushPack(place: u64, pack: u64, time: u64): u64 {
 
 // Returns a pack, which is of who called, or CLOSED or LATE.
 function takePack(place: u64, time: u64): u64 {
-  const start = steady();
-  let isLoose = #isLoose();
+  let start: u64 = 0;
+  let isLoose: boolean = false;
   let pack: u64 = 0;
   lock(place);
   while (true) {
@@ -452,7 +457,7 @@ function takePack(place: u64, time: u64): u64 {
       pack = CLOSED;
       break;
     }
-    if (!restUntil(place, C_SENT, C_RECEIVERS, start, time, ref isLoose)) {
+    if (!restUntil(place, C_SENT, C_RECEIVERS, ref start, time, ref isLoose)) {
       pack = LATE;
       break;
     }

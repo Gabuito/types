@@ -1198,6 +1198,7 @@ heap_close:
         pop     rdi
         pop     rsi
 .record:                                ; only what describes it
+        lock dec qword [D(D_AREAS)]
 %if WINDOWS
         mov     rdx, [rbx+HP_READY]
         add     rdx, 4095

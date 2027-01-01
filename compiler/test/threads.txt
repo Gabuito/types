@@ -1269,3 +1269,12 @@ try scope((ref tasks) => {
 });
 ---
 1 4
+=== ok thousands of Mutexes, each with an area of its own
+***
+const all: Mutex<u32[]>[] = [];
+for (let i: u32 = 0; i < 5000; i++) { all.push(new Mutex<u32[]>([i])); }
+let sum: u64 = 0;
+for (const one of all) { sum += one.lock((ref a) => { a.push(1); return u64(a[0] + a[1]); }); }
+print(sum);
+---
+12502500

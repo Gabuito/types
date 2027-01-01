@@ -36,13 +36,17 @@
 %define GROW_BLOCKS  16                 ; made usable at a time. Windows: each is a piece of its own
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
-%define OTHER_BITS   35                 ; 32 GB for each heap after the first one
+%define OTHER_BITS   35                 ; 32 GB for each heap after the first one,
+%define LATE_BITS    30                 ; and 1 GB while there are so many, as when a program has a `Mutex` in each object:
+%define MANY_AREAS   512                ; with 32 GB for all, there would be no addresses after 4,000
 ; Windows: the first heap, at 16 TB; the others, every 256 GB after it. A heap grows where it is, so nobody else may be
 ; there. In each process, Windows draws a place below 1 TB for the stacks and another, from 1 to 3 TB, for memory without
 ; a chosen address, and goes up from them. Executables and libraries are near 127 TB.
 %define HEAP_PLACE   0x100000000000
 %define HEAP_PLACES  256
 %define OTHER_PLACES 1024
+%define LATE_PLACE   (HEAP_PLACE + (HEAP_PLACES << MAX_BITS)) ; from 80 to 96 TB, those of LATE_BITS
+%define LATE_PLACES  16384
 %define MARK_STEP    0x10000            ; Windows: how much of the mark stack becomes usable at a time
 
 ; states of a block, one byte each in the table
@@ -157,7 +161,14 @@ heap_open:
         push    r13
         mov     r12d, edx
         mov     [rbx+HP_STACK], rax
-        mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
+        cmp     edx, OTHER_BITS
+        jne     .bits
+        mov     eax, 1
+        lock xadd [D(D_AREAS)], rax
+        cmp     rax, MANY_AREAS
+        jb      .bits
+        mov     r12d, LATE_BITS
+.bits:  mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
         mov     qword [rbx+HP_MARKS], B_MAPS
         mov     qword [rbx+HP_USED], B_MAPS + MAP_SIZE
         mov     rax, 0x7fffffffffffffff
@@ -176,10 +187,18 @@ heap_open:
         add     rax, MARK_STEP
         mov     [rbx+HP_MARKEND], rax
         mov     r13, HEAP_PLACE
-        cmp     r12d, OTHER_BITS
-        jne     .place
+        cmp     r12d, MAX_BITS
+        je      .place
         mov     eax, 1                  ; the places come after those that the first one can try
         lock xadd [D(D_PLACE)], rax
+        cmp     r12d, LATE_BITS
+        jne     .other
+        and     eax, LATE_PLACES-1
+        shl     rax, LATE_BITS
+        mov     rcx, LATE_PLACE
+        lea     r13, [rax+rcx]
+        jmp     .place
+.other:
         and     eax, OTHER_PLACES-1
         shl     rax, OTHER_BITS
         mov     rcx, HEAP_PLACE + (4 << MAX_BITS)
@@ -193,8 +212,11 @@ heap_open:
         mov     eax, 1
         shl     rax, cl
         add     r13, rax
-        mov     rax, HEAP_PLACE + (HEAP_PLACES << MAX_BITS)
-        cmp     r13, rax
+        mov     rax, LATE_PLACE
+        cmp     r12d, LATE_BITS
+        jne     .end
+        mov     rax, LATE_PLACE + (LATE_PLACES << LATE_BITS)
+.end:   cmp     r13, rax
         jb      .place
         xor     eax, eax
         jmp     .r

@@ -53,6 +53,7 @@
         INNER_ENTRY stay
         INNER_ENTRY fault_there
         INNER_ENTRY stack_room
+        INNER_ENTRY relieve
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -253,6 +254,17 @@ stay:
         jne     .r
 .can:   call    is_contained
         jz      .r
+        cmp     ebx, EXIT_DEFECT
+        jne     .here
+.up:    cmp     qword [rcx+16], 2       ; this contains only lack of memory
+        jne     .here
+        mov     rcx, [rcx+8]
+        test    rcx, rcx
+        jz      .r
+        cmp     qword [rcx+16], 0
+        je      .r
+        jmp     .up
+.here:
         xor     eax, eax
         mov     [r10+TH_DETAIL], rax
         mov     [r10+TH_RETURN], rax
@@ -261,6 +273,41 @@ stay:
         je      end_here
         mov     rsp, [r10+TH_RECOVER]   ; the system has to know that the signal or the exception was handled
 .r:     ret
+
+; relieve: rcx = the context that runs here, rax = bytes that there are none of. Calls what it has for that, which asks for
+; no memory. The carry is set if it can be tried again.
+relieve:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        push    qword [CALLER]
+        and     rsp, -16
+        THREAD  r10
+        mov     rbx, [r10+TH_CONTEXT]
+        mov     [rbx+32], rax
+        mov     r10, [rbx+24]
+        lea     rcx, [blob]
+        add     rcx, [r10]
+        call    rcx
+        mov     rcx, [rbp-64]
+        mov     [CALLER], rcx
+        neg     al                      ; 1 sets the carry
+        lea     rsp, [rbp-56]
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
 
 ; fault_there: the stack of a thread of the program ended. R9 = its registers, as the system gives them. Returns eax = 0 if
 ; the process has to end with what the system does, or changes them for the thread to go on in end_here.

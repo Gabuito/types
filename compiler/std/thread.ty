@@ -755,7 +755,7 @@ function serveTasks(record: u64): void {
       if (word(task + T_CONTEXT) === 0) {
         put(task + T_HERE, #here());
         unlock(group);
-        enterContext(task + T_CONTEXT, word(task + T_CONTEXT + 16) !== 0);
+        enterContext(task + T_CONTEXT, word(task + T_CONTEXT + 16));
         runTask(task);
         leaveContext(task + T_CONTEXT);
       } else {
@@ -932,7 +932,7 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
   const tasks: Tasks = { #group: group };
   const run: () => #Held<R> throws E uses F = () => ({ value: try body(ref tasks) });
   put(group + G_OWNER, #here());
-  enterContext(group + G_CONTEXT, false);
+  enterContext(group + G_CONTEXT, 0);
   const failed = #tryRun(run);
   const held: #Held<R> = #result();
   const mine = #fields();

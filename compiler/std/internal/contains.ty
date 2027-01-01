@@ -1,10 +1,14 @@
 // What runs inside something that can end before it: a task, the body of a scope, or an answer of a server. Each of them
 // has a context of three words, at an address that #take gave: if it was cancelled, the one around it, in the same thread,
-// or 0, and if a defect in it ends only it. The thread has the address of the last one: see runtime/thread.inc.
+// or 0, and if a defect in it ends only it: CONTAINS, or RELIEVED if only lack of memory does, without a message, and after
+// calling what is in RELIEF, which is the fourth word. The fifth is for that. The thread has the address of the last one: see runtime/thread.inc.
 import { guardStack } from "std/internal/stop";
 import { letHeldGo } from "std/internal/waits";
 
-export const CONTEXT_SIZE: u64 = 24;
+export const CONTEXT_SIZE: u64 = 40;
+export const CONTAINS: u64 = 1;
+export const RELIEVED: u64 = 2;
+export const RELIEF: u64 = 24; // the address of a function that returns true if the runtime can try again
 // What #tryRun returns when #end stopped what it called: nothing of it is left, and no catch ran.
 export const ENDED: u64 = 0xffffffff;
 export const WAS_DEFECT: u64 = 101; // what recover returns
@@ -28,10 +32,10 @@ export function put(address: u64, value: u64): void uses memory.raw {
   }
 }
 
-export function enterContext(context: u64, contains: boolean): void {
+export function enterContext(context: u64, contains: u64): void {
   const around = #here() + CONTEXT;
   put(context + 8, word(around));
-  put(context + 16, contains || isContained() ? 1 : 0);
+  put(context + 16, contains !== 0 ? contains : isContained() ? CONTAINS : 0);
   put(around, context);
 }
 

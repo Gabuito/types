@@ -470,7 +470,6 @@ function pushPack(place: u64, pack: u64, time: u64): u64 {
   let start: u64 = 0;
   let isLoose: boolean = false;
   let result = DONE;
-  put(pack + PACK_KIND, word(place + C_KIND));
   let isStopped = #publish(0);
   lock(place);
   while (!isStopped && word(place + C_CLOSED) === 0 && word(place + C_LENGTH) >= word(place + C_CAPACITY)) {
@@ -562,10 +561,24 @@ function placeOf<T>(channel: Channel<T>): u64 {
   return channel.#place;
 }
 
+// A value with an owner is of this thread until the pack, which frees it from there on, is ready: the memory for the pack can
+// be missing.
+function sealOwned<T>(channel: Channel<T>, value: T): u64 {
+  #publish(0); // see #closeChannel
+  const held: #Held<T> = { value };
+  const pack = #seal(held);
+  const kind = word(channel.#place + C_KIND);
+  put(pack + PACK_KIND, kind);
+  if (kind !== 0) {
+    #release(value);
+  }
+  return pack;
+}
+
 // channel.send(value)
 export function #send<T>(channel: Channel<T>, value: T): void throws ChannelClosed {
-  const held: #Held<T> = { value }; // the pack frees a value with an owner, so nothing ends this before it is there
-  const result = pushPack(placeOf(channel), #seal(held), NOTHING);
+  const pack = sealOwned(channel, value);
+  const result = pushPack(placeOf(channel), pack, NOTHING);
   if (result === STOPPED) {
     #waits();
   }
@@ -577,8 +590,8 @@ export function #send<T>(channel: Channel<T>, value: T): void throws ChannelClos
 // channel.send(value, { timeout })
 export function #sendWithin<T>(channel: Channel<T>, value: T, timeout: u32): void throws ChannelClosed | TimedOut {
   const time = patience(timeout);
-  const held: #Held<T> = { value };
-  const result = pushPack(placeOf(channel), #seal(held), time);
+  const pack = sealOwned(channel, value);
+  const result = pushPack(placeOf(channel), pack, time);
   if (result === STOPPED) {
     #waits();
   }
@@ -618,6 +631,7 @@ export function #receiveWithin<T>(channel: Channel<T>, timeout: u32): T throws C
 
 // channel.close()
 export function #closeChannel<T>(channel: Channel<T>): void {
+  #publish(0); // the stack cannot end while this has a lock
   const place = placeOf(channel);
   lock(place);
   put(place + C_CLOSED, 1);
@@ -1124,6 +1138,7 @@ function dropWork(work: u64): void {
 
 // Puts a task in the list, and opens a thread for it if none is free.
 function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
+  #publish(0); // see #closeChannel
   const task = #take(TASK);
   put(task + T_GROUP, group);
   put(task + T_WORK, work);
@@ -1282,6 +1297,7 @@ function waitFor(task: u64, time: u64): boolean {
 
 // task.cancel()
 export function #cancelTask<T extends Nullable>(task: Task<T>): void {
+  #publish(0); // see #closeChannel
   const record = task.#task;
   const group = word(record + T_GROUP);
   lock(group);
@@ -1292,6 +1308,7 @@ export function #cancelTask<T extends Nullable>(task: Task<T>): void {
 
 // tasks.cancel()
 export function #cancelTasks(tasks: Tasks): void {
+  #publish(0); // see #closeChannel
   const group = tasks.#group;
   lock(group);
   for (let task = word(group + G_TASKS); task !== 0; task = word(task + T_NEXT)) {
@@ -1303,16 +1320,15 @@ export function #cancelTasks(tasks: Tasks): void {
 
 // tasks.stats()
 export function #stats(tasks: Tasks): TaskStats {
+  #publish(0); // see #closeChannel
   const group = tasks.#group;
   lock(group);
-  const stats: TaskStats = {
-    threads: u32(word(group + G_THREADS)),
-    running: u32(word(group + G_RUNNING)),
-    waiting: u32(word(group + G_WAITING)),
-    finished: u32(word(group + G_FINISHED)),
-  };
-  unlock(group);
-  return stats;
+  const threads = word(group + G_THREADS);
+  const running = word(group + G_RUNNING);
+  const waiting = word(group + G_WAITING);
+  const finished = word(group + G_FINISHED);
+  unlock(group); // before asking for memory, which can be missing
+  return { threads: u32(threads), running: u32(running), waiting: u32(waiting), finished: u32(finished) };
 }
 
 // ---------------------------------------------------------------- the machine

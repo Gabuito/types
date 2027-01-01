@@ -1361,6 +1361,16 @@ function asked(ref m: Compiler, n: Node, name: u64, list: Node): Node throws Lim
   return call;
 }
 
+// n becomes #given(n).
+function give(ref m: Compiler, ref n: Node): void throws Limit {
+  const inside = blankNode();
+  become(ref m, ref inside, ref n);
+  const call = try made(ref m, inside, E_CALL, insideOf(m, inside.type));
+  call.value = L_GIVEN;
+  call.first = try link(ref m, inside, inside, null);
+  become(ref m, ref n, ref call);
+}
+
 // #release(#given(n)): what #end frees does not have it any more.
 export function givenBy(ref m: Compiler, n: Node): Node throws Limit {
   const call = try made(ref m, n, E_CALL, insideOf(m, n.type));
@@ -1798,7 +1808,7 @@ function checkChannel(
     if (isOwned) {
       try checkArgument(ref m, ref sent, type, name);
       const value = sent.first!;
-      try giveAway(ref m, ref value);
+      try give(ref m, ref value); // #send releases it, once the channel has it
     }
     last = sent.next;
   }

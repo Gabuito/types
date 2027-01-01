@@ -231,7 +231,10 @@ end_here:
 
 ; stop_here: does that if the task or body that runs here, or one around it, was cancelled
 stop_here:
+        sub     rsp, 4096               ; more than publish asks for, which a wait calls deeper and with a lock
+        test    [rsp], eax
         call    stack_room
+        add     rsp, 4096
         THREAD  r10
         call    is_stopped
         jnz     end_here

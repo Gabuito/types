@@ -1,0 +1,152 @@
+// The stack or the memory ends inside what std/thread does: no lock of its own stays held, so the scope ends, and a channel
+// is still good for the others. Arguments: "stack" or "memory", and how many rounds of each kind.
+import { Atomic, Channel, ChannelClosed, Mutex, region, scope, Shared, Tasks, ThreadFailed } from "std/thread";
+
+const KINDS: u32 = 9;
+
+function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): void
+  throws ThreadFailed | ChannelClosed
+  uses thread.start {
+  switch (kind) {
+    case 0:
+      try q.send(n);
+      if (try q.receive() > n) {
+        q.close();
+      }
+      break;
+    case 1:
+      const own = new Channel<string>(2);
+      try own.send(`${n}`);
+      own.close();
+      break;
+    case 2:
+      const t = try tasks.spawn(() => `${n}`);
+      if (t.join() !== `${n}`) {
+        q.close();
+      }
+      break;
+    case 3:
+      if (tasks.stats().running === 1_000_000) {
+        q.close();
+      }
+      break;
+    case 4:
+      const m = new Mutex<u64[]>([n]);
+      m.lock((ref all) => { all.push(n); });
+      break;
+    case 5:
+      if (s.split(3).length > 3) {
+        q.close();
+      }
+      break;
+    case 6:
+      if (region<u64[]>(() => [n, n]).read()[1] !== n) {
+        q.close();
+      }
+      break;
+    case 7:
+      const a = new Atomic<u64>(n);
+      a.update((x) => x + 1);
+      break;
+    default:
+      const u = try tasks.spawn(() => n + 1);
+      u.cancel();
+      break;
+  }
+}
+
+function reach(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): u64
+  throws ThreadFailed | ChannelClosed
+  uses thread.start {
+  try operate(kind, n, q, s, ref tasks);
+  return try reach(kind, n + 1, q, s, ref tasks) + n;
+}
+
+// The frame has another size, so the stack ends at another place
+function wide(left: u64, kind: u32, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): u64
+  throws ThreadFailed | ChannelClosed
+  uses thread.start {
+  const a = left * 3;
+  return (left === 0 ? try reach(kind, 0, q, s, ref tasks) : try wide(left - 1, kind, q, s, ref tasks)) + a;
+}
+
+function takeAll(held: Channel<own u8[]>): void {
+  let size: usize = 1_000_000;
+  while (size > 100) {
+    try {
+      const one = try alloc<u8>(size);
+      try held.send(one);
+    } catch (e) {
+      switch (e.kind) {
+        case "OutOfMemory":
+          size /= 2;
+          break;
+        case "ChannelClosed":
+          break;
+      }
+    }
+  }
+}
+
+export function main(): void uses io.out, os.args, thread.start {
+  const given = args();
+  const isMemory = given[0] === "memory";
+  const rounds = parse<u64>(given[1]) ?? 0;
+  let good: u64 = 0;
+  for (let round: u64 = 0; round < rounds * u64(KINDS); round++) {
+    const kind = u32(round % u64(KINDS));
+    const far = round / u64(KINDS);
+    const q = new Channel<u64>(4);
+    const six: u64[] = [1, 2, 3, 4, 5, 6];
+    const s = new Shared<u64[]>(copy six);
+    const held = new Channel<own u8[]>(100_000);
+    const after = new Atomic<u64>(0);
+    try {
+      try scope({ containDefects: true, stackSize: 65_536 }, (ref outer) => {
+        try outer.spawn(() => {
+          try scope({ stackSize: 65_536 }, (ref tasks) => {
+            if (isMemory) {
+              takeAll(held);
+              let first: string[] = [];
+              for (let n: u64 = 0; ; n++) {
+                first.push("x".repeat(usize(n % 300)));
+                try operate(kind, n, q, s, ref tasks);
+              }
+            }
+            try wide(far, kind, q, s, ref tasks);
+          });
+          after.write(1);
+        });
+      });
+    } catch (e) {
+      switch (e.kind) {
+        case "ThreadFailed":
+        case "ChannelClosed":
+          break;
+      }
+    }
+    held.close();
+    try {
+      while (true) {
+        free(try held.receive());
+      }
+    } catch (e) {
+      switch (e.kind) {
+        case "ChannelClosed":
+          break;
+      }
+    }
+    try {
+      try q.send(0);
+      while (try q.receive() !== 0) {}
+      good += 1 - after.read();
+    } catch (e) {
+      switch (e.kind) {
+        case "ChannelClosed":
+          print(`${kind} closed`);
+          break;
+      }
+    }
+  }
+  print(`${good} ended`);
+}

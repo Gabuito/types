@@ -1299,3 +1299,157 @@ print(`${put(all, "b", list)} ${all.lock((ref m) => m.get("a")!.length)}`);
 2
 a
 2 1
+=== ok what lock uses from the Shared that has the Mutex does not keep it
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  app.read().rows.lock((ref m) => { if (!app.read().other.isBroken()) { m.set("x", { name: "y", n: 1 }); } });
+  app.read().other.lock((ref o) => { if (!app.read().rows.isBroken()) { o.push("z"); } });
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 200; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a text of the Shared that stays in its Mutex does not keep it, and is still right
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  app.read().rows.lock((ref m) => { for (const name of app.read().names) { m.set(name, { name, n: 7 }); } });
+  app.read().other.lock((ref o) => { o.push(app.read().names[0]); });
+  collectMemory();
+  const second = app.read().names[1];
+  const back = app.read().rows.lock((ref m) => m.get(second)!.name + `${m.get(app.read().names[0])!.n} ${m.size}`);
+  const other = app.read().other.lock((ref o) => { o.push(o[0]); return `${o.length}${o[1]}`; });
+  if (back !== "b".repeat(60) + "7 2" || other !== "2" + "a".repeat(50)) { print("wrong"); }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 200; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a large region does not keep what it used, in a Channel of that
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<u32[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<u32[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  const large = region((): u32[] => {
+    const all: u32[] = [];
+    for (let i: u32 = 0; i < 300_000; i++) { all.push(i + u32(app.read().names.length)); }
+    return all;
+  });
+  if (large.read()[299_999] !== 300_001) { print("wrong"); }
+  try { try app.read().lists.send(large); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 60; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a large region with a text of the Shared, in a Channel of that
+import { collectMemory, memoryStats } from "std/memory";
+interface Row { readonly name: string; n: u32; }
+interface App { readonly names: string[]; readonly rows: Mutex<Map<string, Row>>; readonly other: Mutex<string[]>; readonly bytes: Channel<own u8[]>; readonly lists: Channel<Shared<string[]>>; }
+function open(): Shared<App> throws OutOfMemory {
+  const app = region((): App => ({
+    names: ["a".repeat(50), "b".repeat(60)], rows: new Mutex<Map<string, Row>>(new Map()), other: new Mutex<string[]>([]),
+    bytes: new Channel<own u8[]>(1), lists: new Channel<Shared<string[]>>(1),
+  }));
+  const some: own u8[] = try alloc<u8>(1000);
+  try { try app.read().bytes.send(some); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+  return app;
+}
+function leftOver(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().ownBytes > 30_000; }
+function once(): void throws OutOfMemory {
+  const app = try open();
+  const large = region((): string[] => {
+    const all: string[] = [];
+    for (let i: u32 = 0; i < 100_000; i++) { all.push(app.read().names[i % 2]); }
+    return all;
+  });
+  if (large.read()[99_999] !== "b".repeat(60)) { print("wrong"); }
+  try { try app.read().lists.send(large); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+}
+***
+#OutOfMemory for (let i: u32 = 0; i < 60; i++) { try once(); }
+print(leftOver());
+---
+false
+=== ok a Mutex that lock uses, itself or another, is freed
+import { collectMemory, memoryStats } from "std/memory";
+function once(): void {
+  const m = new Mutex<u32[]>([1]);
+  const n = new Mutex<u32[]>([1]);
+  m.lock((ref all) => { if (!m.isBroken() && !n.isBroken()) { all.push(2); } });
+  n.lock((ref all) => { if (!m.isBroken()) { all.push(2); } });
+  if (m.lock((ref all) => all.length) + n.lock((ref all) => all.length) !== 4) { print("wrong"); }
+}
+***
+const before = memoryStats().processBytes;
+for (let i: u32 = 0; i < 2000; i++) { once(); }
+collectMemory();
+print(memoryStats().processBytes > before + 20_000_000);
+---
+false
+=== T0514 runProgram in a lock
+function use(all: Mutex<u32[]>, program: own u8[]): void throws RunFailed uses process.run { try all.lock((ref list) => { try §runProgram(program); }); free(program); }
+***
+=== T0514 readInput in a lock
+function use(all: Mutex<u32[]>): void throws OutOfMemory | ReadFailed | InputTooLong uses io.in { try all.lock((ref list) => { const bytes: own u8[] = try alloc<u8>(2); list.push(u32(try §readInput(ref bytes))); free(bytes); }); }
+***
+=== T0514 readInputPart in a function that a lock calls
+function part(): usize throws OutOfMemory | ReadFailed uses io.in { const bytes: own u8[] = try alloc<u8>(2); const size = try readInputPart(ref bytes); free(bytes); return size; }
+function use(all: Mutex<usize[]>): void throws OutOfMemory | ReadFailed uses io.in { try all.lock((ref list) => { list.push(try §part()); }); }
+***
+=== ok who waits in receive ends when the task that failed closes the Channel
+import { sleep } from "std/time";
+class Bad extends Error {}
+function fill(c: Channel<u32>): void throws Bad uses time.sleep { sleep(50); throw new Bad(); }
+function go(c: Channel<u32>): void throws ThreadFailed | Bad uses thread.start, io.out, time.sleep {
+  try scope((ref tasks) => {
+    try tasks.spawn(() => { try { try fill(c); } catch (e) { switch (e.kind) { case "Bad": c.close(); throw e; } } c.close(); });
+    try tasks.spawn(() => {
+      let more: boolean = true;
+      while (more) { try { print(try c.receive()); } catch (e) { switch (e.kind) { case "ChannelClosed": more = false; break; } } }
+    });
+  });
+}
+***
+try { try go(new Channel<u32>(1)); } catch (e) { switch (e.kind) { case "Bad": print("Bad"); break; case "ThreadFailed": break; } }
+---
+Bad

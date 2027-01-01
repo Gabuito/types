@@ -459,7 +459,7 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
 }
 ```
 
-  For data that changes: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`.
+  For data that changes: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. An error in a task wakes nobody in `receive`: `close` in the `catch` too.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.

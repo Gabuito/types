@@ -53,7 +53,7 @@ export interface Shared<T> {
 export function region<T, E extends Error, F extends Effect>(build: () => T throws E uses F): Shared<T> throws E uses F {
   const run: () => #Held<T> throws E uses F = () => ({ value: try build() });
   const pack = #seal(run);
-  const outer = #enter();
+  const outer = #enter(0);
   const inside: () => #Held<T> throws E uses F = #unseal(pack); // what it uses from outside is copied to the new area
   #drop(pack);
   const failed = #tryRun(inside);
@@ -204,6 +204,8 @@ const PACK_KIND: u64 = 8;
 const PACK_NEXT: u64 = 40;
 const CONTROL: u64 = 2; // kinds of a pack: see runtime/thread.inc
 const FREES: u64 = 4;
+const OF_MUTEX: u64 = 0x100; // see heap_open, there
+const AREA_LEADS: u64 = 0x108; // see HP_LEADS, in runtime/heap.inc
 const WEIGHT: u64 = 0x10000; // about what an area takes, for a thread that makes many to collect
 
 // The first word is its lock.
@@ -230,7 +232,7 @@ function shareControl(place: u64): #Result {
 // new Mutex<T>(value), of something managed
 export function #newMutex<T>(value: T): Mutex<T> {
   const held: #Held<T> = { value };
-  const outer = #enter();
+  const outer = #enter(OF_MUTEX);
   const mine: #Held<T> = #cross(held);
   #keep(mine);
   const place = control(MUTEX, WEIGHT);
@@ -289,6 +291,12 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     const made: u64 = failed === 0 ? #result() : #fields();
     #change(outer);
     back = #cross(made); // nobody else touches the area yet
+    if (word(area + AREA_LEADS) !== 0) { // what f used from outside could lead back to this area: it does not stay there
+      #change(area);
+      const nothing: #Result | null = null;
+      put(place + M_VALUE, #keep(nothing));
+      #change(outer);
+    }
   } else if (value !== 0) {
     const run: () => #Held<R> throws E uses F = () => ({ value: try f(value) });
     failed = #tryRun(run);

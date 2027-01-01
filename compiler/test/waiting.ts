@@ -3,10 +3,12 @@
 // Windows, and follows each name that a function mentions, called or not.
 // What can block is a list, here. An operation of the system or of the runtime that is in no list fails too, so a new one
 // has to be looked at. At the end, the test takes each mark away, and adds unknown operations, and has to notice.
+// The functions of the language that std does not have are asked to the compiler, each in a program that calls it in lock.
 // Use: node compiler/test/waiting.ts
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { root } from "./system.ts";
+import { compiler, root, workFolder } from "./system.ts";
 
 const words = (text: string) => new Set(text.trim().split(/\s+/));
 // The names of the system, as the constants of std/internal have them. Files and the output count as short, by the norm.
@@ -221,5 +223,51 @@ for (const system of ["linux", "windows"]) {
     : "\nexport function fresh(): u64 {\n  return #call(#imported(NEW), 0, 0, 0, 0, 0, 0);\n}\n", "in no list");
   changed("std/internal/system", /$/, "\nexport function fresh(): void {\n  #call(35, 0, 0, 0, 0, 0, 0);\n}\n", "says no operation");
 }
-console.log(`${marks} functions of std say #waits(), ${noticed} changes noticed, ${failures} failures`);
+// The functions of the language: those of check.ty, and the words of defs.ty from alloc to the first error.
+const waiting: Record<string, string> = {
+  readInput: "try readInput(ref bytes)", readInputPart: "try readInputPart(ref bytes)", runProgram: "try runProgram(bytes)",
+  readLine: "try readLine()", readAll: "try readAll()",
+};
+const passing: Record<string, string> = {
+  alloc: "free(try alloc<u8>(1))", wrap: "wrap<u8>(u32(300))", free: "free(try alloc<u8>(1))", print: 'print("a")', write: 'write("a")',
+  bitsOf: "bitsOf(1.5)", readArguments: "readArguments(ref bytes)", writeOutput: "try writeOutput(bytes)",
+  writeError: "writeError(bytes)", sendOutput: "try sendOutput(bytes)",
+};
+const words0 = /"(i8 i16 [^"]*)"/.exec(readFileSync(join(root, "compiler/src/defs.ty"), "utf8"))![1]!.split(" ");
+const hosts = [...readFileSync(join(root, "compiler/src/check.ty"), "utf8").matchAll(/hostFunction\(ref m, W_(\w+)/g)]
+  .map((one) => one[1]!.toLowerCase().replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase()));
+const built = new Set([...words0.slice(words0.indexOf("alloc"), words0.indexOf("OutOfMemory")), ...hosts, "readLine", "readAll"]);
+if (hosts.length < 5) fail("the functions of check.ty were not found");
+const work = workFolder("waiting");
+for (const name of built) {
+  const call = waiting[name] ?? passing[name];
+  if (call === undefined) {
+    fail(`${name} is a function of the language in no list of the test`);
+    continue;
+  }
+  const file = join(work, `${name}.ty`);
+  const program = (before: string, after: string) => `import { Mutex } from "std/thread";
+function use(): void throws OutOfMemory | ReadFailed | InputTooLong | RunFailed | WriteFailed uses io.in, io.out, io.err, os.args, process.run {
+  const all = new Mutex<u32[]>([]);
+  ${before}
+    const bytes: own u8[] = try alloc<u8>(2);
+    ${call};
+    free(bytes);
+  ${after}
+}
+export function main(): void { }
+`;
+  const check = (text: string) => {
+    writeFileSync(file, text);
+    const { stdout, stderr } = spawnSync(compiler, ["check", file], { encoding: "utf8" });
+    return stdout + stderr;
+  };
+  const codes = (text: string) => [...text.matchAll(/ (T\d{4}) /g)].map((one) => one[1]!).filter((one) => one !== "T0503").join();
+  const held = check(program("try all.lock((ref list) => {", "});"));
+  const free = check(program("{", "}"));
+  if (codes(free) !== "") fail(`${name}: the program of the test is wrong: ${free}`);
+  if (codes(held) !== (waiting[name] === undefined ? "" : "T0514")) fail(`${name}, in lock: ${held === "" ? "accepted" : held}`);
+}
+rmSync(work, { recursive: true, force: true });
+console.log(`${built.size} functions of the language, ${marks} functions of std say #waits(), ${noticed} changes noticed, ${failures} failures`);
 process.exit(failures > 0 ? 1 : 0);

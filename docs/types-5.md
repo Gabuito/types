@@ -3,7 +3,7 @@
 Types-5 adds to [Types-4](types-4.md) system threads managed by the code, `async` and `await`, values shared between threads without a data race, control of the managed memory, and an HTTP server with several threads. This document sets the rules and only says what changes. What it does not mention stays as in Types-4, [Types-3](types-3.md), [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-5.md](resumo-types-5.md).
-- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), and, of `std/thread`, [`Shared`](#sharedt) with `region`, [`Atomic`](#atomict), [`Mutex`](#mutext), [`Channel`](#channelt) and [tasks](#4-tasks) with a common function. Not yet: `async`, cancellation, `containDefects`, and the server with several threads. So no defect leaves a [broken lock](#a-broken-lock) yet: it still ends the process. Until cancellation is there, a task that already runs when a sibling throws goes on to its end, and `scope` only throws after it. **Not fulfilled yet:** the result of a task is copied twice, once at its end and once in `join`, where [the text](#literals-that-run-elsewhere) promises one copy ([issue 154](https://github.com/Gabuito/types/issues/154)). The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), and, of `std/thread`, [`Shared`](#sharedt) with `region`, [`Atomic`](#atomict), [`Mutex`](#mutext), [`Channel`](#channelt) and [tasks](#4-tasks) with a common function. Not yet: `async`, cancellation, `containDefects`, and the server with several threads. So no defect leaves a [broken lock](#a-broken-lock) yet: it still ends the process. And [an error in a task does not wake the others](#until-there-is-cancellation) yet. Until cancellation is there, a task that already runs when a sibling throws goes on to its end, and `scope` only throws after it. **Not fulfilled yet:** the result of a task is copied twice, once at its end and once in `join`, where [the text](#literals-that-run-elsewhere) promises one copy ([issue 154](https://github.com/Gabuito/types/issues/154)). The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the six documents is refused, never accepted with another meaning.
 - A valid Types-4 program is a valid Types-5 program with the same result, except for what [section 13](#13-compatibility) lists.
 
@@ -181,6 +181,8 @@ const user = await cache.lock((ref all) => copy all.get(key));
 - **A lock that is let go is free for who runs first,** and is never kept for a task that is still stopped. If not, a common call of `lock` could occupy the thread in which that task would have to run.
 - The area of the `Mutex` is collected only when it grows, by who holds it, while the others wait. A collection of a thread does not visit it. So a large cache here costs nothing to the requests that do not touch it, and a `lock` that adds to it can take long: the time is in `memoryStats` of who made it.
 - **Each `Mutex` of a managed `T` costs an area:** about 16 KiB, and some 25 µs to make. On Linux, a process can have about 13,000 of them alive, because the system limits the pieces of memory of a process (`vm.max_map_count`). After that, it ends with `memory exhausted`. For a lock in each of many objects, use one `Mutex` for the `Map` that has them, or a few. A `Mutex` of a text, a `struct`, a `Shared` or an `own` has no area.
+- **The area of each `Mutex` can have up to 32 GB, and up to 1 GB if it was made while 512 areas or more were alive,** because the addresses of a process are limited too. A `Mutex` whose data passes this ends the process with `memory exhausted`, also with memory free. So data of more than 1 GB goes in a `Mutex` made at the start. The area of a thread or of a `region` is never smaller because of this.
+- **What `f` uses from outside does not stay in the area:** nothing that leads to a `Mutex` or a `Channel` is kept there after `f` returns, and a text or readonly data of a `Shared` that `f` left in the value is duplicated. For this, a `lock` whose `f` uses a `Mutex`, a `Channel`, or a `Shared` that leads to one, such as `app.read()` in `app.read().users.lock(...)`, collects the area at the end. That takes from about 8 µs to the time of visiting all the data. To avoid it, read before: `const step = app.read().step;`, and use `step` in `f`.
 - The order in which the waiting threads enter is not defined, but none waits forever while the others let go.
 
 #### Waiting with a lock held
@@ -232,7 +234,7 @@ A queue between threads. `T` is a scalar, `string`, a type of literals, `struct`
 
 ### No circles between shared values
 
-The `T` of a `Mutex` or a `Channel` cannot reach, by its type, another `Mutex` or `Channel`: `T0325`. These values are freed when the last one lets them go, and one that contained itself never would be.
+The `T` of a `Mutex` or a `Channel` cannot reach, by its type, another `Mutex` or `Channel`: `T0325`. These values are freed when the last one lets them go, and one that contained itself never would be. What the type does not show cannot make one either: neither [`lock`](#mutext) nor `region` keeps what its function only used.
 
 ## 4. Tasks
 
@@ -275,6 +277,25 @@ function countAll(files: readonly string[]): u64 throws FileFailed | ThreadFaile
 - The first error of a task cancels the siblings and the body. When all ended, `scope` throws it. The errors that come after the first are not thrown.
 - `scope` throws what the body and the literals of its `spawn`s throw. A function that receives `tasks` says it in the type: `ref tasks: Tasks<NetFailed>`. `Tasks` alone is for tasks that throw nothing. Only a parameter of a function of the program has this form, with the errors written one by one.
 - `join` does not throw the error of the task: the body has already been cancelled. **A task whose error must not bring down the others handles it inside its own literal,** and its result says what happened. The `join` of a task that threw does not return: the body ends there, and no `catch` of it runs. If that body is of a `scope` inside the one of the task, both end there, and the outer one throws the error. So a group that lasts as long as the server is a `scope` whose tasks throw nothing.
+
+#### Until there is cancellation
+
+**An error does not stop the siblings until cancellation is in the compiler.** One that waits in `receive` or `send` of a `Channel` that only the failed task would close or use waits forever, and then `scope` does not end and the error is not shown. The way out today is to close the channel in the `catch` too, before throwing again, or to use `timeout`:
+
+```ts
+try tasks.spawn(() => {
+  try {
+    try fill(rows);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        rows.close(); // if not, who is in rows.receive() would wait forever
+        throw e;
+    }
+  }
+  rows.close();
+});
+```
 
 ### Cancellation
 
@@ -342,7 +363,7 @@ async function loadBoth(a: string, b: string): Promise<string[]> throws NetFaile
 - **In an `async` function, a call that can wait has `await`:** without it, `T0512`. There, and only there, the function stops and another task of the thread goes on. What was read before an `await` can have changed after it.
 - **In a common function, `await` does not exist** (`T0513`), and the same call occupies the thread until it ends. **This is also true for `async` functions of the program:** `const text = try loadBoth(a, b);`, in a common function, waits and gives the value. So a package exports one function, `async`, and it serves both kinds of caller.
 - `await` on a call that cannot wait is `T0513`. The order is `try await f()`.
-- **Who can wait:** an `async` function; a function that calls one that can wait; and in `std`: `sleep`, `run`, `connect`, `listen`, which can look for a name, `accept`, `read`, `write` and `finish` of a `Connection`, `sendRequest`, `openRequest` and the methods of `Exchange`, `serve`, `serveThreads`, `simulate`, `startResponse`, `readBody`, `writer.write`, `scope`, `task.join`, `lock`, `repair`, `send`, `receive`, `readInput`, `readInputPart`, `readAll` and `readLine`. Files and the output count as short. The compiler deduces it, and `types signatures` writes `waits` at the end of the line, with `"waits": true` in `--json`.
+- **Who can wait:** an `async` function; a function that calls one that can wait; and in `std`: `sleep`, `run`, `runProgram`, `connect`, `listen`, which can look for a name, `accept`, `read`, `write` and `finish` of a `Connection`, `sendRequest`, `openRequest` and the methods of `Exchange`, `serve`, `serveThreads`, `simulate`, `startResponse`, `readBody`, `writer.write`, `scope`, `task.join`, `lock`, `repair`, `send`, `receive`, `readInput`, `readInputPart`, `readAll` and `readLine`. Files and the output count as short. The compiler deduces it, and `types signatures` writes `waits` at the end of the line, with `"waits": true` in `--json`.
 - **An `async` function does not call a common function of the program that can wait:** `T0514`, at the call, with the path to the wait. The fix makes that function `async`.
 - **`Promise<T>`** is only the result type of an `async` function and of the type of a function, and `T` can be `void`. In another place it is `T0302`. There is no `then`, `Promise.all` nor a wait that is forgotten. Two things at the same time are two tasks.
 - `main` is not `async`: `T0302`, with the fix that takes `async` and the `await`s out.

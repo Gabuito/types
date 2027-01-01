@@ -457,6 +457,7 @@ export function hostFunctions(ref m: Compiler): void throws Limit {
   try hostFunction(ref m, W_WRITE_ERROR, USES_ERR, TY_VOID, input, 0, 0);
   try hostFunction(ref m, W_RUN_PROGRAM, USES_RUN, TY_VOID, input, 0, 0);
   try hostFunction(ref m, W_SEND_OUTPUT, USES_OUT, TY_VOID, input, 0, 0);
+  m.names[W_RUN_PROGRAM].symbol!.func!.rests = true; // see waits.ty
   try hostError(ref m, W_WRITE_FAILED);
   try hostError(ref m, W_RUN_FAILED);
   try hostError(ref m, W_INPUT_TOO_LONG);
@@ -3522,6 +3523,11 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
       throwsHere(ref m, 1 << error);
     }
     usesHere(ref m, USES_IN);
+    const reader = blankFunc(); // it is not a function of the program: this only says that it waits
+    reader.name = name;
+    reader.library = true;
+    reader.rests = true;
+    try noteNamed(ref m, call, reader, name);
   } else if (name === W_PRINT || name === W_WRITE) {
     usesHere(ref m, USES_OUT);
   }

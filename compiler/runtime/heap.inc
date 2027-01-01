@@ -37,7 +37,8 @@
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
 %define OTHER_BITS   35                 ; 32 GB for each heap after the first one,
-%define LATE_BITS    30                 ; and 1 GB while there are so many, as when a program has a `Mutex` in each object:
+%define LATE_BITS    30                 ; and 1 GB for that of a `Mutex` while there are so many, as when each object has one:
+%define OF_MUTEX     0x100
 %define MANY_AREAS   512                ; with 32 GB for all, there would be no addresses after 4,000
 ; Windows: the first heap, at 16 TB; the others, every 256 GB after it. A heap grows where it is, so nobody else may be
 ; there. In each process, Windows draws a place below 1 TB for the stacks and another, from 1 to 3 TB, for memory without
@@ -91,6 +92,7 @@
 %define HP_MARKEND   240                ; Windows: end of what is usable of the mark stack
 %define HP_FOREIGN   248                ; 1 = something here may refer to memory that is not of this heap
 %define HP_KEPT      0x100              ; an object that stays while the heap does, or 0: what a `Mutex` has
+%define HP_LEADS     0x108              ; 1 = a handle that came here can lead to a `Mutex` or a `Channel`: see area_settle
 %define HP_PTR       0x110              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
@@ -155,18 +157,20 @@ s_exhausted:  db "memory exhausted", 10, 0
         TEXT
 
 ; heap_open: fills in the heap at rbx, all zeros. Rax = end of the stack of its thread, and edx = MAX_BITS for the
-; first one, or OTHER_BITS. Returns rbx, or 0.
+; first one, or OTHER_BITS, with OF_MUTEX if it is for one. Returns rbx, or 0.
 heap_open:
         push    r12
         push    r13
-        mov     r12d, edx
+        movzx   r12d, dl
         mov     [rbx+HP_STACK], rax
-        cmp     edx, OTHER_BITS
+        cmp     r12d, OTHER_BITS
         jne     .bits
         mov     eax, 1
         lock xadd [D(D_AREAS)], rax
         cmp     rax, MANY_AREAS
         jb      .bits
+        test    edx, OF_MUTEX           ; a thread or a `region` never has less because of them
+        jz      .bits
         mov     r12d, LATE_BITS
 .bits:  mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
         mov     qword [rbx+HP_MARKS], B_MAPS

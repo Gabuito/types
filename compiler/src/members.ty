@@ -1956,7 +1956,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_IS_LOOSE, TY_BOOLEAN, 0);
   try managedFunction(ref m, L_SETTLE, TY_VOID, 0);
   try managedFunction(ref m, L_MEMORY, word, word);
-  try managedFunction(ref m, L_ENTER, word, 0);
+  try managedFunction(ref m, L_ENTER, word, word);
   try managedFunction(ref m, L_LEAVE, all, word | word << 8 | all << 16);
   try managedFunction(ref m, L_SEAL, word, all);
   try managedFunction(ref m, L_UNSEAL, all, word);
@@ -1977,7 +1977,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_RESULT, all, 0);
   try managedFunction(ref m, L_CROSS, all, all);
   try managedFunction(ref m, L_CHANGE, word, word);
-  try managedFunction(ref m, L_KEEP, TY_VOID, all);
+  try managedFunction(ref m, L_KEEP, word, all);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

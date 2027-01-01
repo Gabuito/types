@@ -391,7 +391,9 @@ function program(number: number): Program {
     uses["lock"] = (uses["lock"] ?? 0) + 1;
     const kind: Kind = m.kind === "mutex" ? "obj" : m.kind === "cells" ? "text" : "shared";
     const inside: Name = { text: `q${number}`, kind, value: m.value, place, changes: kind !== "obj", gone: false };
-    const begin = () => { inside.place = place; place.names.push(inside); if (kind === "obj") lines.push(`const q${number}: Item | null = same(p${number});`); };
+    // A Mutex used in there makes its area be collected at the end, and has to change nothing.
+    const asks = rnd(3) === 0 ? pick([m, some("mutex", "cells", "cellh")]) ?? m : null;
+    const begin = () => { if (asks) { uses["settle"] = (uses["settle"] ?? 0) + 1; lines.push(`if (${asks.text}.isBroken()) { add(total, 1); }`); } inside.place = place; place.names.push(inside); if (kind === "obj") lines.push(`const q${number}: Item | null = same(p${number});`); };
     const open = `${m.text}.${word}((ref ${kind === "obj" ? "p" : "q"}${number})`;
     if (rnd(4) === 0) { // it throws, and what changed stays
       lines.push(`let s${number}: string | null = null; let h${number}: Shared<Item> | null = null;`, "try {");

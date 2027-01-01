@@ -38,7 +38,7 @@ function casesOf(file: string): Case[] {
     // o que main pode lançar
     const thrown = errors.filter((name) =>
       name === "ThreadFailed" || (name === "OutOfMemory" && all.includes("alloc<")) || (name === "FileFailed" && files) || body.includes(`#${name}`));
-    const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
+    const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
     const marked = `${declared.filter(isImport).join("\n")}
 import { ${used.join(", ")} } from "std/thread";
 ${helpers}

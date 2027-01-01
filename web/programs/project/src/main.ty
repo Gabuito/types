@@ -1,0 +1,17 @@
+import { highest } from "./tides.ty";
+
+export function main(): 0 | 1 uses io.out {
+  try {
+    print(try highest([0.5, 1.25]));
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "NoTides":
+        return 1;
+    }
+  }
+}
+
+test("a program can print", () => {
+  print("tides");
+});

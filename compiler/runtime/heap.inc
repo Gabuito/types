@@ -102,7 +102,9 @@
 %define HP_AVAILABLE (HP_CURRENT + CLASSES*8) ; and other blocks with free slots
 %define HP_FEW       (HP_AVAILABLE + CLASSES*8) ; where HP_RANGES is when they are few: the system takes longer than all the
 %define FEW_RANGES   16                 ; rest of a small collection
-%if HP_SIZE != HP_FEW + FEW_RANGES*24
+%define HP_KNOWN     (HP_FEW + FEW_RANGES*24) ; the last packs that weigh counted here: PK_SERIAL << 12 | HP_CYCLE, at the place of
+%define KNOWN        64                 ; the serial. A power of two
+%if HP_SIZE != HP_KNOWN + KNOWN*8
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
 

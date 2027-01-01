@@ -1366,6 +1366,41 @@ let most: u64 = 0;
 print(`${sum} ${most > 150_000_000}`);
 ---
 3160 false
+=== ok a region made from the one before does not keep it, large or small
+import { collectMemory, memoryStats } from "std/memory";
+interface Whole { readonly data: u64[]; readonly n: u32; }
+interface Version { readonly data: Shared<u64[]>; readonly n: u32; }
+function isLarge(): boolean uses memory.read, memory.collect { collectMemory(); return memoryStats().processBytes > 150_000_000; }
+***
+let now = region((): Whole => ({ data: new Array<u64>(500_000).fill(1), n: 0 }));
+for (let i: u32 = 0; i < 80; i++) {
+  const old = now;
+  now = region((): Whole => ({ data: new Array<u64>(500_000).fill(u64(old.read().n)), n: old.read().n + 1 }));
+}
+print(`${now.read().n} ${now.read().data[9]} ${isLarge()}`);
+let small = region((): Version => ({ data: region(() => new Array<u64>(500_000).fill(1)), n: 0 }));
+for (let i: u32 = 0; i < 2_000; i++) { const old = small; small = region((): Version => ({ data: old.read().data, n: old.read().n + 1 })); }
+print(`${small.read().n} ${small.read().data.read()[9]} ${isLarge()}`);
+---
+80 79 false
+2000 1 false
+=== ok a large Shared that two Mutex use all the time does not collect their data all the time
+import { collectMemory, memoryStats } from "std/memory";
+interface Version { readonly data: Shared<u64[]>; readonly n: u32; }
+function open(n: u32): Shared<Version> { const all: u64[] = new Array<u64>(1_000_000).fill(1); const v: Version = { data: new Shared(copy all), n }; return new Shared(copy v); }
+function rows(): Mutex<string[]> { const all: string[] = []; for (let i: u32 = 0; i < 5_000; i++) { all.push(`row ${i}`); } return new Mutex<string[]>(copy all); }
+***
+const config = open(3);
+const both = [rows(), rows()];
+const before = both.map((m) => m.lock((ref v) => memoryStats().collections));
+for (let i: u32 = 0; i < 200; i++) { for (const m of both) { m.lock((ref v) => { v[i] = `${config.read().n}`; }); } }
+const made = both.map((m, i) => m.lock((ref v) => memoryStats().collections) - before[i]);
+const first = memoryStats().collections;
+const some = new Array<string>(50).fill("").map((x, i) => `text ${i}`);
+const isForced = memoryStats().collections - first > 20; // with TYPES_GC_STRESS
+print(some.length === 50 && (isForced || (made[0] < 5 && made[1] < 5)));
+---
+true
 === ok several threads count and let go of the same Shared, with others in it, at the same time
 import { collectMemory } from "std/memory";
 interface Part { readonly mark: u64; readonly data: Shared<u64[]>; readonly more: Shared<Part> | null; }

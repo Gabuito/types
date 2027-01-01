@@ -29,7 +29,7 @@
 %define PK_START     24                 ; where its objects are: all zeros if it has none
 %define PK_END       32
 %define PK_NEXT      40                 ; while packs are freed, and in the list of a `Mutex` or `Channel`
-%define PK_SEEN      40                 ; of one with handles, the last heap that counted its size, plus its HP_CYCLE: see weigh
+%define PK_SERIAL    40                 ; of one with handles, its number, or 0 until weigh needs it
 %define PK_SIZE      48                 ; bytes of this piece
 %define PK_ROOT      56                 ; the first object
 %define PK_RAW       64                 ; of an area, what goes back to the system
@@ -39,8 +39,9 @@
 %define CT_AREA      (PK_VALUE + 24)    ; and a heap, or 0. The rest is in std/thread.ty
 
 %define WEIGH_MOST   64                 ; handles that weigh follows, at most
-%define HEAVY        0x100000           ; what may stay in the area of a `Mutex` that nobody uses, or if its own data is large,
-%define HEAVY_TIMES  4                  ; 1 << 4 times that: to collect it costs as much as it has
+%define WEIGH_KNOWN  1024               ; a pack with fewer bytes counts every time, and takes no place in HP_KNOWN
+%define HEAVY        0x100000           ; what may stay in the area of a `Mutex` that nobody uses, if that area has less than
+%define LIGHT        0x10000            ; this, and is collected in a few microseconds
 %define IN_PLACE     0x100000           ; an area with more than this is not copied when it is shared
 
 ; What a thread is, for who opened it: see #open
@@ -653,46 +654,55 @@ leads:  cmp     dword [rax+PK_KIND], PACK_CONTROL
         ret
 
 ; weigh: rax = a pack that the heap rbx has a handle of from now on. A handle takes little there, and what it leads to, also
-; through others, can be large. So its bytes count for the next collection of that heap, once for each pack that it did not have
-; just before. For the area of a `Mutex`, which can be left alone for ever with what came last, they also count once after each
-; collection, in HP_OUTSIDE, and bit 1 of HP_LEADS asks #lock to collect it in the end. Follows a limited number of handles,
-; because there can be millions. Several threads can write in PK_SEEN: then something counts twice. Changes rcx, rdx and
-; r8 to r11.
+; through others, can be large. So its bytes count for the next collection of that heap, but not again while HP_KNOWN has it:
+; what is used all the time does not collect all the time. In the small area of a `Mutex`, which can be left alone for ever with
+; what came last, they also count once after each collection, in HP_OUTSIDE. Bit 1 of HP_LEADS asks #lock to collect the area in
+; the end. Follows a limited number of handles, because there can be millions. Changes rcx, rdx and r8 to r11.
 weigh:
         push    rax
         push    rsi
         mov     r10, [rbx+HP_CYCLE]
-        add     r10, rbx
         mov     r9d, WEIGH_MOST
-        mov     r11, [rbx+HP_LIVE]
-        add     r11, [rbx+HP_SINCE]
-        shl     r11, HEAVY_TIMES
-        mov     ecx, HEAVY
-        cmp     r11, rcx
-        cmovb   r11, rcx
         call    .one
-        cmp     [rbx+HP_OUTSIDE], r11
-        jae     .heavy
         mov     rcx, [rbx+HP_SINCE]
         cmp     rcx, [rbx+HP_TRIGGER]
+        jae     .heavy
+        cmp     qword [rbx+HP_OUTSIDE], HEAVY
         jb      .r
+        cmp     qword [rbx+HP_LIVE], LIGHT
+        jae     .r
 .heavy: or      qword [rbx+HP_LEADS], 2
 .r:     pop     rsi
         pop     rax
         ret
 
-.one:   mov     rcx, [rax+PK_SEEN]
-        cmp     rcx, r10
+.one:   mov     r11, [rax+PK_END]
+        sub     r11, [rax+PK_START]
+        cmp     r11, WEIGH_KNOWN
+        jb      .new
+        mov     rcx, [rax+PK_SERIAL]
+        test    rcx, rcx
+        jnz     .numbered
+        mov     ecx, 1
+        lock xadd [D(D_SERIAL)], rcx
+        inc     rcx
+        mov     [rax+PK_SERIAL], rcx    ; if another thread does it too, one of the two counts it twice
+.numbered:
+        mov     edx, ecx
+        and     edx, KNOWN-1
+        lea     r8, [rbx+rdx*8+HP_KNOWN]
+        shl     rcx, 12
+        or      rcx, r10
+        mov     rdx, [r8]
+        cmp     rdx, rcx
         je      .seen
-        mov     [rax+PK_SEEN], r10
-        mov     rdx, [rax+PK_END]
-        sub     rdx, [rax+PK_START]
-        add     [rbx+HP_OUTSIDE], rdx
-        sub     rcx, rbx
-        cmp     rcx, 4096
+        mov     [r8], rcx
+        xor     rdx, rcx
+        cmp     rdx, 4096
         jb      .had
-        add     [rbx+HP_SINCE], rdx
-.had:   push    rsi
+.new:   add     [rbx+HP_SINCE], r11
+.had:   add     [rbx+HP_OUTSIDE], r11
+        push    rsi
         mov     rsi, [rax+PK_HANDLES]
 .next:  test    rsi, rsi
         jz      .end
@@ -1236,10 +1246,10 @@ area_leave:
         mov     rax, [r13+PK_ROOT]
         jmp     .handle
 
-.whole: test    byte [r12+HP_LEADS], 1  ; what it used and did not keep would stay with it, and could lead to who will have it
+.whole: cmp     qword [r12+HP_SHARES], 0
         je      .frozen
-        push    rbx
-        mov     rbx, r12
+        push    rbx                     ; what it used and did not keep would stay with it: the one before, of which this one was
+        mov     rbx, r12                ; made, or who will have it
         call    set_heap
         mov     [rbx+HP_KEPT], rsi
         call    area_clean
@@ -1248,6 +1258,8 @@ area_leave:
         call    set_heap
         popf
         jc      .packed
+        cmp     qword [r12+HP_LIVE], IN_PLACE
+        jb      .packed
 .frozen:
         mov     eax, PK_RAW + 16
         call    take

@@ -1784,8 +1784,8 @@ import { sleep } from "std/time";
 const seen = new Atomic<u32>(0);
 print(isCancelled());
 try scope((ref tasks) => {
-  const t = try tasks.spawn(() => { const n = until(); seen.update((_n) => n); });
-  sleep(5);
+  const t = try tasks.spawn(() => { seen.update((_n) => 1); const n = until(); seen.update((_n) => n); });
+  while (seen.read() === 0) { sleep(1); } // one that did not start yet would never do it
   t.cancel();
   print(isCancelled());
 });

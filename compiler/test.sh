@@ -130,6 +130,7 @@ start 5-posse-estragada own.ts --broken
 wait
 start 5-enganos mistakes.ts
 start 5-correcoes fix.ts
+start 5-marca mark.ts
 start 5-formas forms.ts
 start 5-palavras words.ts
 wait
@@ -154,6 +155,7 @@ start 8-http-wine http.ts --wine --count 3000
 start 8-presas-wine inside.ts --wine --count 3000
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
+start 8-marca-wine mark.ts --wine
 start 8-sozinhas-wine alone.ts --wine
 start 8-custos-wine costs.ts --wine
 start 8-auditoria-wine audit.ts --wine

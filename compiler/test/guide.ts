@@ -149,8 +149,17 @@ for (const [i, title] of titles.entries()) {
     expect(shown.exit === 0 && said(shown) === `${pieces[i]}\n`, `types guide ${args.join(" ")}`, said(shown).slice(0, 200));
   }
 }
+// Basta o começo, se só uma seção o tem, com o que um shell ou uma cópia deixa em volta das palavras.
+for (const [args, title] of [
+  [["Projects"], "Projects and tests"], [["projects", "and"], "Projects and tests"], [['"Projects and tests"'], "Projects and tests"], [['"Projects', "and", 'tests"'], "Projects and tests"],
+  [["Arrays,"], "Arrays, Map and Set"], [["Arrays"], "Arrays, Map and Set"], [["Arrays", "Map", "and", "Set"], "Arrays, Map and Set"], [["'objects, null'"], "Objects, null and unions"], [["`Text`."], "Text"],
+] as const) {
+  const shown = types(["guide", ...args]);
+  expect(shown.exit === 0 && said(shown) === `${pieces[titles.indexOf(title)]}\n`, `types guide ${args.join(" ")}`, said(shown).slice(0, 200));
+}
+expect(said(types(["guide", "'std/fs'"])) === said(types(["guide", "std/fs"])), "types guide 'std/fs', com aspas");
 const row = text.split("\n").find((line) => line.startsWith("| `T0310` "))!;
-for (const args of [["T0310", "possibly_null"], ["POSSIBLY_NULL t0310"], ["possibly_null"]]) {
+for (const args of [["T0310", "possibly_null"], ["POSSIBLY_NULL t0310"], ["possibly_null"], ['"T0310"']]) {
   const shown = said(types(["guide", ...args]));
   expect(shown === `## Frequent refusals\n${row}\n`, `types guide ${args.join(" ")}`, shown);
 }

@@ -729,3 +729,28 @@ export function main(): void uses io.out {
   §print(a);
 }
 --- x
+=== T0102 fix erros separados por vírgula, como os efeitos
+class Low extends Error {}
+class High extends Error {}
+function middle(a: u32): u32 throws Low‹§,¦ |› High {
+  if (a < 2) { throw new Low(); }
+  if (a > 8) { throw new High(); }
+  return a;
+}
+export function main(): void uses io.out {
+  try { print(try middle(5)); print(try middle(9)); } catch (e) { switch (e.kind) { case "Low": print("low"); break; case "High": print("high"); break; } }
+}
+--- 5,high
+=== T0102 review erros separados por vírgula, com um comentário que a correção apagaria
+class Low extends Error {}
+class High extends Error {}
+export function middle(a: u32): u32 throws Low‹§, /* above 8 */¦ |› High uses io.out {
+  print(a);
+  if (a < 2) { throw new Low(); }
+  if (a > 8) { throw new High(); }
+  return a;
+}
+export function main(): void uses io.out {
+  try { print(try middle(5)); } catch (e) { switch (e.kind) { case "Low": print("low"); break; case "High": print("high"); break; } }
+}
+--- 5,5

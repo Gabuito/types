@@ -1434,7 +1434,7 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   if (kind === P_LBRACE) {
     return try parseBlock(ref m);
   }
-  if (m.inLibrary && wordAt(m, m.token) === L_WAITS) { // see waits.ty
+  if ((m.inLibrary || m.internal) && wordAt(m, m.token) === L_WAITS) { // see waits.ty
     const nothing = try newNode(ref m, S_BLOCK);
     advance(ref m);
     try expect(ref m, P_LPAREN);

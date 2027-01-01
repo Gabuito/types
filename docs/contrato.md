@@ -80,7 +80,19 @@ The record refuses a compiler different from the validated one and any path of t
 
 ## Who merges a PR
 
-Each thread merges its own PR when the validation of the last commit is not rejected. These changes need the agreement of the coordinator of the project before:
+Each thread merges its own PR when the validation of the last commit is not rejected.
+
+**A PR that only changes `web/` does not need the validation.** It needs these three, all of them passing on its last commit:
+
+```
+npx tsc --noEmit
+node web/build.ts
+node web/test.ts
+```
+
+Any file outside of `web/`, even a document, asks for the whole validation again.
+
+These changes need the agreement of the coordinator of the project before:
 
 - changing guarantees, scope or goals of the language;
 - removing or loosening a test, an expected result, an item of `tests/required.json` or the comparator.

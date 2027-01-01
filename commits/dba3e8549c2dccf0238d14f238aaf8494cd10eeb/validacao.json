@@ -1,0 +1,39 @@
+{
+  "commit": "dba3e8549c2dccf0238d14f238aaf8494cd10eeb",
+  "tree": "dddf773e0fd8f9d10564971c970cdcd100de81e3",
+  "date": "2027-01-01T01:45:02.742Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "38 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 14394344: 0-errors-14395353: FALHOU 14395353-3229: de 1 para 1\n- 3:40: T0102 syntax_error: found `,`, expected `{`\n+ 3:40: T0102 syntax_error: found `,`, expected `|`: a list of errors is written `throws A | B`\n  barras a mais, seção 12 de Types-3, mensagens: 48\n  catch sem switch, seção 12 de Types-3, mensagens: 8\n  nome declarado depois, seção 12 de Types-3, mensagens: 1\n  ponteiros só na std, no lugar dele T0302: 9\n  ponteiros só na std, seção 12 de Types-4, `raw` com ponteiros: 9\n4000 programas, 1 falhas em relação à 0.6.0: {\"iguais\":3632,\"aceitos\":334,\"com mais de um erro\":1161,\"com uma diferença da lista\":41,\"pares\":768,\"sem par por um ' solto\":0,\"não suportados\":0,\"--fix sem efeito\":3228,\"--fix de tudo\":246,\"--fix de uma parte\":200,\"correções que --fix não aceita\":1,\"correções que passam de um limite\":0,\"escondidos por outro erro\":45,\"depois dos 100 mostrados\":0}, {\"T0101\":184,\"T0102\":3044,\"T0201\":388,\"T0202\":52,\"T0203\":112,\"T0205\":1,\"T0301\":4,\"T0302\":583,\"T0303\":16,\"T0304\":17,\"T0305\":96,"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

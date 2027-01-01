@@ -1,0 +1,34 @@
+// Counts the words of the input. Change the text in "Input" and run it again.
+interface Count {
+  readonly word: string;
+  readonly times: u32;
+}
+
+function countWords(text: string): Count[] {
+  const times = new Map<string, u32>();
+  for (const line of text.split("\n")) {
+    for (const word of line.toLowerCase().split(" ")) {
+      if (word !== "") times.set(word, (times.get(word) ?? 0) + 1);
+    }
+  }
+  const counts: Count[] = [];
+  for (const [word, n] of times) {
+    counts.push({ word, times: n });
+  }
+  counts.sort((a, b) => compare(b.times, a.times));
+  return counts;
+}
+
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    for (const count of countWords(try readAll()).slice(0, 5)) {
+      print(`${count.word.padEnd(8)} ${count.times}`);
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 1;
+    }
+  }
+}

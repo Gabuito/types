@@ -18,7 +18,7 @@ static void multiply(const double *a, const double *b, double *c, size_t n) {
     }
 }
 
-// Mostra os 64 bits do valor, para comparar até o último.
+// Shows the 64 bits of the value, to compare down to the last one.
 static void show(double value) {
   uint64_t bits;
   memcpy(&bits, &value, sizeof bits);

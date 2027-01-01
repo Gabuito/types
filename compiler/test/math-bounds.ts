@@ -1,10 +1,10 @@
-// O erro de verdade de cada passo de compiler/lib/math.ty, medido contra math-reference.ts, e o limite que está escrito
-// nele e provado em compiler/math/. Compila uma cópia do próprio texto de lib/math.ty, que escreve o que cada passo
-// calculou antes de arredondar. Nenhum erro pode passar do limite; mostra a maior razão entre os dois. Depois tira os
-// limites do primeiro passo e do segundo, para ver que sem eles há resultado errado. Leva alguns minutos: roda quando o
-// código ou as tabelas mudam, e não em cada validação.
-// Uso: node compiler/test/math-bounds.ts [--seed N] [--count N] [--only exp] [--slow N]
-//      node compiler/test/math-bounds.ts --file ARQUIVO --only pow: só os casos de uma lista.
+// The true error of each step of compiler/lib/math.ty, measured against math-reference.ts, and the bound that is written
+// in it and proved in compiler/math/. Compiles a copy of the text of lib/math.ty itself, which writes what each step
+// computed before rounding. No error can go past the bound; shows the largest ratio between the two. Then it removes the
+// bounds of the first step and of the second, to see that without them there are wrong results. It takes a few minutes: it
+// runs when the code or the tables change, and not in each validation.
+// Usage: node compiler/test/math-bounds.ts [--seed N] [--count N] [--only exp] [--slow N]
+//      node compiler/test/math-bounds.ts --file FILE --only pow: only the cases of a list.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ const caller = own(program)
   .replace(/Math\.(exp|log|sin|cos|pow)\(a/g, "own_$1Single(a")
   .replace(/Math\.(exp|log|sin|cos|pow)\(x/g, "own_$1(x")
   .replace("Math.exp(part * 100.0 - 50.0)", "part");
-// O que cada passo escreve: A, o primeiro; B, o segundo; C, o último.
+// What each step writes: A, the first; B, the second; C, the last.
 const said = (text: string) => {
   let out = text.replace(/^(function .*\)|\)): ([\w[\]]+) \{$/gm, "$1: $2 uses io.out {");
   const after = (line: string, more: string) => { out = swap(out, line, `${line}\n  ${more}`); };
@@ -58,7 +58,7 @@ const telling = build("said", said(library));
 
 const move = (v: bigint, by: number) => (by >= 0 ? v << BigInt(by) : v >> BigInt(-by));
 const abs = (v: bigint) => (v < 0n ? -v : v);
-// um f64 em unidades de 2^-q
+// an f64 in units of 2^-q
 const inUnits = (bits: bigint, q: number): bigint => {
   const e = Number(bits >> 52n & 0x7ffn), m = bits & 0xfffffffffffffn | (e === 0 ? 0n : 1n << 52n);
   const v = move(m, Math.max(e, 1) - 1075 + q);
@@ -113,7 +113,7 @@ for (const name of NAMES.filter((one) => options.only === undefined || one === o
   }
   console.log(`${name}: medidos ${JSON.stringify(seen)}; maior razão entre o erro e o limite: primeiro passo ${most.A}, segundo de ${least.B} a ${most.B}, último ${most.C}; decididos por cada passo, na ordem normal: ${decided.join(", ")}`);
 
-  // Sem os limites
+  // Without the bounds
   const blind = build("blind", library.replace(/(const own_(?:EXP|LOG|LINE|TURN)_ERROR\w*: f64 = )[^;]+;/g, "$10.0;") + caller);
   const reckless = build("reckless", swap(library, "return first === own_nearestBits(top, last, true, k, false) ? first : own_UNSURE;", "return first;") + caller);
   setSeed(options.seed);

@@ -2,7 +2,7 @@ class Empty extends Error {}
 class NotDigit extends Error {}
 class TooLarge extends Error {}
 
-// Lê um número de 0 a 255 e mostra o dobro.
+// Reads a number from 0 to 255 and shows its double.
 function parseByte(text: ref readonly u8[], length: usize): u32 throws Empty | NotDigit | TooLarge {
   if (length === 0) {
     throw new Empty();
@@ -29,7 +29,7 @@ function readByte(): u32 throws OutOfMemory | ReadFailed | InputTooLong | Empty 
   return try parseByte(text, length);
 }
 
-// 2: não é um número, 3: faltou memória, 4: vazio, 5: maior que 255, 6: falha de leitura, 7: entrada longa demais
+// 2: not a number, 3: out of memory, 4: empty, 5: greater than 255, 6: read failure, 7: input too long
 export function main(): 0 | 2 | 3 | 4 | 5 | 6 | 7 uses io.in, io.out {
   try {
     print((try readByte()) * 2);

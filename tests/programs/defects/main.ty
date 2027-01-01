@@ -1,4 +1,4 @@
-// Cada entrada provoca um defeito do programa, que precisa encerrar com o código 101.
+// Each input causes a defect of the program, which has to end with exit code 101.
 function indexAt(index: usize): u8 throws OutOfMemory {
   const values: own u8[] = try alloc<u8>(4);
   const value: u8 = values[index];
@@ -15,7 +15,7 @@ function divide(divisor: u32): u32 {
   return 10 / divisor;
 }
 
-// 3: faltou memória, 6: falha de leitura, 7: entrada longa demais
+// 3: out of memory, 6: read failure, 7: input too long
 export function main(): 0 | 3 | 6 | 7 uses io.in, io.out {
   try {
     const input: own u8[] = try alloc<u8>(1);

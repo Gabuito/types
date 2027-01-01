@@ -1,6 +1,6 @@
-//! Clientes para os testes de segurança do marco HTTP: os comuns, que medem a latência, e os que
-//! tentam prender o servidor. Uso: clients PAPEL ENDEREÇO SEGUNDOS [números do papel].
-//! Cada papel escreve uma linha em JSON com o que viu.
+//! Clients for the security tests of the HTTP milestone: the common ones, which measure the latency, and those that
+//! try to hold the server. Usage: clients ROLE ADDRESS SECONDS [numbers of the role].
+//! Each role writes one JSON line with what it saw.
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -29,8 +29,8 @@ async fn main() {
     }
 }
 
-/// Conexões que pedem, esperam a resposta, descansam e pedem de novo. Uma que cai é erro. Com
-/// apart, cada uma vem de outro endereço de 127.0.0.0/8.
+/// Connections that ask, wait for the response, rest and ask again. One that drops is an error. With
+/// apart, each one comes from another address of 127.0.0.0/8.
 async fn normal(to: SocketAddr, end: Instant, count: usize, rest: u64, apart: bool) {
     let mut tasks = JoinSet::new();
     for i in 0..count {
@@ -99,15 +99,15 @@ async fn normal(to: SocketAddr, end: Instant, count: usize, rest: u64, apart: bo
 
 #[derive(Clone, Copy)]
 enum Kind {
-    /// Um byte dos cabeçalhos a cada 5 segundos.
+    /// One byte of the headers every 5 seconds.
     Drip,
-    /// Pede uma resposta deste tamanho e nunca lê.
+    /// Asks for a response of this size and never reads.
     Deaf(usize),
-    /// Pede e lê um byte por segundo.
+    /// Asks and reads one byte per second.
     Sip(usize),
 }
 
-/// Com pouca memória de recepção, para que a resposta fique no servidor, e não no sistema.
+/// With little receive memory, so that the response stays in the server, and not in the system.
 fn narrow(to: SocketAddr) -> std::io::Result<TcpSocket> {
     let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
     socket.set_recv_buffer_size(4096)?;
@@ -115,7 +115,7 @@ fn narrow(to: SocketAddr) -> std::io::Result<TcpSocket> {
     Ok(TcpSocket::from_std_stream(socket.into()))
 }
 
-/// Mantém tantas conexões até o fim, ou até o servidor as fechar, e conta quanto cada uma durou.
+/// Keeps that many connections to the end, or until the server closes them, and counts how long each one lasted.
 async fn many(to: SocketAddr, count: usize, end: Instant, kind: Kind) {
     let mut tasks = JoinSet::new();
     for i in 0..count {
@@ -135,7 +135,7 @@ async fn many(to: SocketAddr, count: usize, end: Instant, kind: Kind) {
                     Kind::Drip => {
                         let wrote = stream.write_all(&text.as_bytes()[sent..=sent]).await.is_ok();
                         sent += 1;
-                        // A resposta 408 ou o fim da conexão acabam com a espera.
+                        // The 408 response or the end of the connection ends the wait.
                         wrote && timeout(Duration::from_secs(5), stream.read(&mut byte)).await.is_err()
                     }
                     Kind::Sip(_) => {
@@ -144,7 +144,7 @@ async fn many(to: SocketAddr, count: usize, end: Instant, kind: Kind) {
                         !matches!(read, Ok(Ok(0)) | Ok(Err(_)))
                     }
                     Kind::Deaf(_) => {
-                        // Sem ler, o fim só aparece ao escrever: um byte solto entre as requisições.
+                        // Without reading, the end only shows up when writing: a loose byte between the requests.
                         sleep(Duration::from_secs(1)).await;
                         stream.write_all(b"G").await.is_ok()
                     }
@@ -171,8 +171,8 @@ async fn many(to: SocketAddr, count: usize, end: Instant, kind: Kind) {
     );
 }
 
-/// Tantas conexões novas por segundo, cada uma pede uma resposta grande e não a lê. As mais antigas
-/// são fechadas quando passam de mil, para renovar.
+/// That many new connections per second, each asks for a large response and does not read it. The oldest ones
+/// are closed when they go past a thousand, to renew them.
 async fn churn(to: SocketAddr, end: Instant, rate: usize, size: usize) {
     let mut open = std::collections::VecDeque::new();
     let (mut made, mut failed) = (0usize, 0usize);
@@ -197,7 +197,7 @@ async fn churn(to: SocketAddr, end: Instant, rate: usize, size: usize) {
     println!("{{\"made\":{made},\"failed\":{failed}}}");
 }
 
-/// Baixa uma resposta neste ritmo, em bytes por segundo, de outro endereço de 127.0.0.0/8.
+/// Downloads a response at this rate, in bytes per second, from another address of 127.0.0.0/8.
 async fn download(to: SocketAddr, size: usize, rate: usize) {
     let socket = narrow(to).unwrap();
     if to.ip().is_loopback() && to.is_ipv4() {

@@ -1,11 +1,11 @@
-//! Compara o leitor de requisições de std/http com o Hyper e o llhttp, em entradas estragadas ao
-//! acaso. Uso: differ CASOS LEITOR SEMENTE QUANTIDADE. CASOS traz textos com o tamanho em 4 bytes: os
-//! primeiros 4 bytes dizem quantos são partes soltas, e os outros são requisições. LEITOR é reader.ty
-//! compilado.
+//! Compares the request reader of std/http with Hyper and llhttp, on inputs damaged at
+//! random. Usage: differ CASES READER SEED COUNT. CASES holds texts with the size in 4 bytes: the
+//! first 4 bytes say how many are loose parts, and the others are requests. READER is reader.ty
+//! compiled.
 //!
-//! O que importa é onde cada requisição acaba e o que chega à aplicação. Uma requisição que os dois
-//! aceitam precisa ser a mesma. Se só um aceita, `why` procura o motivo, uma regra das RFCs 9110 e
-//! 9112 ou da seção 10 de docs/types-3.md, sem saber o que std/http respondeu. Sem motivo, é uma falha.
+//! What matters is where each request ends and what reaches the application. A request that both
+//! accept has to be the same. If only one accepts, `why` looks for the reason, a rule of RFCs 9110 and
+//! 9112 or of section 10 of docs/types-3.md, without knowing what std/http answered. Without a reason, it is a failure.
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Bytes, Incoming};
 use hyper::rt::{Read, ReadBufCursor, Write};
@@ -54,7 +54,7 @@ impl Write for Wire<'_> {
     }
 }
 
-/// O mesmo resumo de reader.ty.
+/// The same digest of reader.ty.
 async fn digest(request: Request<Incoming>) -> Option<u64> {
     let (head, body) = request.into_parts();
     let mut sum = mix(mix(mix(START, head.method.as_str().as_bytes()), b"\n"), head.uri.path().as_bytes());
@@ -89,7 +89,7 @@ fn read_hyper(input: &[u8], seen: &Rc<RefCell<Vec<u64>>>) -> bool {
     panic!("o Hyper não terminou: {:?}", String::from_utf8_lossy(input));
 }
 
-// ---------------------------------------------------------------- por que recusar
+// ---------------------------------------------------------------- why refuse
 
 fn is_token(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c)
@@ -109,12 +109,12 @@ impl Head<'_> {
     }
 }
 
-/// Os campos, da posição at até a linha vazia, ou o que há de errado neles.
+/// The fields, from position at up to the empty line, or what is wrong with them.
 fn fields(input: &[u8], mut at: usize) -> Result<Option<Head<'_>>, &'static str> {
     let mut all = Vec::new();
     loop {
         let Some(size) = input[at..].iter().position(|c| *c == b'\n') else {
-            // Sem o fim da linha, ainda pode haver um CR solto ou um controle no que veio.
+            // Without the end of the line, there can still be a loose CR or a control byte in what came.
             return Ok(None);
         };
         let line = &input[at..at + size];
@@ -159,8 +159,8 @@ fn authority(host: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     good.then(|| (name.to_ascii_lowercase(), if port == b"80" { b"" } else { port }))
 }
 
-/// O que a mensagem que começa em at tem que uma regra proíbe; None se nada. Ok(fim) seria a mais, já
-/// que quem chama só quer o motivo: `end` recebe onde ela acaba, se acaba.
+/// What the message that starts at at has that a rule forbids; None if nothing. Ok(end) would be too much, since
+/// the caller only wants the reason: `end` receives where it ends, if it ends.
 fn why(input: &[u8], at: usize, end: &mut Option<usize>) -> Option<&'static str> {
     let input = &input[..];
     let Some(size) = input[at..].iter().position(|c| *c == b'\n') else {
@@ -293,7 +293,7 @@ fn why_line(line: &[u8], whole: bool) -> Result<(&[u8], &[u8], bool), &'static s
     }
 }
 
-/// O começo da linha com o tamanho de um bloco, que ainda não acabou.
+/// The start of the line with the size of a chunk, which has not ended yet.
 fn why_size(line: &[u8]) -> Option<&'static str> {
     let digits = line.iter().position(|c| !c.is_ascii_hexdigit()).unwrap_or(line.len());
     let rest = &line[digits..];
@@ -420,7 +420,7 @@ fn main() {
     let mut from = BufReader::with_capacity(1 << 20, child.stdout.take().unwrap());
     let (pieces, cases) = (std::sync::Arc::new(pieces), std::sync::Arc::new(cases));
     let copies = (pieces.clone(), cases.clone());
-    // As mesmas entradas são sorteadas aqui e em quem as entrega ao leitor da Types.
+    // The same inputs are drawn here and in what hands them to the Types reader.
     let writer = std::thread::spawn(move || {
         let (mut draw, mut text, mut all) = (Draw(seed), Vec::new(), Vec::new());
         for i in 0..count {
@@ -461,7 +461,7 @@ fn main() {
         let size = unsafe { read_llhttp(text.as_ptr(), text.len(), llhttp.as_mut_ptr(), &mut error) } as usize;
         for (who, theirs, refused) in [("Hyper", &hyper[..], wrong), ("llhttp", &llhttp[..size], error != 0)] {
             let same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
-            // Onde começa a primeira em que os dois diferem, pelo tamanho das que a Types aceitou antes.
+            // Where the first one in which the two differ starts, by the size of those that Types accepted before.
             let mut at = 0;
             let mut reason = None;
             for step in 0..=same {
@@ -471,7 +471,7 @@ fn main() {
                     match (reason, finish) {
                         (None, Some(next)) => at = next,
                         _ => {
-                            // Os dois aceitaram o que `why` recusaria, ou não sabe onde acaba.
+                            // Both accepted what `why` would refuse, or does not know where it ends.
                             reason = None;
                             at = usize::MAX;
                             break;
@@ -531,7 +531,7 @@ fn main() {
     println!("{}]}}", all.join(",\n"));
 }
 
-/// Por que o outro recusaria o que a Types aceita. Fica no nome da classe, para ser lido e explicado.
+/// Why the other would refuse what Types accepts. It goes in the name of the class, to be read and explained.
 fn theirs_refuse(_: &[u8], _: usize, who: &str, error: i32) -> String {
     if who == "llhttp" { format!("só a Types aceita: erro {error}") } else { "só a Types aceita".to_string() }
 }

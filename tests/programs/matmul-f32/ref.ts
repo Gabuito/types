@@ -25,6 +25,6 @@ for (let i = 0; i < n; i++) {
   for (let j = 0; j < n; j++) total += c[i * n + j]!;
 }
 
-// Mostra os bits de cada valor, para comparar até o último.
+// Shows the bits of each value, to compare down to the last one.
 const singles = new Uint32Array(Float32Array.of(c[0]!, c[n * n - 1]!, trace).buffer);
 process.stdout.write(`${singles.join("\n")}\n${new BigUint64Array(Float64Array.of(total).buffer)[0]}\n`);

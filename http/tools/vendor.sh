@@ -1,6 +1,6 @@
 #!/bin/sh
-# Baixa o llhttp 9.5.0, na forma em que o Node 26.15.1 o distribui, e confere as somas. Licença MIT,
-# em vendor/LICENSE. Ele só é usado para comparar, e nada dele vai para a Types.
+# Downloads llhttp 9.5.0, in the form in which Node 26.15.1 distributes it, and checks the checksums. MIT licence,
+# in vendor/LICENSE. It is only used to compare, and nothing of it goes into Types.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p vendor/src vendor/include

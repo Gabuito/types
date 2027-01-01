@@ -1,9 +1,9 @@
-// Prepara em out/release/ a versão escrita em version.json, com os mesmos arquivos que a
-// validação testou. Com --publish, também cria a versão no GitHub.
+// Prepares in out/release/ the version written in version.json, with the same files that the
+// validation tested. With --publish, it also creates the version on GitHub.
 // node tools/release.ts [--publish]
 //
-// Uma versão final exige todas as verificações da Types aprovadas nos dois sistemas.
-// Uma pré-versão, como 0.1.0-rc.1, pode ter verificações que não rodaram, e as lista.
+// A final version requires all the checks of Types approved on both systems.
+// A pre-release, such as 0.1.0-rc.1, can have checks that did not run, and lists them.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -97,7 +97,7 @@ console.log(body);
 console.log(sums);
 
 if (options.publish) {
-  // Fica como rascunho até todos os arquivos chegarem; ninguém vê uma versão pela metade.
+  // Stays as a draft until all the files arrive; nobody sees half a version.
   const fields = ["-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=${title}`, "-f", `body=${body}`];
   const id = api(`repos/${repository}/releases`, ...fields, "-F", "draft=true", "-F", `prerelease=${preview}`, "--jq", ".id");
   for (const name of files) {

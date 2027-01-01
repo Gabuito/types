@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Testes próprios do compilador. Leva cerca de vinte e cinco minutos e usa quatro processos.
-# Uso: compiler/test.sh [primeira semente], para sortear outros programas.
+# The compiler's own tests. They take about twenty-five minutes and use four processes.
+# Usage: compiler/test.sh [first seed], to draw other programs.
 set -uo pipefail
 cd "$(dirname "$0")/test"
 seed=${1:-1}
@@ -21,8 +21,8 @@ report() {
   done
   return $failed
 }
-# Primeiro, os sorteios que mais acham defeitos novos, com a semente do commit e outras duas. São uns oito
-# minutos. Se um falha, o resto nem começa.
+# First, the random tests that find the most new defects, with the seed of the commit and two others. They take
+# some eight minutes. If one fails, the rest does not even start.
 for other in "$seed" "$((seed + 1009))" "$((seed + 2018))"; do
   for name in repairs errors mutate split own modules format; do
     start "0-$name-$other" "$name.ts" --seed "$other"
@@ -196,7 +196,7 @@ wait
 start 8-posse-wine own.ts --wine --seed "$((seed + 1000))" --count 3000
 start 8-enganos-wine mistakes.ts --wine
 start 8-correcoes-wine fix.ts --wine
-# A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.
+# The seed compiler, which only has to be good enough to start the chain of versions, goes through the same cases.
 start 8-modulos-wine modules.ts --wine --seed "$((seed + 1000))"
 start 8-passagens-wine passages.ts --wine
 start 8-pilha-wine overflow.ts --wine --seed "$((seed + 1000))"

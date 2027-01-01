@@ -1,10 +1,10 @@
-// `types format` e `types pack`, com os textos dos outros testes, os dos sorteios, os arquivos do compilador e
-// da biblioteca, e todos eles outra vez com comentários e espaços sorteados entre as palavras. Em cada um: só mudam
-// espaços, quebras de linha e a vírgula final; formatar de novo não muda nada; format de pack é igual a format; as
-// três formas dão o mesmo binário, a não ser pelas posições; e o estilo é o da seção 13 da especificação. Quem lê
-// as palavras aqui é outro leitor, escrito para este teste.
-// --every 5 só usa um de cada cinco textos.
-// Uso: node compiler/test/format.ts [--seed N] [--count N] [--every N] [--wine] [--keep PASTA] [--compiler ARQUIVO] [--work PASTA]
+// `types format` and `types pack`, with the texts of the other tests, those of the random ones, the files of the compiler
+// and of the library, and all of them again with random comments and spaces between the words. In each one: only spaces,
+// line breaks and the trailing comma change; formatting again changes nothing; format of pack is equal to format; the
+// three forms give the same binary, except for the positions; and the style is that of section 13 of the specification.
+// The one that reads the words here is another reader, written for this test.
+// --every 5 only uses one in every five texts.
+// Usage: node compiler/test/format.ts [--seed N] [--count N] [--every N] [--wine] [--keep DIR] [--compiler FILE] [--work DIR]
 import { Pe, elfSections, elfSymbols, frameEntries } from "./image.ts";
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -47,7 +47,7 @@ function below(n: number): number { // mulberry32
 
 let checks = 0;
 let failures = 0;
-// --keep guarda os textos que falham.
+// --keep keeps the texts that fail.
 function fail(name: string, what: string, text: string) {
   failures++;
   if (failures <= 20) console.log(`FALHOU ${name}: ${what}\n${text.slice(0, 1500)}`);
@@ -62,20 +62,20 @@ function differ(name: string, what: string, a: string, b: string) {
   fail(name, `${what}, linha ${i + 1}`, `${near(x)}\n  ----\n${near(y)}`);
 }
 
-// ---------------------------------------------------------------- as palavras de um texto
+// ---------------------------------------------------------------- the words of a text
 
 type Token = { text: string; at: number; line: number; column: number; space: string };
 const SHAPE = /\/\/[^\n]*|\/\*[^]*?\*\/|"(?:\\.|[^"\\\n])*"|0x[0-9a-fA-F_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?|#?[A-Za-z_$][\w$]*|<<=|>>=|===|!==|\.\.\.|&&=|\|\|=|=>|<=|>=|\+\+|--|&&|\|\||\?\?|\?\.(?!\d)|<<|[-+*/%&|^]=|[^]/y;
-// Comentários ficam em space, e não são palavras. >> fica como duas: em um tipo, são duas.
+// Comments stay in space, and are not words. >> stays as two: in a type, they are two.
 function read(source: string): Token[] | null {
   const tokens: Token[] = [];
-  const holes: number[] = []; // chaves abertas em cada ${ }
+  const holes: number[] = []; // open braces in each ${ }
   let [at, line, from, space] = [0, 1, 0, 0];
   const pass = (text: string) => {
     for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) [line, from] = [line + 1, at + i + 1];
     at += text.length;
   };
-  const template = (): string => { // até ${ ou a crase do fim
+  const template = (): string => { // up to ${ or the closing backtick
     let end = at + 1;
     while (end < source.length && source[end] !== "`" && !source.startsWith("${", end)) end += source[end] === "\\" ? 2 : 1;
     return source.slice(at, source[end] === "`" ? end + 1 : end + 2);
@@ -107,11 +107,11 @@ function read(source: string): Token[] | null {
   tokens.push({ text: "", at, line, column: at - from + 1, space: source.slice(space) });
   return tokens;
 }
-// Sem a vírgula do fim de uma lista.
+// Without the comma at the end of a list.
 const plain = (tokens: Token[]) => tokens.filter((one, i) => one.text !== "," || !/^[)\]}>]/.test(tokens[i + 1]!.text));
 const comments = (tokens: Token[]) => tokens.map((one) => (one.space.match(/\/\/[^\n]*|\/\*[^]*?\*\//g) ?? []).map((text) => text.replaceAll("\r", "").trimEnd()).join("\n")).filter(Boolean).join("\n");
 
-// ---------------------------------------------------------------- textos
+// ---------------------------------------------------------------- texts
 
 type Source = { name: string; text: string };
 const sources: Source[] = [];
@@ -121,7 +121,7 @@ const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "l
 });
 for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt", "rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "rejected-4.txt"]) sources.push(...cases(name));
 for (const [place, name] of ["compiler/src", "compiler/std", "compiler/std/internal", "compiler/lib", "compiler/test"].flatMap((place) => readdirSync(join(root, place)).map((name) => [place, name] as const))) {
-  if (!name.endsWith(".ty") || (place.includes("std") && /^(json|test)\.ty$/.test(name))) continue; // estes dois são modelos, com partes que não são da linguagem
+  if (!name.endsWith(".ty") || (place.includes("std") && /^(json|test)\.ty$/.test(name))) continue; // these two are templates, with parts that are not of the language
   sources.push({ name, text: readFileSync(join(root, place, name), "latin1") });
 }
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push({ name, text: readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1") });
@@ -130,7 +130,7 @@ await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {
   mkdirSync(at);
   await start([process.execPath, join(import.meta.dirname, `${name}.ts`), "--seed", options.seed, "--count", "60", "--keep", at], root);
 }));
-// Um texto com comentários e espaços sorteados entre as palavras. Em uma função raw, as linhas contam.
+// A text with random comments and spaces between the words. In a raw function, the lines count.
 let mark = 0;
 function mangled(source: string): string | null {
   const tokens = read(source);
@@ -141,7 +141,7 @@ function mangled(source: string): string | null {
   const parts: string[] = [];
   tokens.forEach(({ text, space }, i) => {
     raw = raw ? tokens[i - 1]!.text !== "}" : text === "raw" && tokens[i + 1]!.text === "x64";
-    const half = text === ">" && space === "" && tokens[i - 1]?.text === ">"; // de um >>
+    const half = text === ">" && space === "" && tokens[i - 1]?.text === ">"; // of a >>
     if (raw || half || below(100) >= rate) {
       parts.push(space);
     } else {
@@ -152,7 +152,7 @@ function mangled(source: string): string | null {
       const kind = [[gap], [line], [block], [gap, line, block]][kinds]!;
       const extra = Array.from({ length: 1 + below(3) }, () => kind[below(kind.length)]!()).join("");
       const after = before !== "" && below(2) === 0;
-      // Um `/` junto de `/* */` seria `//`.
+      // A `/` next to `/* */` would be `//`.
       parts.push(before === "" ? extra : after || before === "/" ? (space || " ") + extra : extra + space);
     }
     parts.push(text);
@@ -160,13 +160,13 @@ function mangled(source: string): string | null {
   return parts.join("");
 }
 
-// ---------------------------------------------------------------- conferência
+// ---------------------------------------------------------------- checking
 
 const SPLITS = /[ \t\r\n]/;
 function checkStyle(name: string, text: string) {
   checks++;
   const tokens = read(text)!;
-  const inside = new Set<number>(); // linhas que começam dentro de um texto ou comentário
+  const inside = new Set<number>(); // lines that start inside a string or comment
   for (const { text: one, line, space } of tokens) {
     if (one.startsWith("`") || one.startsWith("}")) for (let i = 1; i < one.split("\n").length; i++) inside.add(line + i);
     let at = line - (space.split("\n").length - 1);
@@ -180,7 +180,7 @@ function checkStyle(name: string, text: string) {
     || (!inside.has(i + 2) && /[ \t]$/.test(line)) || (line === "" && lines[i + 1] === "" && !inside.has(i + 2)));
   if (wrong >= 0) fail(name, "estilo", `linha ${wrong + 1}: ${JSON.stringify(lines[wrong])}`);
   if (text !== "" && (!text.endsWith("\n") || text.startsWith("\n") || text.endsWith("\n\n"))) fail(name, "começo ou fim", JSON.stringify([text.slice(0, 40), text.slice(-40)]));
-  // Uma linha só passa de 100 colunas por algo que não se divide: um texto, um modelo com ${ }, um número enorme ou um comentário.
+  // A line only goes past 100 columns because of something that does not split: a string, a template with ${ }, a huge number or a comment.
   lines.forEach((line, i) => {
     if (Buffer.from(line, "latin1").toString("utf8").length <= 100 || inside.has(i + 1)) return;
     const own = tokens.filter((one) => one.line === i + 1);
@@ -188,12 +188,12 @@ function checkStyle(name: string, text: string) {
     if (!long) fail(name, "linha longa", `linha ${i + 1}: ${line}`);
   });
 }
-// A lista de quem chamou (runtime/calls.inc) muda de tamanho com as linhas e colunas. `place` diz a palavra que está em
-// uma posição. O que sai é o arquivo sem ela, até o fim das constantes, e ela lida, com palavras no lugar das posições.
+// The list of callers (runtime/calls.inc) changes size with the lines and columns. `place` says the word that is at a
+// position. What comes out is the file without it, up to the end of the constants, and it read, with words for positions.
 function takeCalls(all: Buffer, place: (line: number, column: number) => number | undefined): { rest: Buffer[]; start: number; list: string } {
   const isWindows = all.toString("latin1", 0, 2) === "MZ";
   const constants = isWindows ? 0x400 : 0x1000;
-  const inFile = (offset: number): number => { // onde fica no arquivo o que o compilador pôs nesta distância do começo do código
+  const inFile = (offset: number): number => { // where in the file is what the compiler put at this distance from the start of the code
     if (!isWindows) return 0x2000 + offset;
     const header = all.readUInt32LE(60), rva = 0x22000 + offset;
     for (let i = 0; i < all.readUInt16LE(header + 6); i++) {
@@ -216,7 +216,7 @@ function takeCalls(all: Buffer, place: (line: number, column: number) => number 
       own.push(all.toString("latin1", name + 4, name + 4 + all.readUInt32LE(name)));
       next = inFile(calls);
       const number = (): number => { let value = 0, shift = 1, byte = 0; do { byte = all[next++]!; value += byte % 128 * shift; shift *= 128; } while (byte >= 128); return value; };
-      // Ímpar: o número da linha de uma chamada no código de uma função que faz parte desta, e as que vêm depois dela.
+      // Odd: the line number of a call in the code of a function that is part of this one, and those that come after it.
       for (let returns = calls === 0 ? 0 : number(); returns !== 0; returns = number()) {
         const lines = number();
         if (returns % 2 === 1) {
@@ -242,11 +242,11 @@ function takeCalls(all: Buffer, place: (line: number, column: number) => number 
   list.push(all.readUInt32LE(end));
   const constantsEnd = (isWindows ? new Pe(all).sections : elfSections(all)).find((one) => one.name === (isWindows ? ".rdata" : ".rodata"))!;
   const tail = all.subarray(files, constantsEnd.offset + constantsEnd.size);
-  let size = tail.length; // zeros até o fim da seção
+  let size = tail.length; // zeros up to the end of the section
   while (size > 0 && tail[size - 1] === 0) size--;
   return { rest: [all.subarray(0, start), tail.subarray(0, size)], start, list: JSON.stringify(list) };
 }
-// O que os depuradores e o Windows leem não tem posições, só lugares no arquivo, que mudam com o tamanho do que vem antes.
+// What the debuggers and Windows read has no positions, only file offsets, which change with the size of what comes before.
 function readTables(all: Buffer): string {
   if (all.toString("latin1", 0, 2) !== "MZ") {
     return JSON.stringify([elfSymbols(all), ...elfSections(all).filter((one) => one.name === ".eh_frame").map((one) => all.toString("latin1", one.offset, one.offset + one.size))]);
@@ -255,7 +255,7 @@ function readTables(all: Buffer): string {
   const [moved, shapes] = [".reloc", ".xdata"].map((name) => pe.sections.find((one) => one.name === name)!);
   return JSON.stringify([pe.symbols(), entries.map((one) => [one.start, one.end, one.info - shapes!.address]), all.toString("latin1", moved!.offset, moved!.offset + moved!.size), shapes!.size]);
 }
-// Das constantes do runtime ao fim do que é só para ler, como o cabeçalho diz.
+// From the constants of the runtime to the end of what is read-only, as the header says.
 function imageSize(file: Buffer): number {
   if (file.toString("latin1", 0, 2) === "MZ") {
     const pe = file.readUInt32LE(60);
@@ -269,7 +269,7 @@ function imageSize(file: Buffer): number {
   const start = Math.min(...loads.map((at) => Number(file.readBigUInt64LE(at + 16))));
   return Math.max(...loads.map((at) => Number(file.readBigUInt64LE(at + 16) + file.readBigUInt64LE(at + 40)))) - start;
 }
-// Os dois binários só diferem em posições: as da mesma palavra em cada texto.
+// The two binaries only differ in positions: those of the same word in each text.
 function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from: string, to: string) {
   checks++;
   const places = (text: string) => new Map(plain(read(text)!).map((one, i) => [one.line * 2 ** 23 + one.column, i]));
@@ -284,7 +284,7 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
   }
   if (left.start !== right.start || !left.rest[1]!.equals(right.rest[1]!)) return fail(name, `binário de ${what}`, `o que está em volta da lista de quem chamou`);
   const [a, b] = [Buffer.from(left.rest[0]!), Buffer.from(right.rest[0]!)];
-  // O tamanho da imagem inclui a lista, e o resto dela já tem de ser igual: em cada um, é o que o cabeçalho diz, e mais nenhum.
+  // The image size includes the list, and the rest of it already has to be equal: in each one, it is what the header says, no more.
   for (const [all, mine] of [[one, a], [other, b]] as const) {
     const at = (all.toString("latin1", 0, 2) === "MZ" ? 0x400 : 0x1000) + 0xc88;
     if (Number(all.readBigUInt64LE(at)) !== imageSize(all)) return fail(name, `binário de ${what}`, `o tamanho da imagem: ${all.readBigUInt64LE(at)} e ${imageSize(all)}`);
@@ -292,9 +292,9 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
   }
   for (const all of [a, b]) {
     const isWindows = all.toString("latin1", 0, 2) === "MZ", constants = isWindows ? 0x400 : 0x1000;
-    if (isWindows) all.writeUInt32LE(0, all.readUInt32LE(60) + 88); // a soma do arquivo todo
+    if (isWindows) all.writeUInt32LE(0, all.readUInt32LE(60) + 88); // the sum of the whole file
     if (one.length === other.length && one.readUInt32LE(constants + 0xc40) === other.readUInt32LE(constants + 0xc40) && one.readUInt32LE(constants + 0xc10) === other.readUInt32LE(constants + 0xc10)) continue;
-    // Com a lista de outro tamanho, mudam também os tamanhos do cabeçalho e onde ela e os nomes dos arquivos começam.
+    // With the list of another size, the sizes in the header also change, and where it and the file names start.
     all.fill(0, 0, constants);
     all.fill(0, constants + 0xc40, constants + 0xc44);
     all.fill(0, constants + 0xc10, constants + 0xc14);
@@ -302,11 +302,11 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
   let done = 0;
   for (let i = 0; i < a.length; i++) {
     if (a[i] === b[i] || i < done) continue;
-    // Uma posição está em `mov edx, linha; mov ecx, coluna`, em 10 bytes, ou nos 8 bytes de um número só.
+    // A position is in `mov edx, line; mov ecx, column`, in 10 bytes, or in the 8 bytes of a single number.
     const same = (x: number, y: number) => first.has(x) && first.get(x) === second.get(y);
     const inCode = (start: number) => [a, b].every((one) => one[start] === 0xba && one[start + 5] === 0xb9)
       && same(a.readUInt32LE(start + 1) * 2 ** 23 + a.readUInt32LE(start + 6), b.readUInt32LE(start + 1) * 2 ** 23 + b.readUInt32LE(start + 6));
-    // Ou em dois `mov dword [estado da thread + lugar], metade`: 12 bytes cada um no Linux, por fs, e 10 no Windows, por rcx.
+    // Or in two `mov dword [thread state + place], half`: 12 bytes each on Linux, through fs, and 10 on Windows, through rcx.
     const [store, long] = one.toString("latin1", 0, 2) === "MZ" ? ["c781", 10] : ["64c70425", 12];
     const half = (one: Buffer, start: number) => one.readUInt32LE(start + long - 4);
     const inStore = (start: number) => [a, b].every((all) => [start, start + long].every((from) => all.toString("hex", from, from + store.length / 2) === store))
@@ -329,27 +329,27 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   const file = (one: string) => join(at, one, "x.ty");
   for (const one of names) writeFileSync(file(one), text, "latin1");
   const run = (command: string, one: string, ...more: string[]) => start([compiler, command, "x.ty", "--internal", ...more], join(at, one));
-  const styled = async (text: string) => { // outro texto, em outra pasta
+  const styled = async (text: string) => { // another text, in another directory
     writeFileSync(file("other"), text, "latin1");
     const { stderr } = await run("format", "other");
     return stderr + readFileSync(file("other"), "latin1");
   };
   const checked = await run("check", "original", "--json");
-  // Um comentário pode terminar com \r, que `.` não aceita.
+  // A comment can end with \r, which `.` does not match.
   const afterRef = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
     return /\bref(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
   };
-  // Um catch sem switch, em um texto com E extends Error. Com outra palavra antes de `(e.kind) {`, ou nenhuma, é um
-  // switch escrito errado, e format também o recusa.
+  // A catch without switch, in a text with E extends Error. With another word before `(e.kind) {`, or none, it is a
+  // misspelled switch, and format refuses it too.
   const undoes = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
     const plain = (part: string) => part.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
     const rest = plain([text.split("\n")[row - 1]!.slice(column - 1), ...text.split("\n").slice(row)].join("\n"));
     return / extends Error\b/.test(plain(text)) && !/^(?:\w+ ?)?\( ?\w+ ?\. ?kind ?\) ?\{/.test(rest);
   };
-  // f(ref (a)) é a chamada de uma função ref, e só falta quem a declare: para format, está certo.
-  // E em uma função com E extends Error, um catch sem switch depende dos erros que o try pode lançar, que format não procura.
+  // f(ref (a)) is the call of a function named ref, and only its declaration is missing: for format, it is right.
+  // And in a function with E extends Error, a catch without switch depends on the errors that the try can throw, which format does not look for.
   const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`: a `catch` chooses by/.test(line) && undoes(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
@@ -375,7 +375,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   differ(name, "pack de pack", packed.stdout, (await run("pack", "pack")).stdout);
   const again = await run("format", "format", "--check");
   if (again.exit !== 0) differ(name, "formatar de novo", now, await styled(now));
-  // Um comentário acima de uma declaração ou de um comando não muda onde as linhas dele acabam.
+  // A comment above a declaration or a statement does not change where its lines end.
   const lines = now.split("\n");
   const said = lines.flatMap((line, i) => i > 0 && /;$/.test(lines[i - 1]!) && /^ *[^ })\]]/.test(line) ? [`${/^ */.exec(line)![0]}// ${"what it does ".repeat(i % 2 * 12)}`.trimEnd(), line] : [line]).join("\n");
   if (said !== now) {
@@ -390,7 +390,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   checkStyle(name, now);
   checks++;
   if (packed.stdout.length > now.length) fail(name, "pack é maior que format", packed.stdout);
-  // Tirar qualquer espaço de pack junta duas palavras, a não ser antes de um comentário ou em uma função raw.
+  // Removing any space from pack joins two words, except before a comment or in a raw function.
   const wasted = tokens[2]!.find((one, i) => / /.test(one.space) && !(/^\d/.test(tokens[2]![i - 1]?.text ?? "") && /^\w/.test(one.text)) && !/\/[/*]/.test(one.space) && !SPLITS.test(tokens[2]![i - 1]?.text ?? "") && read(`${tokens[2]![i - 1]?.text ?? ""}${one.text}`)?.map((part) => part.text).join(" ") === `${tokens[2]![i - 1]?.text} ${one.text} `);
   if (wasted !== undefined && !/\braw x64\b/.test(text)) fail(name, "espaço a mais em pack", `linha ${wasted.line}, antes de ${wasted.text}: ${packed.stdout.split("\n")[wasted.line - 1]}`);
   if (builds && checked.exit === 0) {
@@ -423,11 +423,11 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
     const index = next++;
     const before = failures;
     await check(all[index]![0], index, all[index]![1]);
-    if (options.keep !== undefined && failures > before) writeFileSync(join(options.keep, `${index}.ty`), all[index]![0].text, "latin1"); // para olhar depois
+    if (options.keep !== undefined && failures > before) writeFileSync(join(options.keep, `${index}.ty`), all[index]![0].text, "latin1"); // to look at later
   }
 }));
 
-// ---------------------------------------------------------------- o comando
+// ---------------------------------------------------------------- the command
 
 {
   const at = join(folder, "projeto");
@@ -471,7 +471,7 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   put("comentarios.ty", remarks);
   expect("um comentário acima não quebra a linha de baixo", await run("format", "comentarios.ty"), 0, "", /^$/);
   differ("comando", "um comentário acima não quebra a linha de baixo", remarks, get("comentarios.ty"));
-  // O que vem depois de um comentário de várias linhas também precisa caber, com ou sem outro comentário mais adiante.
+  // What comes after a comment of several lines also has to fit, with or without another comment further on.
   const first = 'type A =\n  { readonly kind: "ok"; /* a\n */ readonly value: u32 }\n';
   for (const [name, text] of [
     ["sem", `${first}  | { readonly kind: "failed"; readonly explanation: string; readonly more: string };\n`],
@@ -481,7 +481,7 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
     expect(`união ${name} outro comentário`, await run("format", "uniao.ty"), 0, "uniao.ty\n", /^$/);
     differ("comando", `união ${name} outro comentário`, text, get("uniao.ty"));
   }
-  // Em pack, um comentário que acaba a linha não troca de lugar com o `;` ou o `)` que vem depois.
+  // In pack, a comment that ends the line does not swap places with the `;` or the `)` that comes after it.
   for (const [name, inside, small] of [
     ["for", "  for ( //\n    ;;\n    f()\n  ) {\n    f();\n  }\n", "for(//\n;;f()){\nf();\n}\n"],
     ["função no fim", "  g(\n    () => 1, // c\n  );\n", "g(()=>1// c\n);\n"],

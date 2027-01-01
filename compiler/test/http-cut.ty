@@ -1,6 +1,6 @@
-// ---------------------------------------------------------------- de compiler/test/http-cut.ts
+// ---------------------------------------------------------------- from compiler/test/http-cut.ts
 
-// Um servidor para cada tamanho de leitura.
+// A server for each read size.
 export interface Cutter {
   halls: Hall[];
 }
@@ -16,8 +16,8 @@ export function openCutter(options: ServeOptions): Cutter throws NetFailed {
   return { halls };
 }
 
-// O que o servidor envia a quem manda este texto e encerra o envio, com as leituras e os envios cortados pelo
-// sorteio. Entre duas esperas, outro cliente usa o lugar das leituras.
+// What the server sends to whoever sends this text and closes the sending side, with the reads and the sends cut by the
+// random draw. Between two waits, another client uses the read buffer.
 export function cut<F extends Effect>(
   ref k: Cutter,
   input: string,
@@ -52,7 +52,7 @@ export function cut<F extends Effect>(
       return "o servidor não acaba";
     }
   }
-  for (let i: usize = 0; i < kept.length; i++) { // quem responde pode guardar o que recebeu
+  for (let i: usize = 0; i < kept.length; i++) { // whoever answers can keep what it received
     if (wholeOf(kept[i]) !== before[i]) {
       return "uma requisição mudou depois de entregue";
     }

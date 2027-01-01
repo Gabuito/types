@@ -1,5 +1,5 @@
-// O comparador é o que decide se a Types está certa, então ele também é testado:
-// cada compilador falso erra de um jeito, e o comparador precisa perceber.
+// The comparer is what decides whether Types is right, so it is tested too:
+// each fake compiler fails in one way, and the comparer has to notice.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +37,7 @@ const everything = (value: string) => ({
   "rejected/double-free": value,
 });
 
-// O compilador falso é um script executável, o que o Windows não aceita.
+// The fake compiler is an executable script, which Windows does not accept.
 const options = { skip: process.platform === "win32" };
 
 test("sem compilador, nada aparece como aprovado e nada bloqueia", () => {

@@ -1,4 +1,4 @@
-// Corpo comum das referências de CRC32C; quem inclui define crc32c_step.
+// Common body of the CRC32C references; whoever includes it defines crc32c_step.
 #pragma once
 #include "ref.h"
 

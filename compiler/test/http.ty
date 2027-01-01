@@ -1,4 +1,4 @@
-// O servidor, o cliente e simulate, para http.ts. O primeiro argumento é o que fazer.
+// The server, the client and simulate, for http.ts. The first argument is what to do.
 import { FileFailed, openRead } from "std/fs";
 import {
   fileResponse, findHeader, Header, header, InvalidHeader, InvalidResponse, jsonResponse, matchPath, queryValues, Request, Response, sendRequest,
@@ -12,13 +12,13 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
   const a = args();
   try {
     switch (a[0]) {
-      case "serve": // pasta dos arquivos, máquina e limites, na ordem de optionsOf
+      case "serve": // directory of the files, host and limits, in the order of optionsOf
         const listener = try listen({ host: a[2], port: 0 });
         writeError(`${listener.port()}\n`);
         try serve(listener, optionsOf(a.slice(3)), (request, server) => answer(request, server, a[1]));
         print("fim");
         break;
-      case "simulate": // um arquivo em que cada caso tem o tamanho, uma quebra de linha e os bytes
+      case "simulate": // a file in which each case has the size, a line break and the bytes
         const file = try openRead(a[1]);
         while (true) {
           const line = try file.readLine();
@@ -37,7 +37,7 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
           write(said);
         }
         break;
-      case "ask": // método, endereço, corpo (ou # e o tamanho), prazo, limite do corpo, limite dos cabeçalhos e pares de nome e valor
+      case "ask": // method, address, body (or # and the size), timeout, body limit, header limit and pairs of name and value
         const headers: Header[] = [];
         for (let i: usize = 7; i + 1 < a.length; i += 2) {
           headers.push({ name: a[i], value: a[i + 1] });
@@ -48,7 +48,7 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
         });
         write(`${got.status}\n${got.headers.map((one) => `${one.name}=${one.value}`).join("\n")}\n\n${got.body}`);
         break;
-      case "parts": // modelo e caminho; ou consulta e nome
+      case "parts": // template and path; or query and name
         const match = a[1] === "path" ? matchPath(a[2], a[3]) : queryValues(a[2], a[3]);
         write(match === null ? "null" : match.map((one) => `<${one}>`).join(""));
         break;
@@ -99,7 +99,7 @@ function answer(request: Request, server: ServerControl, root: string): Response
       return { status: 200, headers: [], body: "x".repeat(parse<usize>(parts[2]) ?? 0) };
     case "status":
       return { status: parse<u16>(parts[2]) ?? 200, headers: [], body: request.query };
-    case "header": // /header/nome?valor, com \n para um LF
+    case "header": // /header/name?value, with \n for an LF
       return { status: 200, headers: [{ name: parts[2], value: request.query.replaceAll("(LF)", "\n") }], body: "" };
     case "sleep":
       sleep(parse<u32>(parts[2]) ?? 0);

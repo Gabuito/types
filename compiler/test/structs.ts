@@ -1,9 +1,9 @@
-// `struct` e `[T; N]` contra duas referências (types-4.md, seção 18, item 6).
-// 1. A disposição de tipos sorteados: tamanho, alinhamento e lugar de cada campo iguais aos do clang.
-// 2. Programas sorteados que copiam, trocam, passam e devolvem valores enquanto os vetores e objetos de onde eles
-//    vieram crescem, encolhem ou são trocados no meio do comando. A referência é o mesmo programa em JavaScript, com
-//    cada cópia feita à mão na leitura.
-// Uso: node compiler/test/structs.ts [--seed N] [--count N] [--each N] [--plain] [--layouts N] [--moves N] [--compiler ARQUIVO] [--wine] [--work PASTA]
+// `struct` and `[T; N]` against two references (types-4.md, section 18, item 6).
+// 1. The layout of random types: size, alignment and place of each field equal to clang's.
+// 2. Random programs that copy, swap, pass and return values while the arrays and objects that they
+//    came from grow, shrink or are replaced in the middle of the statement. The reference is the same program in
+//    JavaScript, with each copy made by hand on reading.
+// Usage: node compiler/test/structs.ts [--seed N] [--count N] [--each N] [--plain] [--layouts N] [--moves N] [--compiler FILE] [--wine] [--work DIR]
 import { spawn, spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -15,8 +15,8 @@ const { values: options } = parseArgs({
   options: {
     seed: { type: "string", default: "1" },
     count: { type: "string", default: "4000" },
-    each: { type: "string", default: "40" }, // programas por arquivo
-    plain: { type: "boolean", default: false }, // compara também com o compilador sem o otimizador
+    each: { type: "string", default: "40" }, // programs per file
+    plain: { type: "boolean", default: false }, // also compares with the compiler without the optimizer
     layouts: { type: "string", default: "200" },
     moves: { type: "string", default: "400" },
     compiler: { type: "string", default: built },
@@ -43,9 +43,9 @@ const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 type Scalar = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "f64" | "f32" | "boolean";
 const SCALARS: readonly Scalar[] = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f64", "f32", "boolean"];
 const isFloat = (type: unknown) => type === "f64" || type === "f32";
-// Um valor que muda o primeiro byte, em relação a 0.
+// A value that changes the first byte, relative to 0.
 const lowest = (type: unknown) => (type === "f64" ? "2.0000000000000004" : "1.0000001");
-// O resultado de uma operação, em JavaScript, no tipo.
+// The result of an operation, in JavaScript, in the type.
 const typed = (type: unknown, text: string) => (type === "u32" ? `((${text}) >>> 0)` : type === "f32" ? `Math.fround(${text})` : `(${text})`);
 const operatorOf = (type: unknown) => (type === "f64" ? pick(["+", "-"]) : type === "f32" ? pick(["+", "-", "*", "/"]) : "^");
 interface Struct { name: string; fields: Field[] }
@@ -54,7 +54,7 @@ type Type = Scalar | Struct | Fixed;
 interface Field { name: string; type: Type }
 const isFixed = (type: Type): type is Fixed => typeof type !== "string" && "element" in type;
 const nameOf = (type: Type): string => (typeof type === "string" ? type : isFixed(type) ? `[${nameOf(type.element)}; ${type.size}]` : type.name);
-const fixed = new Map<string, Fixed>(); // um só objeto por tipo, como no compilador
+const fixed = new Map<string, Fixed>(); // a single object per type, as in the compiler
 function fixedOf(element: Type, size: number): Fixed {
   const made: Fixed = { element, size };
   const name = nameOf(made);
@@ -73,7 +73,7 @@ function structs(count: number, most: number): Struct[] {
       type: chance(20) ? array(1) : one(),
     }));
     const type = { name: `S${i}`, fields };
-    if (leaves(type).length > 60) { // o que se escreve de cada tipo cresce com o número de partes
+    if (leaves(type).length > 60) { // what is written of each type grows with the number of parts
       i--;
       continue;
     }
@@ -92,14 +92,14 @@ function failed(what: string, text: string): void {
   console.log(`FALHOU ${kept}: ${what}`);
 }
 
-// ---------------------------------------------------------------- disposição
+// ---------------------------------------------------------------- layout
 
 const C: Record<Scalar, string> = {
   i8: "signed char", i16: "short", i32: "int", i64: "long long", u8: "unsigned char", u16: "unsigned short", u32: "unsigned",
   u64: "unsigned long long", usize: "unsigned long long", f64: "double", f32: "float", boolean: "_Bool",
 };
 type Leaf = { path: string; type: Scalar };
-// Cada parte de um valor, com o caminho dela a partir do struct, sem o primeiro ponto.
+// Each part of a value, with its path from the struct, without the first dot.
 const parts = (type: Type, path = ""): { path: string; type: Type }[] =>
   typeof type === "string" ? [] : isFixed(type)
     ? Array.from({ length: type.size }, (_, i) => `${path}[${i}]`).flatMap((here) => [{ path: here, type: type.element }, ...parts(type.element, here)])
@@ -117,7 +117,7 @@ function inC(type: Type, name: string): string {
   return `${typeof type === "string" ? C[type] : `struct ${type.name}`} ${name}`;
 }
 
-// O bastante para saber até onde ler: tamanho e alinhamento.
+// Enough to know how far to read: size and alignment.
 function sizeOf(type: Type): [number, number] {
   if (isFixed(type)) {
     const [bytes, alignment] = sizeOf(type.element);
@@ -137,7 +137,7 @@ function sizeOf(type: Type): [number, number] {
   return [Math.ceil(size / most) * most, most];
 }
 
-// Cada campo muda sozinho, só no primeiro byte, e o programa diz qual byte de um vetor de dois mudou. O alinhamento aparece no lugar do tipo depois de um u8.
+// Each field changes alone, only in the first byte, and the program says which byte of an array of two changed. The alignment shows in the place of the type after a u8.
 function layouts(): void {
   const total = Number(options.layouts);
   let places = 0;
@@ -184,7 +184,7 @@ ${small.map(({ type, list }) => {
     writeFileSync(join(folder, "layout.c"), c);
     const build = launch(compiler, ["build", "--internal", source, "-o", output, ...checked]);
     const reference = spawnSync("clang", [join(folder, "layout.c"), "-o", join(folder, "layout-c")], { encoding: "utf8" });
-    // o clang só escreve a tabela, sem ligar nada, e assim diz a disposição dos dois sistemas
+    // clang only writes the table, without linking anything, and so says the layout of both systems
     const tables = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"].map((target) => {
       const result = spawnSync("clang", [`--target=${target}`, "-S", "-emit-llvm", "-o", "-", join(folder, "layout.c")], { encoding: "utf8" });
       const table = result.stdout.match(/@places = .*?\[\d+ x i32\] \[(.*?)\]/)?.[1];
@@ -207,18 +207,18 @@ ${small.map(({ type, list }) => {
   console.log(`disposição: ${total} tipos, ${places} lugares iguais aos do clang para Linux e para Windows`);
 }
 
-// ---------------------------------------------------------------- programas
-// Cada pedaço é escrito nas duas linguagens ao mesmo tempo: [Types, JavaScript].
+// ---------------------------------------------------------------- programs
+// Each piece is written in both languages at the same time: [Types, JavaScript].
 
 type Both = readonly [string, string];
 interface Variable { name: string; type: Struct; changes: boolean }
 let types: Struct[] = [];
 let scope: Variable[] = [];
-let numbers: { name: string; type: Scalar }[] = []; // variáveis de número. Em JavaScript, cada uma é um vetor de um elemento
-let owned = false; // há um vetor own de cada tipo, que o programa recebe com `ref`
-let lent: string[] = []; // variáveis que uma chamada ainda não feita já recebeu com `ref`
+let numbers: { name: string; type: Scalar }[] = []; // number variables. In JavaScript, each one is an array of one element
+let owned = false; // there is an own array of each type, which the program receives with `ref`
+let lent: string[] = []; // variables that a call not yet made has already received with `ref`
 interface Work { name: string; first: Struct; second: Scalar }
-let works: Work[] = []; // funções sorteadas que recebem lugares
+let works: Work[] = []; // random functions that receive places
 let names = 0;
 const seen: Record<string, number> = {};
 const count = (what: string) => void (seen[what] = (seen[what] ?? 0) + 1);
@@ -235,8 +235,8 @@ function literal(type: Scalar): string {
   return String(below(120));
 }
 
-// Um lugar achado por índices que o programa calcula: a raiz e cada passo são avaliados em ordem, e só depois o
-// lugar é achado (types-4.md, "A place is found last"). Em JavaScript: a raiz e a lista de passos.
+// A place found by indices that the program computes: the root and each step are evaluated in order, and only then is the
+// place found (types-4.md, "A place is found last"). In JavaScript: the root and the list of steps.
 function steps(root: Both, path: string): { types: string; root: string; steps: string } {
   const list = path.match(/[A-Za-z_]\w*|\[\d+\]/g)!;
   let text = root[0];
@@ -258,7 +258,7 @@ function steps(root: Both, path: string): { types: string; root: string; steps: 
   return { types: text, root: root[1], steps: `[${inside.join(", ")}]` };
 }
 
-// Uma parte deste tipo, dentro de algum lugar do mundo ou de uma variável.
+// A part of this type, inside some place of the world or of a variable.
 function deep(type: Type, changes: boolean): ReturnType<typeof steps> | null {
   const owners = types.flatMap((one) => parts(one).filter((part) => part.type === type && part.path.includes("[")).map((part) => ({ one, part })));
   if (owners.length === 0) return null;
@@ -316,7 +316,7 @@ function scalar(type: Scalar, depth: number): Both {
   return [`(${a[0]} ${operator} ${b[0]})`, typed(type, `${a[1]} ${operator} ${b[1]}`)];
 }
 
-// Um campo desse tipo, de algum valor que o tenha.
+// A field of this type, of some value that has it.
 function field(type: Scalar, depth: number): Both | null {
   const owners = types.flatMap((one) => leaves(one).filter((leaf) => leaf.type === type).map((leaf) => ({ one, leaf })));
   if (owners.length === 0) return null;
@@ -325,7 +325,7 @@ function field(type: Scalar, depth: number): Both | null {
   return [`${value[0]}.${leaf.path}`, `${value[1]}.${leaf.path}`];
 }
 
-// Um índice: quase sempre dentro do vetor, e às vezes de uma função que muda o vetor.
+// An index: almost always inside the array, and sometimes from a function that changes the array.
 function index(): Both {
   const way = below(10);
   if (way === 0) {
@@ -337,7 +337,7 @@ function index(): Both {
   return [String(i), String(i)];
 }
 
-// Um lugar que tem um valor deste tipo inteiro: variável, elemento, campo de objeto ou parte de outro struct.
+// A place that has a whole value of this type: variable, element, field of an object or part of another struct.
 function place(type: Struct | Fixed, changes: boolean): { read: Both; root: "variable" | "element" | "object"; base: Both; at: Both; path: string } | null {
   const holders: { of: Struct; path: string }[] = isFixed(type) ? [] : [{ of: type, path: "" }];
   for (const other of types) {
@@ -372,7 +372,7 @@ function object(type: Struct, depth: number): Both {
   return [`{ ${text[0]} }`, `{ ${text[1]} }`];
 }
 
-// Um lugar para `ref`: uma variável, ou uma parte de uma. Em JavaScript, o recipiente e a chave dele.
+// A place for `ref`: a variable, or a part of one. In JavaScript, the container and its key.
 function lend(type: Type): { given: Both; name: string } | null {
   const owners = scope.filter((one) => one.changes && !lent.includes(one.name));
   const inside = owners.flatMap((one) => parts(one.type).filter((part) => part.type === type).map((part) => ({ one, part })));
@@ -400,7 +400,7 @@ function lend(type: Type): { given: Both; name: string } | null {
   return { given: [found.types, `reach(${found.root}, ${found.steps})`], name: one.name };
 }
 
-// Chama uma função que muda o lugar e devolve o valor antigo.
+// Calls a function that changes the place and returns the old value.
 function poke(type: Type, depth: number): Both | null {
   const place = lend(type);
   if (place === null) return null;
@@ -414,7 +414,7 @@ function poke(type: Type, depth: number): Both | null {
   const way = chance(25) ? "kept_" : "";
   return [`${way}${name}(ref ${place.given[0]}, ${given[0]})`, `${name}(${place.given[1]}, ${given[1]})`];
 }
-let types2: Type[] = []; // os tipos que têm poke
+let types2: Type[] = []; // the types that have poke
 
 const value = (type: Type, depth: number): Both => (typeof type === "string" ? scalar(type, Math.max(depth, 0)) : whole(type, depth, false));
 
@@ -431,7 +431,7 @@ function array(type: Fixed, depth: number, typed: boolean): Both {
   return [`[${text[0]}]`, `[${text[1]}]`];
 }
 
-// Um valor deste tipo. Com typed, o tipo não pode vir do lugar onde ele é usado.
+// A value of this type. With typed, the type cannot come from the place where it is used.
 function whole(type: Struct | Fixed, depth: number, typed: boolean): Both {
   if (chance(10)) {
     const found = deepValue(type);
@@ -475,7 +475,7 @@ function whole(type: Struct | Fixed, depth: number, typed: boolean): Both {
     const other = whole(type, depth - 1, false);
     return [`(w.m_${name} ?? ${other[0]})`, `(copy(w.m_${name}) ?? ${other[1]})`];
   }
-  if (way === 13 && chance(50)) { // o valor lido antes não pode ser o que a chamada seguinte deixou
+  if (way === 13 && chance(50)) { // the value read before cannot be what the next call left
     const own = scope.filter((one) => one.changes && one.type === type && !lent.includes(one.name));
     if (own.length > 0) {
       count("valor lido antes do ref");
@@ -510,7 +510,7 @@ function whole(type: Struct | Fixed, depth: number, typed: boolean): Both {
   return [`(w.a_${name}.pop() ?? ${other[0]})`, `(w.a_${name}.pop() ?? ${other[1]})`];
 }
 
-// Um literal que lê o valor antigo do próprio lugar onde vai ser guardado. Com stops, um dos campos pode lançar.
+// A literal that reads the old value of the very place where it will be stored. With stops, one of the fields can throw.
 function fromItself(type: Struct, from: Both, stops: boolean): Both {
   const list = leaves(type);
   const last = type.fields.findLastIndex((one) => typeof one.type === "string");
@@ -544,7 +544,7 @@ function assign(depth: number): Both {
       count("grava em lugar achado por último, em [T; N]");
       const right = value(kind, depth);
       const compound = isFloat(kind) && chance(50);
-      // Uma variável é um lugar só: se o valor a troca inteira por um `ref`, a parte gravada é a do valor novo.
+      // A variable is a single place: if the value replaces it whole through a `ref`, the part written is that of the new value.
       return [
         `${found.types} ${compound ? "-" : ""}= ${right[0]};`,
         `{ const r = ${found.root}; const s = ${found.steps}; ${compound ? "const old = at(r, s); " : ""}const v = ${right[1]}; put(${found.root.startsWith("w.") ? "r" : found.root}, s, ${compound ? typed(kind, "old - v") : "v"}); }`,
@@ -566,7 +566,7 @@ function assign(depth: number): Both {
   const again = found.root === "element" ? `element(a, i)${found.path}${path}` : `${found.base[1]}${found.path}${path}`;
   const start = found.root === "element" ? `const a = ${found.base[1]}; const i = ${found.at[1]}; ` : "";
   const result = !compound ? "v" : typed(kind, `old ${operator} v`);
-  // trocar o elemento inteiro é gravar no vetor; o resto grava dentro do que está lá agora
+  // replacing the whole element is writing to the array; the rest writes inside what is there now
   const store = found.root === "element" && found.path + path === "" ? `element(a, i); a[i] = v;` : `${again} = ${result};`;
   return [types2, `{ ${start}${compound ? `const old = ${again}; ` : ""}const v = ${right[1]}; ${store} }`];
 }
@@ -584,7 +584,7 @@ function block(depth: number, size: number): Both {
   return inside;
 }
 
-// Uma chamada só pelo que ela muda, talvez de uma função sorteada, que pode lançar no fim.
+// A call only for what it changes, perhaps of a random function, which can throw at the end.
 function changes(): Both | null {
   const ready = works.filter((one) => scope.some((other) => other.changes && other.type === one.first && !lent.includes(other.name)));
   const one = ready.length > 0 && chance(60) ? pick(ready) : null;
@@ -611,14 +611,14 @@ function changes(): Both | null {
   count("função sorteada com ref");
   const k = below(3);
   const call = `${one.name}(${name}$, ${b.given[1]}, w, ${k})`;
-  // a variável inteira volta também quando a função lança
+  // the whole variable also comes back when the function throws
   return [
     `try { try ${one.name}(ref ${name}, ref ${b.given[0]}, ref w, ${k}); } catch (e) { switch (e.kind) { case "Refused": print("refused"); break; } }`,
     `{ const box$ = [${name}]; try { ${call.replace(`${name}$`, "[box$, 0]")}; } catch (e) { if (e !== refused) throw e; ${name} = box$[0]; print("refused"); } ${name} = box$[0]; }`,
   ];
 }
 
-// `fill` e `set` de um [T; N] em qualquer lugar. O lugar é achado depois dos argumentos, e os índices dele, antes.
+// `fill` and `set` of a [T; N] in any place. The place is found after the arguments, and its indices, before.
 function writes(): Both | null {
   const outer = lent;
   const made = written();
@@ -644,7 +644,7 @@ function written(): Both | null {
   const from = pick(same);
   const other = chance(70) ? deep(from, false) ?? plainPlace(from) : null;
   const list = other === null ? array(from, 2, false) : null;
-  if (other === null && list![0].startsWith("new Array")) return null; // o tipo não vem do lugar
+  if (other === null && list![0].startsWith("new Array")) return null; // the type does not come from the place
   const size = other === null ? 0 : from.size;
   const numbers = chance(30) ? [] : [below(type.size + 1), below(size + 1), size].slice(0, 1 + below(3)).map((n) => (chance(3) ? n + 3 : n));
   if (numbers.length === 3) numbers[2] = Math.min(numbers[2]!, numbers[1]! + below(type.size + 1));
@@ -655,7 +655,7 @@ function written(): Both | null {
   ];
 }
 
-// Um [T; N] que é um campo direto, sem índices.
+// A [T; N] that is a direct field, without indices.
 function plainPlace(type: Fixed): ReturnType<typeof steps> | null {
   const owners = types.flatMap((one) => one.fields.filter((field) => field.type === type).map((field) => ({ one, field })));
   if (owners.length === 0) return null;
@@ -805,7 +805,7 @@ function statement(depth: number): Both {
   return [`if (same<f64>(${a[0]}) < ${b[0]}) {\n${yes[0]}\n} else {\n${no[0]}\n}`, `if (${a[1]} < ${b[1]}) {\n${yes[1]}\n} else {\n${no[1]}\n}`];
 }
 
-// O mundo tem um vetor, um objeto e um valor que pode faltar de cada tipo, e as funções que mudam tudo isso.
+// The world has an array, an object and a value that may be missing of each type, and the functions that change all this.
 function helpers(): Both {
   const one = (type: Type, k: string, i: number, js: boolean): string => {
     if (typeof type !== "string") return made(type, `(${k} + ${i + 1})`, js);
@@ -827,7 +827,7 @@ function helpers(): Both {
     `w.o_${name}.${leaves(types.find((one) => one.name === name)!)[0]!.path} = make_${name}(k + 5).${leaves(types.find((one) => one.name === name)!)[0]!.path};`,
   ]);
   types2 = [...SCALARS, ...types, ...new Set(types.flatMap((one) => parts(one)).map((part) => part.type).filter((one) => typeof one !== "string" && isFixed(one)))];
-  // muda o valor inteiro, depois uma parte, e empresta o lugar outra vez
+  // changes the whole value, then a part, and lends the place again
   const pokes = types2.map((type, i): Both => {
     const name = nameOf(type);
     const list = leaves(type);
@@ -989,14 +989,14 @@ ${programs.map((_, i) => `    case "${i}": p${i}(); break;\n`).join("")}    defa
   return { text, expected, output: "" };
 }
 
-// No Wine, os dois executáveis são do Windows.
+// On Wine, both executables are Windows ones.
 const command = (path: string, given: string[]) => (wine === null ? [path, ...given] : [...wine.prefix, wine.loader, path, ...given]);
 function launch(path: string, given: string[]): { status: number | null; signal: string | null; stdout: string; stderr: string } {
   const [first, ...rest] = command(path, given);
   return spawnSync(first!, rest, { encoding: "utf8" });
 }
 
-// As linhas de um programa que precisa terminar com 0 e escrever uma para cada caso, e nenhuma a mais.
+// The lines of a program that has to end with 0 and write one for each case, and no more.
 function linesOf(output: string, count: number, text: string): string[] {
   const { status, signal, stdout, stderr } = launch(output, []);
   const lines = stdout.replaceAll("\r", "").split("\n");
@@ -1019,7 +1019,7 @@ function start(path: string, given: string[]): Promise<{ status: number | null; 
   });
 }
 
-const did: Record<string, number> = {}; // em quantos arquivos o otimizador fez cada coisa
+const did: Record<string, number> = {}; // in how many files the optimizer did each thing
 async function programs(): Promise<void> {
   const total = Number(options.count);
   let next = 0;
@@ -1059,9 +1059,9 @@ async function programs(): Promise<void> {
   console.log(`${total} programas a partir da semente ${options.seed}: ${failures} falhas; ${JSON.stringify(seen)}; otimizados, em grupos de ${EACH}: ${JSON.stringify(did)}`);
 }
 
-// ---------------------------------------------------------------- fill e set
-// Vetores own, de tamanho fixo e gerenciados, de todos os tipos de número, com todos os tamanhos pequenos, contra
-// vetores de JavaScript. A origem e o destino são muitas vezes o mesmo vetor.
+// ---------------------------------------------------------------- fill and set
+// own, fixed-size and managed arrays, of all the number types, with all the small sizes, against
+// JavaScript arrays. The source and the destination are often the same array.
 function movements(): void {
   const total = Number(options.moves);
   let made = 0;

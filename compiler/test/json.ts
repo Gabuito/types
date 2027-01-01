@@ -1,6 +1,6 @@
-// Confere std/json: a JSONTestSuite contra o Node, textos feitos para custar caro, e textos e tipos sorteados contra
-// um leitor escrito aqui, que segue a seção 8 de docs/types-3.md.
-// Uso: node compiler/test/json.ts [--wine] [--seed N] [--count N] [--compiler ARQUIVO] [--work PASTA]
+// Checks std/json: the JSONTestSuite against Node, texts made to be expensive, and random texts and types against
+// a reader written here, which follows section 8 of docs/types-3.md.
+// Usage: node compiler/test/json.ts [--wine] [--seed N] [--count N] [--compiler FILE] [--work DIR]
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -30,7 +30,7 @@ function build(name: string, source: string, extra: string[] = []): string {
   if (built.exit !== 0) throw new Error(`${source} não compilou: ${built.stderr.slice(0, 2000)}`);
   return program;
 }
-// O que o programa escreveu, com os bytes de cada linha.
+// What the program wrote, with the bytes of each line.
 function start(program: string, commands: string[]) {
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, program, ...commands] : [program, ...commands];
   return run(command, "", { timeoutMs: 300_000, cwd: folder });
@@ -56,7 +56,7 @@ function all(cases: readonly (readonly [string, string | Uint8Array])[]): string
   return lines;
 }
 
-// Cada recusa de um tipo tem o seu caminho, também com várias no mesmo programa.
+// Each refusal of a type has its own path, also with several in the same program.
 const refused = join(folder, "recusas.ty");
 writeFileSync(refused, `import { parseJson } from "std/json";
 interface A { f: () => void; }
@@ -80,8 +80,8 @@ expect("um caminho em cada recusa", run([compiler, "check", refused], "", { time
 
 // ---------------------------------------------------------------- JSONTestSuite
 
-// Dos arquivos i_, em que a RFC deixa a escolha: números de qualquer tamanho são aceitos, porque JsonValue guarda o texto
-// deles, e 500 níveis também. Bytes que não são UTF-8, um BOM e metades de pares são recusados.
+// Of the i_ files, where the RFC leaves the choice: numbers of any size are accepted, because JsonValue keeps their
+// text, and so are 500 levels. Bytes that are not UTF-8, a BOM and halves of pairs are refused.
 const suite = Object.entries(JSON.parse(readFileSync(join(import.meta.dirname, "json-suite.json"), "utf8")) as Record<string, string>)
   .map(([name, text]) => ({ name, bytes: Buffer.from(text, "base64") }));
 const accepts = (name: string) => name.startsWith("y_") || name.startsWith("i_number_") || name === "i_structure_500_nested_arrays.json";
@@ -102,7 +102,7 @@ suite.forEach(({ name, bytes }, i) => {
   if (accepted && line.startsWith("ok ")) expect(`${name} lido`, JSON.stringify(JSON.parse(line.slice(3))), JSON.stringify(read));
 });
 
-// ---------------------------------------------------------------- casos escolhidos
+// ---------------------------------------------------------------- chosen cases
 
 const order = `{"id":-9223372036854775808,"items":[{"name":"a\\"b","price":{"cents":18446744073709551615,"currency":"R$"},"count":255,"note":"x","level":"middle \\"é\\""},{"name":"","price":{"cents":0,"currency":""},"count":0,"level":null}],"extra":{"x":1.5,"y":-2},"paid":true,"more":{"z":[null,true,-0.10e+3,"\\u001f"]}}`;
 const item = (part: string) => `{"id":1,"items":[${part}],"extra":{},"paid":false,"more":0}`;
@@ -186,11 +186,11 @@ expect("o que não se escreve", said(program, []).map((line) => line.replace(/^\
   `${`$${"[0]".repeat(1000)}`.slice(0, 200)} there are more than 1000 levels, or an object is inside itself`,
 ].join("\n"));
 
-// ---------------------------------------------------------------- textos feitos para custar caro
+// ---------------------------------------------------------------- texts made to be expensive
 
-// Tempo: 6 MB em menos de 3 segundos. Reler cada objeto para achar a marca custaria mil vezes mais.
-// Memória, medida no Linux: até 64 vezes o texto, com o valor. É a de todo o processo, menos a de um que só lê o arquivo.
-const SIZE = collect ? 20_000 : 6_000_000; // com --collect, o tempo é o das coletas
+// Time: 6 MB in less than 3 seconds. Rereading each object to find the tag would cost a thousand times more.
+// Memory, measured on Linux: up to 64 times the text, with the value: that of the process, minus that of one that only reads the file.
+const SIZE = collect ? 20_000 : 6_000_000; // with --collect, the time is that of the collections
 const many = (part: string) => `[${Array(Math.floor(SIZE / (part.length + 1))).fill(part).join()}]`;
 const nested = (levels: number) => deep(levels, `{"radius":1,"inside":`, "null", `,"kind":"circle"}`);
 const costly: [string, string, string][] = [
@@ -212,7 +212,7 @@ for (const [type, name, value] of costly) {
   expect(`memória de ${name.slice(0, 60)}: ${times.toFixed(1)} vezes o texto`, times <= 64, true);
 }
 
-// ---------------------------------------------------------------- tipos e textos sorteados
+// ---------------------------------------------------------------- random types and texts
 
 let state = seed >>> 0;
 function random(n: number): number {
@@ -264,7 +264,7 @@ function drawFields(without: string): Field[] {
     return { name, type, orNull: mode === 1, optional: mode === 2 };
   });
 }
-// Declara um tipo com nome, que pode citar os anteriores e, com null ou em um vetor, a si mesmo.
+// Declares a type with a name, which can cite the previous ones and, with null or in an array, itself.
 function declare(index: number): string {
   const name = `T${index}`;
   const n = random(5);
@@ -299,7 +299,7 @@ function declare(index: number): string {
   return `type ${name} = ${type.cases.map(({ fields }) => `| { ${shown(fields, ";")} }`).join(" ")};`;
 }
 
-// Um texto do tipo, sem o que ele permite variar.
+// A text of the type, without what it allows to vary.
 const text = (value: string) => JSON.stringify(value);
 const NUMBERS = ["0", "1.5", "0.1", "1e-7", "123456789012", "5e-324", "1.7976931348623157e+308", "-2.5", "100"];
 function drawValue(type: Type, depth: number): string {
@@ -335,9 +335,9 @@ function drawAny(depth: number): string {
   return `{${[...new Set(inside)].map((value, i) => `${text(TEXTS[i]!)}:${value}`).join()}}`;
 }
 
-// ---------------------------------------------------------------- o leitor de conferência
+// ---------------------------------------------------------------- the checking reader
 
-// Lê os bytes como o tipo e devolve o texto que stringifyJson deve escrever, ou lança onde está o primeiro problema.
+// Reads the bytes as the type and returns the text that stringifyJson must write, or throws where the first problem is.
 class Problem extends Error {
   readonly at: number;
   readonly path: string;
@@ -405,7 +405,7 @@ class Reader {
     this.at += word.length;
     return word;
   }
-  // Os pares de um objeto. O caminho de cada chave vai do fim dela até a vírgula ou o }.
+  // The pairs of an object. The path of each key goes from its end to the comma or the }.
   pairs(each: (key: string, quote: number, named: string) => void) {
     this.take("{");
     let before = "";
@@ -546,7 +546,7 @@ function model(bytes: Buffer, type: Type, exact: boolean): string {
     return `ok ${read}`;
   } catch (e) {
     if (!(e instanceof Problem)) throw e;
-    if (bad <= e.at && bad < bytes.length) return `no ${bad}`; // o caminho é o de quem lia ali, que o modelo não guarda
+    if (bad <= e.at && bad < bytes.length) return `no ${bad}`; // the path is that of whoever was reading there, which the model does not keep
     const path = Buffer.from(e.path);
     let end = Math.min(200, path.length);
     while (end < path.length && (path[end]! & 0xc0) === 0x80) end--;
@@ -554,7 +554,7 @@ function model(bytes: Buffer, type: Type, exact: boolean): string {
   }
 }
 
-// O mesmo conteúdo com espaços, outra ordem dos campos, escapes e campos que o tipo não tem.
+// The same contents with spaces, another order of the fields, escapes and fields that the type does not have.
 function vary(value: string, ordered = false): string {
   const space = () => random(8) === 0 ? pick([" ", "  ", "\t", "\r"]) : "";
   const reader = new Reader(Buffer.from(value), false);
@@ -586,7 +586,7 @@ function vary(value: string, ordered = false): string {
     : `"${[...value].map((c) => c < " " || c === "\"" || c === "\\" || random(3) === 0 ? [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join("") : c).join("")}"`;
   return space() + go() + space();
 }
-// Um texto estragado em um lugar. Sem LF, que separa os textos.
+// A text damaged in one place. Without LF, which separates the texts.
 function spoil(value: string): Buffer {
   const bytes = Buffer.from(value);
   const at = random(bytes.length + 1);

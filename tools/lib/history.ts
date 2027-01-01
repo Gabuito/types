@@ -2,14 +2,14 @@ import { type Measure, type Results, implementations, median, typesTotals } from
 import type { Release } from "./git.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
-// Uma linha de historico.jsonl: um commit da main em um sistema.
+// A line of historico.jsonl: a commit of main on one system.
 export interface Entry {
   commit: string;
   date: string;
   platform: string;
   machine: string;
   compiler: string | null;
-  // Ausentes nas entradas antigas.
+  // Missing in the old entries.
   node?: string;
   notes?: string[];
   totals: ReturnType<typeof typesTotals>;
@@ -41,16 +41,16 @@ export function findMeasure(entry: Measured, program: string, implementation: st
   return entry.measures.find((item) => item.program === program && item.implementation === implementation);
 }
 
-// A razão contra o C, medido na mesma máquina e nas mesmas rodadas, cancela a maior parte do que
-// muda de um dia para outro. Não cancela a troca de processador: com os mesmos bytes, a razão de um
-// programa já foi de 0,33 em um e de 0,82 em outro. Por isso só se comparam tempos do mesmo.
+// The ratio against C, measured on the same machine and in the same rounds, cancels most of what
+// changes from one day to another. It does not cancel a change of processor: with the same bytes, the ratio of one
+// program has already been 0.33 on one and 0.82 on another. So only times of the same one are compared.
 export function timeRatio(entry: Measured, program: string, implementation: string): number | undefined {
   const measured = findMeasure(entry, program, implementation);
   const base = findMeasure(entry, program, "c-O0");
   return measured && base ? measured.medianMs / base.medianMs : undefined;
 }
 
-// A menor e a maior razão que a dispersão das duas medidas permite.
+// The smallest and the largest ratio that the spread of both measurements allows.
 function timeRange(entry: Measured, program: string, implementation: string): [low: number, high: number] | undefined {
   const measured = findMeasure(entry, program, implementation);
   const base = findMeasure(entry, program, "c-O0");
@@ -67,25 +67,25 @@ export interface Regression {
   metric: string;
   before: number;
   now: number;
-  // O aumento passou do limite, mas cabe na dispersão, e uma segunda medição não o confirmou.
+  // The increase went past the limit, but fits in the spread, and a second measurement did not confirm it.
   inconclusive: boolean;
-  // Razão da segunda medição, se houve.
+  // Ratio of the second measurement, if there was one.
   again?: number;
-  // A versão lançada com que se comparou; sem ela, foram as medidas anteriores.
+  // The released version compared with; without it, it was the previous measurements.
   release?: string;
 }
 
 export interface Comparison {
   regressions: Regression[];
-  // Sistemas em que não há tempo anterior do mesmo processador: não se sabe se houve regressão.
+  // Systems with no previous time from the same processor: it is not known whether there was a regression.
   uncompared: string[];
 }
 
 const window = 10;
 
-// Compara a última entrada de cada sistema com as 10 anteriores: os tempos, com as 10 anteriores
-// que vieram do mesmo processador, mesmo que outras tenham vindo depois delas. Compara também com
-// a última versão lançada: uma piora lenta, de pouco em pouco, leva junto as 10 anteriores.
+// Compares the last entry of each system with the 10 previous ones: the times, with the 10 previous
+// ones that came from the same processor, even if others came after them. Also compares with
+// the last released version: a slow worsening, bit by bit, takes the 10 previous ones along.
 export function findRegressions(entries: Entry[], releases: Release[]): Comparison {
   const newestFirst = [...releases].sort((a, b) => compareVersions(parseVersion(b.version), parseVersion(a.version)));
   const found: Regression[] = [];
@@ -97,7 +97,7 @@ export function findRegressions(entries: Entry[], releases: Release[]): Comparis
     const alike = series.slice(0, -1).filter((entry) => entry.machine === latest.machine && entry.measures.length > 0).slice(-window);
     const programs = new Set(latest.measures.map((measure) => measure.program));
     if (programs.size > 0 && alike.length === 0) uncompared.push(platform);
-    // O próprio commit de uma versão se compara com a versão anterior.
+    // The very commit of a version is compared with the previous version.
     const release = newestFirst.find((item) => item.commit !== latest.commit);
     const atRelease = series.filter((entry) => entry.commit === release?.commit);
     const baselines: { earlier: Entry[]; alike: Entry[]; release?: string | undefined }[] = [
@@ -139,7 +139,7 @@ export function findRegressions(entries: Entry[], releases: Release[]): Comparis
         };
         const smallest = (values: number[]) => Math.min(...values);
 
-        // Instruções e tamanho quase não têm ruído: basta uma entrada anterior.
+        // Instructions and size have almost no noise: one previous entry is enough.
         const binary = (entry: Entry) => findMeasure(entry, program, "types-build");
         compare("instruções", (entry) => binary(entry)?.instructions, smallest, 1.03, 1);
         compare("bytes do binário", (entry) => binary(entry)?.binaryBytes, smallest, 1.1, 1);

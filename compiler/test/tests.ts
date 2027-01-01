@@ -1,6 +1,6 @@
-// Confere `types test` e std/test: o que é relatado de cada teste, a ordem, o tempo, a pasta própria, o que fica no
-// binário, e assertEqual contra um comparador escrito a partir do documento.
-// Uso: node compiler/test/tests.ts [--wine] [--work PASTA] [--count N]
+// Checks `types test` and std/test: what is reported of each test, the order, the time, the directory of its own, what stays
+// in the binary, and assertEqual against a comparer written from the document.
+// Usage: node compiler/test/tests.ts [--wine] [--work DIR] [--count N]
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -36,7 +36,7 @@ function write(name: string, text: string) {
   writeFileSync(join(folder, name), text);
   return name;
 }
-// O que foi relatado, sem o tempo, que não se repete.
+// What was reported, without the time, which does not repeat.
 function told(args: string[], cwd = folder): { exit: number | null; tests: Told[]; end: End } {
   const { exit, stdout, stderr } = types(["test", ...args, "--json"], cwd);
   const lines = stdout.split("\n").slice(0, -1).map((line) => JSON.parse(line));
@@ -50,7 +50,7 @@ function told(args: string[], cwd = folder): { exit: number | null; tests: Told[
   return { exit, tests: lines, end };
 }
 
-// ---------------------------------------------------------------- o que é relatado
+// ---------------------------------------------------------------- what is reported
 
 const HEAD = `import { assert, assertEqual, fail, testDirectory } from "std/test";
 import { closeFile, createFile, readDirectory, stat } from "std/fs";
@@ -77,7 +77,7 @@ type Wanted = Partial<Told> & { result: string };
 const cases: [string, string, string, Wanted][] = [];
 const add = (name: string, body: string, wanted: Wanted, uses = "") => cases.push([name, body, uses, wanted]);
 const failed = (reason: string, failedAt: string | undefined, output = ""): Wanted => ({ result: "failed", reason, ...(failedAt === undefined ? {} : { failedAt }), output });
-const HERE = "@"; // a posição de § no corpo
+const HERE = "@"; // the position of § in the body
 
 add("passa", "assert(true);", { result: "passed" });
 add("escreve e passa", `print("nada disto aparece"); try err("defect D0001 index_out_of_bounds at a.ty:1:1");`, { result: "passed" });
@@ -111,7 +111,7 @@ for (const [name, body, uses, one] of cases) {
   const start = `test("${name.replaceAll('"', '\\"')}", () => { `;
   const place = Buffer.byteLength(start + body.split("§")[0]!) + 1;
   const { output, ...rest } = one;
-  // O que a std diz do teste é um defeito na chamada dela, que ainda não voltou.
+  // What std says of the test is a defect at the call to it, which has not returned yet.
   const calls = one.failedAt === HERE && one.reason?.startsWith("D0009") ? { calls: [{ function: `test ${start.slice(5, -10)}`, at: `relatos.ty:${line}:${place}` }] } : {};
   source += `${start}${body.replace("§", "")} })${uses === "" ? "" : ` uses ${uses}`};\n`;
   wanted.push({ test: name.replaceAll("\\\\", "\\"), at: `relatos.ty:${line}:1`, ...rest, ...(one.failedAt === HERE ? { failedAt: `relatos.ty:${line}:${place}` } : {}), ...calls, ...(output === undefined ? {} : { output }) });
@@ -123,7 +123,7 @@ write("relatos.ty", source);
   expect("um relato por teste", tests.length, wanted.length);
   wanted.forEach((want, i) => {
     const got = tests[i] ?? { test: "", at: "", result: "" };
-    if (want.test === "defeito" || want.test === "pilha") { // a posição é a de dentro da expressão
+    if (want.test === "defeito" || want.test === "pilha") { // the position is that of inside the expression
       expect(`${want.test}: tem posição`, got.failedAt?.startsWith("relatos.ty:"), true);
       delete got.failedAt;
     }
@@ -149,7 +149,7 @@ write("relatos.ty", source);
   expect("o texto para uma pessoa", [exit, stdout.replace(/\(\d+ ms\)/, "(N ms)")], [1, `FAILED ${at.at} fail (N ms)\n  ${at.reason} at ${at.failedAt}\n    called by test "fail" at ${at.failedAt}\n  output:\n    antes\n    erros\n0 passed, 1 failed, seed 3\n`]);
 }
 
-{ // Quem chamou: o nome de um teste pode ter " at " e aspas, e 105 também diz.
+{ // Who called: the name of a test can have " at " and quotes, and 105 says it too.
   write("chamadas.ty", `function deep(n: u32, list: u32[]): u32 { return n === 0 ? list[7] : deep(n - 1, list) + 1; }
 test("a \\"b\\" at c.ty:1:1", () => { const run = (n: u32): u32 => deep(n, [1]); print(\`\${run(40)}\`); }) uses io.out;
 test("cheia", () => { print("a".repeat(1 << 62)); }) uses io.out;
@@ -166,7 +166,7 @@ test("cheia", () => { print("a".repeat(1 << 62)); }) uses io.out;
   expect("quem chamou, para uma pessoa", stdout.replace(/\(\d+ ms\)/, "(N ms)"), `FAILED chamadas.ty:2:1 a "b" at c.ty:1:1 (N ms)\n  D0001 index_out_of_bounds at chamadas.ty:1:64\n    index 7, length 1\n${line.repeat(24)}    ... 11 more calls\n${line.repeat(5)}    called by a function in ${name} at chamadas.ty:2:66\n    called by ${name} at chamadas.ty:2:89\n0 passed, 1 failed, seed 3\n`);
 }
 
-{ // O limite de bytes. Escrever 16 MiB no Wine, com o computador ocupado, passa dos 3000 ms.
+{ // The byte limit. Writing 16 MiB on Wine, with the computer busy, goes past the 3000 ms.
   const much = failed("it wrote more than 16 MiB", undefined, "muita");
   const outputs: [string, string, Partial<Told>][] = [
     ["16777216 bytes de erros", `const text = "x".repeat(16_777_216); writeError(text);`, { result: "passed" }],
@@ -183,7 +183,7 @@ test("cheia", () => { print("a".repeat(1 << 62)); }) uses io.out;
   expect("relatos do limite de bytes", [exit, tests, end], [1, outputs.map(([name, , want], i) => ({ test: name, at: `muito.ty:${i + 1}:1`, ...want })), { passed: 1, failed: 3, seed: 9 }]);
 }
 
-// ---------------------------------------------------------------- opções
+// ---------------------------------------------------------------- options
 
 write("dois.ty", `import { assert } from "std/test";\nexport function main(): void {}\ntest("um", () => {});\ntest("dois", () => { assert(true); });\n`);
 write("tres.ty", `import { two } from "./dentro/b.ty";\ntest("três", () => { print(\`\${two()}\`); });\n`);
@@ -205,7 +205,7 @@ for (const args of [["--jobs", "0", "dois.ty"], ["dois.ty", "--jobs"], ["--seed"
   expect(`uso errado: ${args.join(" ")}`, types(["test", ...args]).exit, 2);
 }
 
-// ---------------------------------------------------------------- ordem e tempo
+// ---------------------------------------------------------------- order and time
 
 write("ordem.ty", `import { closeFile, openAppend } from "std/fs";\n${Array.from({ length: 12 }, (_, i) => `test("${i}", () => { const f = try openAppend("ordem.txt"); try f.write("${i} "); try closeFile(f); }) uses fs.write;\n`).join("")}`);
 const order = (...args: string[]) => {
@@ -222,7 +222,7 @@ const drawn = order();
 expect("a semente relatada repete a ordem", order("--seed", `${drawn.seed}`).order, drawn.order);
 expect("sem --seed, ela é sorteada", order().seed === drawn.seed, false);
 
-// Cada teste vê quantos outros estão rodando, pelos arquivos que existem enquanto rodam.
+// Each test sees how many others are running, by the files that exist while they run.
 mkdirSync(join(folder, "vivos"));
 write("juntos.ty", `import { closeFile, createFile, readDirectory, remove } from "std/fs";\nimport { sleep } from "std/time";\nimport { fail } from "std/test";\n${Array.from({ length: 9 }, (_, i) => `test("${i}", () => { const f = try createFile("vivos/${i}"); try closeFile(f); sleep(300); print(\`\${(try readDirectory("vivos")).length}\`); sleep(300); try remove("vivos/${i}"); fail(""); }) uses fs.read, fs.write, time.sleep;\n`).join("")}`);
 for (const jobs of [1, 3]) {
@@ -231,14 +231,14 @@ for (const jobs of [1, 3]) {
   expect(`até ${jobs} de uma vez`, [Math.max(...seen), seen.length], [jobs, 9]);
 }
 
-// Mais testes ao mesmo tempo do que os arquivos que o sistema deixa abrir: os outros esperam.
+// More tests at the same time than the files that the system allows open: the others wait.
 if (process.platform === "linux" && !wine) {
   write("muitos.ty", `import { sleep } from "std/time";\n${Array.from({ length: 24 }, (_, i) => `test("${i}", () => { sleep(100); }) uses time.sleep;\n`).join("")}`);
   const { stdout } = spawnSync("/bin/sh", ["-c", 'ulimit -n 32; exec "$0" test muitos.ty --jobs 24', compiler], { cwd: folder, encoding: "utf8" });
   expect("com poucos arquivos livres", stdout.split("\n").at(-2)?.replace(/, seed.*/, ""), "24 passed, 0 failed");
 }
 
-// ---------------------------------------------------------------- pastas e o que sobra
+// ---------------------------------------------------------------- directories and what is left over
 
 write("pastas.ty", `import { testDirectory } from "std/test";
 import { closeFile, createFile, makeDirectory } from "std/fs";
@@ -290,20 +290,20 @@ test("x", () => {
 expect("nada fica depois deles", left(), []);
 if (windows) {
   write("nada2.ty", `test("a", () => {});\n`);
-  // O Wine não aceita TMP de fora: quem o define é o cmd.
+  // Wine does not accept TMP from outside: cmd is what sets it.
   const line = `set TMP=C:\\nada&& set TEMP=C:\\nada&& ${wine ? `Z:${compiler.replaceAll("/", "\\")}` : compiler} test nada2.ty`;
   const { exit, stderr } = run([...(wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader] : []), "cmd", "/d", "/c", line], "", { timeoutMs: 60_000, cwd: folder });
   expect("sem a pasta de temporários", [exit, stderr], [2, "types: cannot write a file in the folder for temporary files: see TMP and TEMP\n"]);
 }
 if (!windows && process.getuid!() === 0) {
-  // O root escreve em qualquer pasta: o caso só vale para outro usuário.
+  // Root writes in any directory: the case only holds for another user.
   chmodSync(folder, 0o755);
   const open = join(folder, "de-todos");
   mkdirSync(open);
   chmodSync(open, 0o1777);
   const { status, stderr } = spawnSync(compiler, ["test", "so-leitura.ty"], { cwd: folder, uid: 65534, gid: 65534, env: { ...process.env, TMPDIR: open }, encoding: "utf8" });
   expect("uma pasta em que o usuário não escreve", [status, stderr, readdirSync(open)], [0, "", []]);
-  // E o que não dá para apagar é avisado: uma pasta que outro usuário pôs ali.
+  // And what cannot be deleted is reported: a directory that another user put there.
   const other = spawn(compiler, ["test", "espera.ty"], { cwd: folder, uid: 65534, gid: 65534, env: { ...process.env, TMPDIR: open } });
   let said = "";
   other.stderr.on("data", (part) => (said += part));
@@ -323,11 +323,11 @@ if (!windows && process.getuid!() === 0) {
   expect("avisa do arquivo sem testes", [exit, stdout.endsWith("2 passed, 0 failed, seed 1\n") || /2 passed, 0 failed, seed \d+\n$/.test(stdout), stderr], [0, true, "types: there are no tests in nada.ty\n"]);
 }
 
-// ---------------------------------------------------------------- o que termina antes do fim
+// ---------------------------------------------------------------- what ends before the end
 
 if (!windows) {
-  // Um processo que termina com o código 0 antes do fim do teste. Enquanto ele dorme, o que viria depois é
-  // trocado na memória dele por exit_group(0).
+  // A process that ends with exit code 0 before the end of the test. While it sleeps, what would come next is
+  // replaced in its memory by exit_group(0).
   write("sai.ty", `import { sleep } from "std/time";\ntest("não chega ao fim", () => { print("começou"); sleep(1000); print("acabou"); }) uses time.sleep;\n`);
   const running = spawn(compiler, ["test", "sai.ty", "--json"], { cwd: folder, env: { ...process.env, TMPDIR: temporary } });
   let output = "";
@@ -341,7 +341,7 @@ if (!windows) {
         const now = readFileSync(`/proc/${pid}/syscall`, "utf8").trim().split(" ");
         if (readFileSync(`/proc/${pid}/cmdline`, "utf8").startsWith("types test 0 ") && (now[0] === "35" || now[0] === "230")) place = [pid, Number(now.at(-1))];
       } catch {
-        // de outro usuário, ou já terminou
+        // of another user, or already ended
       }
     }
   }
@@ -354,7 +354,7 @@ if (!windows) {
   const first = JSON.parse(output.split("\n")[0]!);
   expect("terminar com 0 antes do fim é uma falha", [place !== undefined, code, first.result, first.reason, first.output], [true, 1, "failed", "its process ended before the end of the test", "começou\n"]);
 
-  // Quem termina o comando termina os testes, e tudo o que eles iniciaram.
+  // Whoever ends the command ends the tests, and all that they started.
   const signals = ["SIGKILL", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) {
     write("preso.ty", `import { run } from "std/process";\ntest("laço", () => { let i: u64 = 0; while (true) { i++; if (i === 0) { break; } } });\ntest("neto", () => { const r = try run("sh", ["-c", "setsid sleep 987 & sleep 987"], {}); print(\`\${r.code ?? 1}\`); }) uses process.run;\n`);
@@ -364,20 +364,20 @@ if (!windows) {
         const line = readFileSync(`/proc/${pid}/cmdline`, "utf8");
         return line.startsWith("types test ") && line.includes(temporary) || line === "sleep\x00987\x00";
       } catch {
-        return false; // acabou de terminar
+        return false; // has just ended
       }
     });
     const until = async (done: () => boolean, seconds = 5) => {
       for (let i = 0; i < seconds * 20 && !done(); i++) await sleep(50);
       return done();
     };
-    expect(`${signal}: os testes começaram`, await until(() => alive().length >= 4, 60), true); // compilar demora com a máquina cheia
+    expect(`${signal}: os testes começaram`, await until(() => alive().length >= 4, 60), true); // compiling takes long with the machine full
     child.kill(signal);
     expect(`${signal}: nenhum continua`, await until(() => alive().length === 0) || alive(), true);
   }
 }
 
-// ---------------------------------------------------------------- projeto e binário
+// ---------------------------------------------------------------- project and binary
 
 const MAIN = `import { stat } from "std/fs";\nimport { twice } from "./b.ty";\nfunction only<T>(value: T): T { return value; }\nexport function main(): void uses io.out { print(\`\${twice(2)}\`); }\n`;
 const B = `export function twice(n: u32): u32 { return n * 2; }\n`;
@@ -400,7 +400,7 @@ expect("o binário não muda com os testes", image("com").equals(without), true)
   expect("os testes do projeto, também do arquivo que ninguém importa", [exit, tests.map((one) => `${one.at} ${one.result}`), end.passed], [0, ["src/main.ty:5:1 passed", "src/main.ty:6:1 passed", "src/b_test.ty:3:1 passed"], 3]);
 }
 
-// ---------------------------------------------------------------- assertEqual contra um comparador
+// ---------------------------------------------------------------- assertEqual against a comparer
 
 let state = 20261225;
 const random = (n: number) => {
@@ -430,7 +430,7 @@ function node(depth: number): Value {
   if (kind === "map") return { kind, values: Object.fromEntries(Array.from({ length: random(4) }, () => [`k${random(5)}`, node(depth + 1)])), color: pick(["red", "green", "blue"]), ...(random(2) === 0 ? {} : { ok: random(2) === 1 }) };
   return { kind, value: anything(0), f: pick([0, 1.5, -2, 1e300]) };
 }
-// Muda uma parte, ou só a ordem das chaves de um Map.
+// Changes a part, or only the order of the keys of a Map.
 function changed(value: Value, depth = 0): Value {
   if (Array.isArray(value)) return value.length === 0 || random(4) === 0 ? value.slice(1) : value.map((one, i) => (i === random(value.length) ? changed(one, depth + 1) : one));
   if (value !== null && typeof value === "object") {
@@ -449,7 +449,7 @@ const cut = (text: string) => {
 };
 const shown = (value: Value | undefined) => cut(JSON.stringify(value ?? null));
 type Kind = "node" | "any" | "nodes" | "some" | "values";
-// A primeira diferença, na ordem do tipo, ou null.
+// The first difference, in the order of the type, or null.
 function difference(a: Value, b: Value, kind: Kind, path: string): string | null {
   const plain = (p: string, x: Value | undefined, y: Value | undefined) => (JSON.stringify(x ?? null) === JSON.stringify(y ?? null) ? null : `${p}: ${shown(x)}, expected ${shown(y)}`);
   if (Array.isArray(a) && Array.isArray(b)) {

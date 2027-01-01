@@ -1,5 +1,5 @@
-// O concorrente em Express das cargas do marco HTTP (docs/marco-http.md). Uso:
-// NODE_ENV=production node server.js PORTA PASTA [PROCESSOS]
+// The Express competitor for the loads of the HTTP milestone (docs/marco-http.md). Usage:
+// NODE_ENV=production node server.js PORT DIR [PROCESSES]
 import cluster from "node:cluster";
 import { createServer } from "node:http";
 import express from "express";
@@ -14,7 +14,7 @@ if (cluster.isPrimary && Number(processes) > 1) {
   });
 } else {
   const app = express();
-  // As outras respostas também não levam esses campos.
+  // The other responses do not carry these fields either.
   app.disable("x-powered-by");
   app.disable("etag");
   const text = (response, status, body) => response.status(status).type("text/plain").send(body);

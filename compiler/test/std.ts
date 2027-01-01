@@ -1,8 +1,8 @@
-// Confere os módulos de std que falam com o sistema, com o programa std.ty: arquivos, tempo, sorteio e ambiente.
-// Os que só calculam, path e parte de time, estão em programs-3.txt.
-// Uso: node compiler/test/std.ts [--wine] [--work PASTA] [--partial]
-// No Linux, também força a falhar cada chamada ao sistema, uma por vez, com o strace. Sem ele, ou no Windows, essa
-// parte é declarada como não feita. Sem --partial, isso no Linux é uma falha.
+// Checks the std modules that talk to the system, with the program std.ty: files, time, random numbers and environment.
+// Those that only compute, path and part of time, are in programs-3.txt.
+// Usage: node compiler/test/std.ts [--wine] [--work DIR] [--partial]
+// On Linux, it also forces each system call to fail, one at a time, with strace. Without it, or on Windows, this
+// part is declared as not done. Without --partial, that is a failure on Linux.
 import { chmodSync, chownSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { exe, root, windows, wine, workFolder } from "./system.ts";
 const target = windows ? "windows-x64" : "linux-x64";
 const compiler = join(root, process.platform === "win32" ? "build/windows-x64/types.exe" : "build/linux-x64/types");
 const folder = workFolder("std");
-const place = join(folder, "pasta"); // onde o programa trabalha
+const place = join(folder, "pasta"); // where the program works
 const program = join(folder, `std${exe}`);
 const at = (name: string) => join(place, name);
 let checks = 0;
@@ -36,7 +36,7 @@ function start(commands: string[], { before = [], variables = {}, file = program
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", ...extra, wine.loader, file, ...commands] : [...before, file, ...commands];
   return run(command, "", { timeoutMs: 120_000, cwd: place, env: variables });
 }
-// As linhas que o programa escreveu. Todo recurso e toda memória foram soltos.
+// The lines that the program wrote. Every resource and all memory were released.
 function said(commands: string[], options?: Options): string[] {
   const { exit, failure, stdout, stderr } = start(commands, options);
   if (exit !== 0 || !/^alloc live=0 peak=\d+ count=\d+\n$/.test(stderr)) return [`${exit ?? failure}`, stdout, stderr];
@@ -51,7 +51,7 @@ const fresh = () => {
 };
 fresh();
 
-// ---------------------------------------------------------------- escrever e ler
+// ---------------------------------------------------------------- writing and reading
 
 check("criar", "put::a é.txt::um\ndois", "ok");
 expect("criado", text("a é.txt"), "um\ndois");
@@ -68,7 +68,7 @@ check("vazio", "put::vazio::", "ok");
 expect("tamanho de um vazio", statSync(at("vazio")).size, 0);
 check("ler um vazio", "get::vazio::5", "");
 check("linhas de um vazio", "lines::vazio", "");
-for (const count of [1, 5000, 20_000]) { // menos que o que cabe na memória, e várias vezes isso
+for (const count of [1, 5000, 20_000]) { // less than what fits in memory, and several times that
   check("muitas linhas", `put::d::#${count}`, "ok");
   expect(`${count} linhas gravadas`, text("d") === lines(count), true);
   for (const limit of [7, 65_535, 65_536, 65_537, 4_000_000]) expect(`${count} linhas lidas de ${limit} em ${limit}`, said([`get::d::${limit}`]).join("\n"), lines(count).slice(0, -1) + "\n");
@@ -80,7 +80,7 @@ for (const [content, wanted] of [["a\r\nb\n\nc", "a|b||c"], ["\n", ""], ["a\n", 
   writeFileSync(at("linhas"), content);
   check(`fins de linha ${JSON.stringify(content)}`, "lines::linhas", wanted);
 }
-// O fim de linha cortado entre duas leituras do sistema.
+// The line ending cut between two system reads.
 for (const size of [65_534, 65_535, 65_536]) {
   writeFileSync(at("linhas"), `${"x".repeat(size)}\r\nfim`);
   check(`linha de ${size}`, "lines::linhas", `${"x".repeat(size)}|fim`);
@@ -91,7 +91,7 @@ check("desistir do que não foi entregue", "giveup::f::abc", "0");
 expect("limite zero", start(["zero::linhas"]).exit, 101);
 holds("defeito no programa, não em std", /^defect D0008 invalid_argument at .*std\.ty:\d+:\d+\n/.test(start(["zero::linhas"]).stderr), start(["zero::linhas"]).stderr);
 
-// ---------------------------------------------------------------- arquivos inteiros
+// ---------------------------------------------------------------- whole files
 
 for (const count of [0, 1, 5000, 20_000]) {
   const wanted = lines(count);
@@ -125,7 +125,7 @@ if (!windows) {
   expect("quem lê também executa", mode("g"), 0o750);
   check("escrever não tira", "whole::g::b", "ok");
   expect("fica como estava", mode("g"), 0o750);
-  // Um programa em execução dá lugar ao novo, com o mesmo nome, e segue até o fim.
+  // A running program gives way to the new one, with the same name, and goes on to the end.
   copyFileSync("/bin/sleep", at("dorme"));
   chmodSync(at("dorme"), 0o755);
   const asleep = spawn(at("dorme"), ["30"]);
@@ -133,11 +133,11 @@ if (!windows) {
   expect("o novo", text("dorme"), "novo");
   expect("o antigo segue", asleep.exitCode, null);
   asleep.kill();
-  // O tamanho de um arquivo do sistema é 0.
+  // The size of a system file is 0.
   holds("do sistema", start(["text::/proc/self/status"]).stdout.startsWith("Name:"), "");
 }
 
-// ---------------------------------------------------------------- caminhos e motivos
+// ---------------------------------------------------------------- paths and reasons
 
 check("ausente", "get::nada", "falhou: notFound");
 check("pasta ausente", "put::nada/x::a", "falhou: notFound");
@@ -162,11 +162,11 @@ expect("listar 1500", said(["list::p"])[0]!.split("|").length, 1501);
 for (const name of ["maior", "nome"]) check("trocar o nome", `rename::p/${"n".repeat(60)}1::${name}`, name === "maior" ? "ok" : "falhou: notFound");
 check("trocar o nome sobre outro", "rename::b::c", "ok");
 expect("um só", [existsSync(at("b")), text("c")], [false, "yzz"]);
-// ---------------------------------------------------------------- uma pasta e um arquivo
+// ---------------------------------------------------------------- a directory and a file
 
 mkdirSync(at("cheia/dentro"), { recursive: true });
 mkdirSync(at("vaga"));
-// Um nome não pode sumir da memória entre o pedido do endereço dele e a chamada ao sistema.
+// A name cannot vanish from memory between the request for its address and the system call.
 for (const stress of ["0", "1"]) expect("dois nomes que o programa criou", said(["names::40"], { variables: { TYPES_GC_STRESS: stress } }), ["0"]);
 check("pasta com o nome de um arquivo", "rename::cheia::c", "falhou: notDirectory");
 expect("os dois continuam", [text("c"), existsSync(at("cheia/dentro"))], ["yzz", true]);
@@ -182,7 +182,7 @@ check("pasta ausente", "rename::sumida::outra", "falhou: notFound");
 check("pasta para uma ausente", "rename::vaga::sumida/vaga", "falhou: notFound");
 check("só as maiúsculas de uma pasta", "rename::vaga::Vaga", "ok");
 check("só as maiúsculas de um arquivo", "rename::c::C", "ok");
-// O Wine aceita e deixa o nome como estava, também com o ren do sistema.
+// Wine accepts it and leaves the name as it was, also with the system's ren.
 if (!wine) expect("com os nomes novos", readdirSync(place).filter((name) => /^(vaga|c)$/i.test(name)).sort(), ["C", "Vaga"]);
 check("de volta", "rename::Vaga::vaga", "ok");
 check("o arquivo de volta", "rename::C::c", "ok");
@@ -190,12 +190,12 @@ check("outro nome para uma pasta", "rename::cheia::vaga/cheia", "ok");
 expect("com o que havia nela", [text("c"), existsSync(at("vaga/cheia/dentro")), existsSync(at("cheia"))], ["yzz", true, false]);
 rmSync(at("vaga"), { recursive: true });
 
-// ---------------------------------------------------------------- caminhos com mais de 260 letras
+// ---------------------------------------------------------------- paths with more than 260 letters
 
 const deep = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(60)).join("/");
 check("pastas longas", `make::${deep}`, "ok");
 for (const [name, base] of [["relativo", deep], ["inteiro", at(deep).replaceAll("\\", "/")], ["com ..", `${deep}/../${"5".repeat(60)}/.`]]) {
-  if (wine && name === "inteiro") continue; // o caminho é do Linux
+  if (wine && name === "inteiro") continue; // the path is a Linux one
   check(`${name}: criar`, `new::${base}/a::um`, "ok");
   check(`${name}: criar de novo`, `new::${base}/a::um`, "falhou: exists");
   check(`${name}: ler`, `get::${base}/a`, "um");
@@ -219,10 +219,10 @@ check("estado de um ausente", "stat::nada", "null");
 check("estado abaixo de um arquivo", "stat::c/x", "null");
 check("caminho do sistema", "system::a\\b/c", windows ? "a/b/c" : "a\\b/c");
 
-// ---------------------------------------------------------------- o número do sistema em cada falha
+// ---------------------------------------------------------------- the system number in each failure
 
 {
-  // O que o sistema disse, ou 0 no que std recusa sozinho. O segundo é o do Windows.
+  // What the system said, or 0 in what std refuses by itself. The second is the Windows one.
   const codes: [string, string, number, number][] = [
     ["get::nada", "notFound", 2, 2], ["put::nada/x::a", "notFound", 2, 3], ["get::", "invalidPath", 0, 0], ["nul::a", "invalidPath", 0, 0], ["new::c::y", "exists", 17, 80],
     ["get::.", "notFile", 0, 5], ["put::.::a", "notFile", 21, 5], ["make::c", "exists", 17, 183], ["remove::p", "notEmpty", 39, 145], ["remove::nada", "notFound", 2, 2],
@@ -243,7 +243,7 @@ expect("texto trocado", text("novo"), "fim");
 check("trocar uma pasta", "replace::p::fim", "falhou: notFile");
 check("trocar em uma pasta ausente", "replace::nada/x::fim", "falhou: notFound");
 expect("nenhum temporário", leftovers(), []);
-// Em uma pasta de caminho longo, o temporário nasce ao lado do arquivo, com o nome dele no começo.
+// In a directory with a long path, the temporary file is born beside the file, with its name at the start.
 {
   const deep = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(40)).join("/");
   mkdirSync(at(deep), { recursive: true });
@@ -264,8 +264,8 @@ for (const name of ["n".repeat(250), "é".repeat(windows && !wine ? 250 : 125), 
   expect("trocado", [text(name), leftovers()], ["dois", []]);
   unlinkSync(at(name));
 }
-// Com o antigo aberto, e enquanto outros programas leem e tentam criar o arquivo. Um disco do Windows que não troca um
-// arquivo aberto pode recusar, com denied, e então nada muda. O NTFS precisa trocar.
+// With the old one open, and while other programs read and try to create the file. A Windows disk that does not replace an
+// open file can refuse, with denied, and then nothing changes. NTFS has to replace it.
 writeFileSync(at("novo"), "velho");
 const held = said(["held::novo::troca"]);
 expect("trocar com o antigo aberto", held, wine && held[0]?.startsWith("denied") ? ["denied|velho|velho"] : ["ok|velho|troca"]);
@@ -286,7 +286,7 @@ expect("trocar com o antigo aberto", held, wine && held[0]?.startsWith("denied")
   expect("nenhum temporário depois das trocas", leftovers(), []);
   rmSync(at("novo.fim"));
 }
-if (process.platform === "win32") { // quem pode abrir, os atributos e a data de criação são os do antigo
+if (process.platform === "win32") { // who can open it, the attributes and the creation date are those of the old one
   const about = () => [run(["icacls", at("novo")]).stdout, run(["attrib", at("novo")]).stdout, statSync(at("novo")).birthtimeMs];
   for (const change of [["/grant", "*S-1-1-0:R"], ["/inheritance:r", "/grant", "*S-1-3-4:F", "*S-1-5-11:M"]]) {
     run(["icacls", at("novo"), ...change]);
@@ -295,26 +295,26 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
     check("trocar um com permissões", "replace::novo::outro", "ok");
     expect("permissões, atributos e data do antigo", about(), before);
   }
-  run(["attrib", "+r", "+h", at("novo")]); // de um arquivo oculto, attrib só muda os outros com o +h junto
+  run(["attrib", "+r", "+h", at("novo")]); // of a hidden file, attrib only changes the others with +h along
   expect("só de leitura", run(["attrib", at("novo")]).stdout.slice(0, 12).includes("R"), true);
   check("trocar um só de leitura", "replace::novo::mais um", "falhou: denied");
   expect("o antigo continua", [text("novo"), leftovers()], ["outro", []]);
   run(["attrib", "-r", "+h", at("novo")]);
   expect("não mais", run(["attrib", at("novo")]).stdout.slice(0, 12).includes("R"), false);
-  // Quem pode escrever no antigo, mas não apagá-lo, não o troca, e o temporário, que já tem as permissões dele, some.
+  // Whoever can write to the old one, but not delete it, does not replace it, and the temporary file, which has its permissions, vanishes.
   mkdirSync(at("pouco"));
   writeFileSync(at("pouco/a"), "velho");
   const me = userInfo().username;
-  // Em algumas máquinas, o que se cria traz uma permissão dos administradores que não é herdada, e ela deixa um deles
-  // apagar o arquivo.
+  // On some machines, what is created carries a permission of the administrators that is not inherited, and it lets one of
+  // them delete the file.
   for (const one of ["pouco/a", "pouco"]) run(["icacls", at(one), "/remove:g", "*S-1-5-32-544"]);
   run(["icacls", at("pouco/a"), "/inheritance:r", "/grant", `${me}:(RX,W)`]);
   run(["icacls", at("pouco"), "/inheritance:r", "/grant", `${me}:(OI)(CI)M`]);
   check("trocar um que não se pode apagar", "replace::pouco/a::novo", "falhou: denied");
   expect("só o antigo, inteiro", [readdirSync(at("pouco")), text("pouco/a")], [["a"], "velho"]);
   run(["icacls", at("pouco"), "/reset", "/T"]);
-  // Um arquivo cifrado não vira um sem cifra. Cifrar pode criar um certificado e uma chave na
-  // conta de quem roda o teste, fora desta pasta. Por isso, só com --encrypt, que ninguém passa sem a pessoa saber disso.
+  // An encrypted file does not become an unencrypted one. Encrypting can create a certificate and a key in the
+  // account of whoever runs the test, outside this directory. So, only with --encrypt, which nobody passes without knowing it.
   if (process.argv.includes("--encrypt")) {
     mkdirSync(at("cifra"));
     writeFileSync(at("cifra/a"), "velho");
@@ -332,14 +332,14 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
   } else {
     console.log("NÃO RODOU a troca de um arquivo cifrado: só com --encrypt");
   }
-  // Em rename, o arquivo leva o que é seu.
+  // In rename, the file takes along what is its own.
   writeFileSync(at("levado"), "levado");
   run(["icacls", at("levado"), "/grant", "*S-1-5-32-545:R"]);
   const facts = (name: string) => [run(["icacls", at(name)]).stdout.replaceAll(at(name), "").replace(/\s+/g, " "), statSync(at(name)).birthtimeMs];
   const own = facts("levado");
   check("outro nome, sobre um com permissões", "rename::levado::novo", "ok");
   expect("permissões e data do que foi levado", [text("novo"), facts("novo")], ["levado", own]);
-  // O NTFS guarda por 15 segundos a data de criação de um nome que ficou livre, e a dá a quem o recebe.
+  // NTFS keeps for 15 seconds the creation date of a name that became free, and gives it to whoever receives the name.
   for (const again of [false, true]) {
     writeFileSync(at("livre"), "velho");
     await new Promise((done) => setTimeout(done, 50));
@@ -384,12 +384,12 @@ if (!windows) {
   check("sync em um dispositivo", "pieces::/dev/null::a", "0");
   run(["mkfifo", at("cano")]);
   check("ler um cano sem ninguém", "get::cano", "falhou: notFile");
-  // Um limite do sistema no meio da gravação.
+  // A system limit in the middle of the write.
   expect("arquivo grande demais", said(["put::d::#20000", "replace::novo::#20000"], { before: ["/bin/sh", "-c", 'trap "" XFSZ; ulimit -f 100; exec "$0" "$@"'] }), ["falhou: full", "falhou: full"]);
   expect("o antigo continua inteiro", [text("novo"), leftovers()], ["pelo atalho", []]);
   expect("um novo que não cabe", said(["replace::primeiro::#20000"], { before: ["/bin/sh", "-c", 'trap "" XFSZ; ulimit -f 100; exec "$0" "$@"'] }), ["falhou: full"]);
   expect("não fica nada dele", [existsSync(at("primeiro")), leftovers()], [false, []]);
-  // Em rename, o arquivo leva as suas permissões, e não as de quem estava lá.
+  // In rename, the file takes along its own permissions, and not those of the one that was there.
   writeFileSync(at("levado"), "levado");
   chmodSync(at("levado"), 0o604);
   check("outro nome, sobre um com permissões", "rename::levado::novo", "ok");
@@ -397,7 +397,7 @@ if (!windows) {
   chmodSync(at("novo"), 0o400);
   check("trocar um só de leitura", "replace::novo::pode", "ok");
   expect("quem decide é a pasta", [text("novo"), (statSync(at("novo")).mode & 0o7777).toString(8)], ["pode", "400"]);
-  // Quem não é o dono mantém o grupo, se é dele. Senão, nenhum grupo lê o novo.
+  // Whoever is not the owner keeps the group, if they belong to it. Otherwise, no group reads the new one.
   if (process.getuid!() === 0) {
     const doors = [dirname(program), place];
     const modes = doors.map((door) => statSync(door).mode & 0o7777);
@@ -416,7 +416,7 @@ if (!windows) {
     rmSync(at("equipe"), { recursive: true });
     doors.forEach((door, i) => chmodSync(door, modes[i]!));
   }
-  // O que o usuário não pode. O root pode tudo, então o programa roda como outro usuário.
+  // What the user may not do. Root can do everything, so the program runs as another user.
   const root = process.getuid!() === 0;
   const other = root ? { before: ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] } : {};
   const doors = [dirname(program), place];
@@ -436,11 +436,11 @@ if (!windows) {
   doors.forEach((door, i) => chmodSync(door, modes[i]!));
 }
 
-// ---------------------------------------------------------------- o que o Windows não grava
+// ---------------------------------------------------------------- what Windows does not write
 
 if (windows) {
-  // O mesmo programa, em que o nome de FlushFileBuffers dá lugar ao de ResetEvent, que recusa um arquivo: todo sync
-  // falha, com o número 6, e todo o resto daria certo.
+  // The same program, in which the name of FlushFileBuffers gives way to that of ResetEvent, which refuses a file: every sync
+  // fails, with number 6, and all the rest would work.
   const bytes = readFileSync(program);
   const from = bytes.indexOf("FlushFileBuffers\0", 0, "latin1");
   expect("um só nome a trocar", [from > 0, bytes.indexOf("FlushFileBuffers\0", from + 1, "latin1")], [true, -1]);
@@ -454,12 +454,12 @@ if (windows) {
   expect("e o antigo continua", [text("novo"), leftovers()], ["velho", []]);
 }
 
-// ---------------------------------------------------------------- um arquivo por volta
+// ---------------------------------------------------------------- one file per round
 
 const many = windows ? 20_000 : 1_000_000;
 expect(`abrir ${many} arquivos, com poucos ao mesmo tempo`, said([`many::linhas::${many}`], windows ? {} : { before: ["/bin/sh", "-c", 'ulimit -n 5; exec "$0" "$@"'] }), [`${many * 10}`]);
 
-// ---------------------------------------------------------------- tempo, sorteio e ambiente
+// ---------------------------------------------------------------- time, random numbers and environment
 
 const slept = Number(said(["sleep::50"])[0]);
 holds("esperar 50 ms", slept >= 50_000 && slept < 1_000_000, slept);
@@ -471,13 +471,13 @@ const drawn = said(["u64::", "u64::", "u64::"]);
 holds("sorteios diferentes", new Set(drawn).size === 3, drawn);
 expect("bytes sorteados", start(["bytes::0"]).stdout, "\n");
 const counts = said(["below::7"])[0]!.split(" ").map(Number);
-// 10.000 sorteios em 7 valores: o qui-quadrado passa de 38 uma vez em um milhão.
+// 10,000 draws in 7 values: the chi-square goes past 38 once in a million.
 const spread = counts.reduce((sum, count) => sum + (count - 10_000 / 7) ** 2 / (10_000 / 7), 0);
 holds("todos com a mesma chance", counts.length === 7 && spread < 38, counts);
 expect("um só valor", said(["below::1"]), ["10000"]);
 expect("nenhum valor", start(["below::0"]).exit, 101);
 
-// ---------------------------------------------------------------- cada chamada ao sistema falha, uma por vez
+// ---------------------------------------------------------------- each system call fails, one at a time
 
 const CALLS = ["open", "openat", "read", "write", "close", "fstat", "stat", "lstat", "fsync", "rename", "renameat2", "mkdir", "rmdir", "unlink", "readlink", "getdents64", "fchmod", "getrandom"];
 const log = join(folder, "strace.txt");
@@ -487,7 +487,7 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
   if (!windows && !process.argv.includes("--partial")) failures++;
 } else {
   let forced = 0;
-  // Depois de um sync que falha, o Linux diz que o seguinte deu certo, sem que o texto esteja no disco.
+  // After a sync that fails, Linux says that the next one worked, without the text being on the disk.
   const words = ["a", "sync", "b", "flush", "sync"];
   for (const [call, error, wanted, left] of [["fsync", "EIO", "other/5", "a"], ["fsync", "ENOSPC", "full/28", "a"], ["fsync", "EDQUOT", "full/122", "a"], ["write", "EIO", "other/5", ""], ["write", "ENOSPC", "full/28", ""]] as const) {
     fresh();
@@ -528,7 +528,7 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
         continue;
       }
       expect(`${name}: fim`, [result.exit, /^alloc live=0 /.test(result.stderr) || result.stderr], [0, true]);
-      // fchmod e o resto dizem a falha; giveup e again a contam, e free fecha sem dizer nada.
+      // fchmod and the rest say the failure; giveup and again tell it, and free closes without saying anything.
       const quiet = (command.startsWith("giveup") || command.startsWith("many") || command.startsWith("get") || command.startsWith("inside") || command.startsWith("lines") || command.startsWith("both") || command.startsWith("text") || command.startsWith("part")) && call === "close";
       const counted = command.startsWith("again") ? (call === "write" ? `${4 - count}\n` : "0\n") : command.startsWith("finish") && "false\n";
       if (!quiet && !(command.startsWith("list") && call === "close") && !(call === "readlink")) expect(`${name}: dito`, result.stdout.replace(/ em (m(\/n)?|\.)\n/, "\n"), counted && call !== "open" ? counted : "falhou: other\n");
@@ -538,19 +538,19 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
       }
     }
   }
-  // Uma leitura que falha no meio de uma linha não perde o começo dela.
+  // A read that fails in the middle of a line does not lose its start.
   writeFileSync(at("longas"), `curta\n${"a".repeat(150_000)}\n${"b".repeat(70_000)}`);
   for (let count = 1; count <= 6; count++) {
     expect(`linhas, com a leitura ${count} que falha`, traced(["retry::longas"], "-e", `inject=read:error=EIO:when=${count}`).stdout, "1 5 150000 70000\n");
   }
   expect("linhas, com três leituras que falham", traced(["retry::longas"], "-e", "inject=read:error=EIO:when=2..4").stdout, "3 5 150000 70000\n");
-  // Se o antigo some e a troca falha, o temporário é o único que resta, e fica.
+  // If the old one vanishes and the replacement fails, the temporary file is the only one left, and it stays.
   fresh();
   writeFileSync(at("x"), "velho");
   const gone = traced(["replace::x::novo"], "-e", "inject=rename:error=EIO", "-e", "inject=lstat:error=ENOENT");
   const [rest = ""] = leftovers();
   expect("o único que resta fica", [gone.stdout, rest.startsWith("x.types-"), rest && text(rest)], ["falhou: other\n", true, "novo"]);
-  // Um disco que não sabe trocar só se não houver nada: confere antes.
+  // A disk that cannot replace only if there is nothing there: it checks first.
   fresh();
   mkdirSync(at("de"));
   mkdirSync(at("vazia"));

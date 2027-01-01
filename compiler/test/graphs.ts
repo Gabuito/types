@@ -1,9 +1,9 @@
-// `copy` em grafos sorteados, com ciclos, ligações, vetores, mapas, textos, constantes e números que
-// podem ser nulos. O programa percorre o original e a cópia juntos: cada objeto da cópia fica no
-// lugar de um só do original, e nenhum é dos dois. Depois muda a cópia inteira e confere que o
-// original continua como foi feito. Roda de novo com uma coleta em cada alocação e com limites de
-// memória que acabam no meio de uma cópia.
-// Uso: node compiler/test/graphs.ts [--seed N] [--count N] [--wine]
+// `copy` in random graphs, with cycles, links, arrays, maps, strings, constants and numbers that
+// can be null. The program walks the original and the copy together: each object of the copy takes the
+// place of a single one of the original, and none belongs to both. Then it changes the whole copy and checks
+// that the original is still as it was made. It runs again with a collection at each allocation and with
+// memory limits that run out in the middle of a copy.
+// Usage: node compiler/test/graphs.ts [--seed N] [--count N] [--wine]
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -290,7 +290,7 @@ const large = Math.ceil(count / 500);
 expect("grafos grandes", [graphs, `${seed + count}`, `${large}`, "3000"], {}, 0, right(large));
 const few = Math.ceil(count / 100);
 expect("coleta em cada alocação", [careful, `${seed + 7}`, `${few}`, "12"], { TYPES_GC_STRESS: "1" }, 0, right(few));
-// com pouca memória, ou a cópia está certa ou o programa termina com 105
+// with little memory, either the copy is right or the program ends with 105
 let ended = 0;
 for (let limit = 20_000; limit < 3_000_000; limit = Math.floor(limit * 1.35)) {
   const command = [careful, `${seed + limit}`, "20", "600"];

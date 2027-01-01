@@ -1,5 +1,5 @@
-// O servidor das medições e dos testes de segurança do marco HTTP (docs/marco-http.md). Os dos
-// concorrentes respondem os mesmos bytes. O primeiro argumento é a porta, e o segundo, a pasta dos arquivos.
+// The server of the measurements and of the security tests of the HTTP milestone (docs/marco-http.md). Those of the
+// competitors answer the same bytes. The first argument is the port, and the second, the directory of the files.
 import { fileResponse, jsonResponse, matchPath, Request, Response, serve, textResponse } from "std/http";
 import { parseJson } from "std/json";
 import { listen } from "std/net";
@@ -7,7 +7,7 @@ import { listen } from "std/net";
 export function main(): void uses os.args, net.listen, fs.read, io.out, io.err {
   const given = args();
   const root = given[1];
-  const seen: string[] = []; // o que chegou desde o último GET /seen
+  const seen: string[] = []; // what has arrived since the last GET /seen
   try {
     const listener = try listen({ port: parse<u16>(given[0]) ?? 0 });
     writeError(`${listener.port()}\n`);

@@ -1,6 +1,6 @@
-// O tempo de cada função de Math contra a da biblioteca do C deste sistema (gcc -O2), nos mesmos 4.096 argumentos, em
-// nanossegundos por chamada: o menor de sete tempos, sem o do laço vazio. Só mede: não há meta. Precisa da máquina livre.
-// Uso: node compiler/test/math-speed.ts [--seed N]
+// The time of each Math function against that of this system's C library (gcc -O2), on the same 4,096 arguments, in
+// nanoseconds per call: the smallest of seven times, without that of the empty loop. It only measures: there is no target. It
+// needs the machine free. Usage: node compiler/test/math-speed.ts [--seed N]
 import { execFileSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

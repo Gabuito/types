@@ -12,13 +12,13 @@ const COUNT: usize = 100000;
 const STEPS: u32 = 500;
 const STEP: f32 = 0.015625;
 const GRAVITY: f32 = 9.75;
-const SIDE: f32 = 10; // as paredes ficam em 0 e em 10, e o chão, em 0
+const SIDE: f32 = 10; // the walls are at 0 and at 10, and the floor, at 0
 
 function nextRandom(state: u32): u32 {
   return wrap<u32>(state * 1664525 + 1013904223);
 }
 
-// Entre 0 e 1.
+// Between 0 and 1.
 function fraction(state: u32): f32 {
   return f32(state >> 8) / 16777216;
 }

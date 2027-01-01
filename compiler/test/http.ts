@@ -1,6 +1,6 @@
-// Confere std/http com http.ty: as requisições contra http-model.ts, em simulate e em serve, inteiras, byte a byte e
-// cortadas em pontos sorteados; os limites, os prazos e a memória cheia de serve; os arquivos; e o cliente.
-// Uso: node compiler/test/http.ts [--wine] [--work PASTA] [--count N] [--seed N] [--only same,memory...]
+// Checks std/http with http.ty: the requests against http-model.ts, in simulate and in serve, whole, byte by byte and
+// cut at random points; the limits, the timeouts and the full memory of serve; the files; and the client.
+// Usage: node compiler/test/http.ts [--wine] [--work DIR] [--count N] [--seed N] [--only same,memory...]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -73,7 +73,7 @@ function written(steps: Step[]): string {
 const statuses = (steps: Step[]) => steps.map((step) => "continue" in step ? 100 : "refuse" in step ? step.refuse : 200);
 const undated = (text: string) => text.replace(/^Date: \w{3}, \d\d \w{3} \d{4} \d\d:\d\d:\d\d GMT\r$/gm, `Date: ${EPOCH}\r`);
 
-// Com uma semente, pelo servidor inteiro, com cortes sorteados.
+// With a seed, through the whole server, with random cuts.
 function simulated(inputs: string[], limits: Limits, cuts: number | null = null): string[] {
   const path = join(folder, "casos");
   writeFileSync(path, Buffer.concat(inputs.flatMap((one) => [Buffer.from(`${one.length}\n`), Buffer.from(one, "latin1")])));
@@ -105,14 +105,14 @@ for (const [name, input, wanted] of cases) expect(`o modelo: ${name}`, statuses(
     cases.forEach(([name, input], i) => expect(`${name}, com os cortes de ${seed + turn * 1000 + i}`, cut[i], written(model(input))));
   }
 }
-{ // o que sobra de uma requisição, no meio do que já foi lido, abre lugar para o que chega
+{ // what is left of a request, in the middle of what was already read, makes room for what arrives
   const inputs = Array.from({ length: wine ? 4000 : 40_000 }, (_, i) => post(`Expect: 100-continue\r\na: ${"b".repeat(i % 64)}\r\nContent-Length: 1\r\n`, "x") + again);
   const outputs = simulated(inputs, DEFAULTS, 1);
   inputs.forEach((input, i) => expect(`um 100 e outra requisição, com os cortes de ${i + 1}`, outputs[i], written(model(input))));
 }
 console.log(`${cases.length} casos escritos à mão`);
 
-// ---------------------------------------------------------------- casos sorteados
+// ---------------------------------------------------------------- random cases
 
 function mutated(): string {
   let text = pick(START);
@@ -120,8 +120,8 @@ function mutated(): string {
   for (let i = draw(4); i > 0; i--) {
     const at = draw(text.length + 1);
     const kind = draw(6);
-    text = kind === 0 ? text.slice(0, at) + text.slice(at + 1 + draw(4)) // tira
-      : kind === 1 ? text.slice(0, at) + pick(PIECES) + text.slice(at) // põe
+    text = kind === 0 ? text.slice(0, at) + text.slice(at + 1 + draw(4)) // removes
+      : kind === 1 ? text.slice(0, at) + pick(PIECES) + text.slice(at) // puts
       : kind === 2 ? text.slice(0, at) + String.fromCharCode(draw(256)) + text.slice(at + 1) // troca
       : kind === 3 ? text.slice(0, at) + text.slice(draw(text.length + 1)) // junta partes
       : kind === 4 ? text.slice(0, at) // corta
@@ -174,7 +174,7 @@ async function serving(options: (number | "")[] = [], host = "127.0.0.1", before
     },
   };
 }
-// Envia as partes, uma por vez, encerra o envio e devolve tudo o que veio.
+// Sends the parts, one at a time, closes the sending side and returns everything that came.
 function talk(port: number, parts: string[], { ends = true, pause = 0 } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     let text = "";
@@ -224,8 +224,8 @@ async function same() {
   expect("serve terminou", [exit, stdout, LIVE.test(stderr) || stderr.slice(0, 300)], [0, "fim\n", true]);
   console.log(`${some.length} requisições em serve`);
 }
-// Um corpo em blocos que passa do fim de uma leitura de 65.536 bytes em cada ponto. O que esperou enquanto o servidor
-// dormia chega de uma vez. O bloco traz algo que parece outra requisição: ler um tamanho errado a mostraria.
+// A chunked body that goes past the end of a 65,536-byte read at each point. What waited while the server
+// slept arrives all at once. The chunk carries something that looks like another request: reading a wrong size would show it.
 async function fullReads() {
   const server = await serving();
   const inner = "\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -268,10 +268,10 @@ async function deadlines() {
     const [text, ms] = await timed(() => talk(port, [input], { ends: false }));
     expect(`prazo: ${name}`, [line(text), late(ms, least) || ms], [wanted, true]);
   }));
-  // Um byte por vez não renova o prazo dos cabeçalhos.
+  // One byte at a time does not renew the timeout of the headers.
   const [text, ms] = await timed(() => talk(port, [..."GET / HTTP/1.1\r\nHost: abcdefghi"], { ends: false, pause: 50 }));
   expect("prazo: aos poucos", [line(text), late(ms, 500) || ms], ["HTTP/1.1 408 Request Timeout", true]);
-  // Quem não lê: 600 ms e mais 1 s a cada 16 KiB de uma resposta que não cabe na rede.
+  // Whoever does not read: 600 ms plus 1 s for every 16 KiB of a response that does not fit in the network.
   const { exit } = await server.stop();
   expect("prazos: terminou", exit, 0);
   const slow = await serving(["", "", "", 1000, "", "", "", "", "", ""]);
@@ -293,12 +293,12 @@ async function deadlines() {
 async function memory() {
   const server = await serving(["", "", "", "", "", "", 30_000_000]);
   const port = server.port;
-  // Três do mesmo endereço, que não leem: a maior e mais antiga sai para dar lugar à última.
+  // Three from the same address, which do not read: the largest and oldest leaves to make room for the last one.
   const ended: string[] = [];
   const hog = (name: string, size: number) => new Promise<Socket>((resolve) => {
     const socket = connect({ port, host: "127.0.0.1" }, () => socket.write(get(`GET /size/${size} HTTP/1.1`)));
     socket.pause();
-    const watch = setInterval(() => { // sem ler, o fim só aparece como erro ao escrever
+    const watch = setInterval(() => { // without reading, the end only shows up as an error when writing
       if (!socket.destroyed) socket.write("\r");
     }, 20);
     socket.on("error", () => {}).on("close", () => {
@@ -319,7 +319,7 @@ async function memory() {
   expect("uma no limite", (await talk(port, [get("GET /size/29900000 HTTP/1.1")])).length > 29_900_000, true);
   const { exit, stderr } = await server.stop();
   expect("memória: terminou", [exit, LIVE.test(stderr)], [0, true]);
-  { // o caminho e a consulta contam enquanto os cabeçalhos não acabam, e não depois da resposta
+  { // the path and the query count while the headers have not ended, and not after the response
     const server = await serving(["", "", "", "", "", "", 1_000_000]);
     let ended = 0;
     const long = async (text: string) => {
@@ -343,7 +343,7 @@ async function memory() {
 }
 
 async function control() {
-  { // conexões que esperam
+  { // connections that wait
     const server = await serving(["", "", 1000, "", "", 2]);
     const first = connect(server.port, "127.0.0.1").on("error", () => {});
     const second = connect(server.port, "127.0.0.1").on("error", () => {});
@@ -356,14 +356,14 @@ async function control() {
     second.destroy();
     expect("terminou", (await server.stop()).exit, 0);
   }
-  { // o tempo de answer não conta para os outros
+  { // the time of answer does not count for the others
     const server = await serving([400, "", "", "", 3000]);
     const waiting = timed(() => talk(server.port, ["GET / HTTP/1.1\r\n", `${HOST}\r\n`], { pause: 700 }));
     await sleep(100);
     const sleeping = talk(server.port, [get("GET /sleep/600 HTTP/1.1")]);
     expect("answer demorada não gasta o prazo dos outros", line((await waiting)[0]), "HTTP/1.1 200 OK");
     await sleeping;
-    // print sai antes de esperar, e uma resposta inválida é avisada
+    // print comes out before waiting, and an invalid response is reported
     await talk(server.port, [get("GET /print HTTP/1.1")]);
     await sleep(50);
     expect("print sai logo", server.stdout(), "/print\n");
@@ -388,7 +388,7 @@ async function control() {
     holds("quem ligou", /\r\n\r\n127\.0\.0\.1:\d+$/.test(await talk(server.port, [get("GET /peer HTTP/1.1")])), "peer");
     const date = /Date: (.*)\r/.exec(await talk(server.port, [get("GET / HTTP/1.1")]))![1]!;
     holds("a data", Math.abs(Date.parse(date) - Date.now()) < 2000 && new Date(date).toUTCString() === date, date);
-    // stop termina o que está em andamento, fecha quem está parado e recusa quem chega
+    // stop finishes what is in progress, closes whoever is idle and refuses whoever arrives
     const idle = connect(server.port, "127.0.0.1");
     const idleEnd = new Promise((resolve) => idle.on("close", () => resolve("fechou")).on("error", () => {}));
     idle.resume();
@@ -411,7 +411,7 @@ async function control() {
     expect("stopTimeout", [exit, ms >= 480 && ms < 2500 || ms], [0, true]);
     await half;
   }
-  { // quem recebia uma resposta com keep-alive não segura o fim, e esperar por ela não gasta a CPU
+  { // whoever was receiving a keep-alive response does not hold up the end, and waiting for it does not use the CPU
     const server = await serving(["", "", "", "", 10_000, 2]);
     const size = 30_000_000;
     let came = 0;
@@ -420,12 +420,12 @@ async function control() {
     slow.on("data", (data) => came += data.length).on("error", () => {});
     slow.pause();
     await sleep(300);
-    const idle = connect(server.port, "127.0.0.1").on("error", () => {}); // a segunda, que é o limite
+    const idle = connect(server.port, "127.0.0.1").on("error", () => {}); // the second, which is the limit
     idle.resume();
     await sleep(100);
     idle.write(get("GET /stop HTTP/1.1"));
     await sleep(300);
-    const ticks = () => windows ? 0 : Number(readFileSync(`/proc/${server.pid}/stat`, "utf8").split(") ")[1]!.split(" ").slice(11, 13).reduce((sum, one) => String(Number(sum) + Number(one)))); // de 10 ms
+    const ticks = () => windows ? 0 : Number(readFileSync(`/proc/${server.pid}/stat`, "utf8").split(") ")[1]!.split(" ").slice(11, 13).reduce((sum, one) => String(Number(sum) + Number(one)))); // of 10 ms
     const before = ticks();
     await sleep(1000);
     const spent = ticks() - before;
@@ -458,7 +458,7 @@ async function control() {
   }
 }
 
-// ---------------------------------------------------------------- arquivos
+// ---------------------------------------------------------------- files
 
 async function folders() {
   mkdirSync(join(files, "sub"), { recursive: true });
@@ -489,12 +489,12 @@ async function folders() {
   expect("vazio", await ask("vazio.json"), [200, "application/json", ""]);
   const big = await ask("grande");
   expect("grande", [big[0], big[1], big[2] === readFileSync(join(files, "grande"), "latin1")], [200, "application/octet-stream", true]);
-  // O número é o que o sistema deu, ou 0 no que o servidor recusa sozinho.
+  // The number is what the system gave, or 0 in what the server refuses by itself.
   const refused = async (path: string, reason: string, linux = 0, other = 0) => expect(`o arquivo ${path}`, await ask(path), [404, "text/plain; charset=utf-8", `${reason}/${windows ? other : linux}`]);
   await refused("nada", "notFound", 2, 2);
   await refused("", "notFile");
   await refused("sub", "notFile");
-  for (const path of ["a.txt/", "a.txt/.", "nada/", "nada/.."]) await refused(path, "notFile"); // só pelo texto, desde a 0.4.0
+  for (const path of ["a.txt/", "a.txt/.", "nada/", "nada/.."]) await refused(path, "notFile"); // only through the text, since 0.4.0
   expect("o que .. tira do texto", await ask("nada/../a.txt"), [200, "text/plain; charset=utf-8", "texto"]);
   for (const path of ["../segredo", "..%2fsegredo", "%2e%2e/segredo", "sub/../../segredo", "../arquivos-2/x", "../arquivos/a.txt", "..", "../../../../../../etc/passwd"]) await refused(path, "outside");
   for (const path of ["/etc/passwd", "%2fetc%2fpasswd", "//etc/passwd", "%252e%252e/segredo", "..%252fsegredo"]) await refused(path, "notFound", 2, path.includes("..%") ? 2 : 3);
@@ -619,7 +619,7 @@ async function client() {
   for (const method of ["CONNECT", "connect", "Connect"]) expect(method, asking(method), "InvalidResponse CONNECT is not supported\n");
   expect("cabeçalho com LF", refused("http://127.0.0.1/", "A", "b\r\nC: d"), "InvalidResponse the value of a header has a character that it cannot have\n");
   expect("Host", refused("http://127.0.0.1/", "host", "b"), "InvalidResponse the header Host comes from the address\n");
-  { // quem fecha sem ler tudo: o número é o da falha ao enviar, e não o da leitura que vem depois
+  { // whoever closes without reading everything: the number is that of the failed send, not of the later read
     const rude = createServer((socket) => {
       socket.pause().on("error", () => {});
       setTimeout(() => socket.resetAndDestroy(), 200);
@@ -634,15 +634,15 @@ async function client() {
     rude.close();
     expect("quem fecha sem ler", said.replace("\r", ""), `NetFailed closed/${windows ? 10054 : 104} 127.0.0.1:${port}\n`);
   }
-  // os dois juntos
+  // the two together
   const server = await serving();
   const both = output(run(commandOf(["ask", "POST", `http://127.0.0.1:${server.port}/x?y`, "z".repeat(500), "", "", ""]), "", { cwd: folder }));
   holds("cliente e servidor", both.startsWith("200\n") && both.endsWith(`|127.0.0.1:${server.port}|${"z".repeat(500)}`), both);
   await server.stop();
 }
 
-// Cada chamada ao sistema do servidor falha, uma por vez. Ele continua atendendo, ou `serve` lança NetFailed, e nada
-// fica aberto. Só no Linux. `close` fica fora: o sistema fecha mesmo quando falha, e o strace não deixa fechar.
+// Each system call of the server fails, one at a time. It keeps serving, or `serve` throws NetFailed, and nothing
+// stays open. Only on Linux. `close` is left out: the system closes even when it fails, and strace does not let it close.
 async function broken() {
   if (windows) return;
   if (run(["strace", "-V"], "").exit !== 0) {
@@ -662,7 +662,7 @@ async function broken() {
       quiet([get("GET /file/grande.bin HTTP/1.1")]),
     ]);
   };
-  // A chamada `call` de número `count`, as que passaram e o que ficou aberto.
+  // The call `call` of number `count`, those that passed and what stayed open.
   const read = (file: string) => {
     const seen: Record<string, number> = {};
     const open = new Set<string>();
@@ -680,7 +680,7 @@ async function broken() {
   expect("serve com o strace", (await plain.stop()).exit, 0);
   const { seen, open } = read(log);
   expect("o que serve deixa aberto", open, []);
-  // A segunda getsockname é a de `port`, que sem ela dá 0, e o teste não teria a quem ligar.
+  // The second getsockname is that of `port`, which without it gives 0, and the test would have nobody to connect to.
   const all = CALLS.flatMap((call) => Array.from({ length: Math.min(seen[call] ?? 0, call === "getsockname" ? 1 : 5) }, (_, i) => [call, i + 1, "EIO"] as const));
   for (const [call, error] of [["accept4", "EMFILE"], ["accept4", "ECONNABORTED"], ["epoll_wait", "EINTR"], ["accept4", "EINTR"], ["recvfrom", "EINTR"], ["sendto", "EINTR"], ["sendto", "EAGAIN"], ["recvfrom", "EAGAIN"]] as const) all.push([call as string, 1, error] as never);
   await each(all, 4, async ([call, count, error]) => {
@@ -688,7 +688,7 @@ async function broken() {
     const file = `${log}-${call}-${count}-${error}`;
     const before = ["strace", "-o", file, "-e", `inject=${call}:error=${error}:when=${count}`];
     const server = await serving([], "127.0.0.1", before).catch((reason) => String(reason.message));
-    if (typeof server === "string") { // nem começou: listen lança
+    if (typeof server === "string") { // did not even start: listen throws
       holds(`${name}: não começa`, /^serve não começou: 0 null NetFailed \w+\/5 127\.0\.0\.1:0\n alloc live=0 /.test(server), server);
     } else {
       await load(server.port);

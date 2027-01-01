@@ -1,11 +1,11 @@
-// Divisão sorteada: um programa dividido ao acaso em até oito módulos, com ciclos, `as` e
-// reexportação, dá a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único, e
-// um programa errado, o mesmo erro na mesma posição. Os programas são os dos outros testes e os dos
-// sorteios. Antes da divisão, toda função passa a declarar o que lança e usa, porque a que vai para
-// outro módulo é exportada. Um `as` pode dar a quem é importado o nome de um campo, de um campo curto,
-// de uma variável ou de um parâmetro do arquivo, que não muda com isso. Um programa errado é um destes com uma palavra trocada, ou um dos casos
-// de rejected*.txt.
-// Uso: node compiler/test/split.ts [--seed N] [--count N] [--wine] [--compiler ARQUIVO] [--work PASTA]
+// Random splitting: a program split at random into up to eight modules, with cycles, `as` and
+// re-export, gives the same output, the same defects and the same signatures as the single file, and
+// a wrong program, the same error at the same position. The programs are those of the other tests and the
+// random ones. Before the splitting, every function comes to declare what it throws and uses, because one that goes to
+// another module is exported. An `as` can give what is imported the name of a field, of a shorthand field,
+// of a variable or of a parameter of the file, which does not change with that. A wrong program is one of these with a word replaced, or one of the
+// cases of rejected*.txt.
+// Usage: node compiler/test/split.ts [--seed N] [--count N] [--wine] [--compiler FILE] [--work DIR]
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ function start(command: string[], cwd: string): Promise<Outcome> {
     const parts: [Buffer[], Buffer[]] = [[], []];
     child.stdout.on("data", (part) => parts[0].push(part));
     child.stderr.on("data", (part) => parts[1].push(part));
-    child.stdin.on("error", () => {}); // terminou sem ler
+    child.stdin.on("error", () => {}); // ended without reading
     child.stdin.end("um\ndois 3\n");
     child.on("close", (code, signal) => {
       const [stdout, stderr] = parts.map((list) => Buffer.concat(list).toString("latin1").replaceAll("\r\n", "\n"));
@@ -59,16 +59,16 @@ class Random {
   }
 }
 
-// ------------------------------------------------------------------ leitura do programa
-// Os textos são lidos byte a byte (latin1), porque as colunas contam bytes.
+// ------------------------------------------------------------------ reading the program
+// The texts are read byte by byte (latin1), because the columns count bytes.
 
 type Token = { text: string; at: number };
-// Palavras, números e sinais, também os de dentro de `${}`. Textos e comentários ficam de fora.
+// Words, numbers and signs, also those inside `${}`. Strings and comments are left out.
 function tokensOf(text: string): Token[] {
   const tokens: Token[] = [];
-  const braces: boolean[] = []; // se a chave abriu um ${
+  const braces: boolean[] = []; // whether the brace opened a ${
   let at = 0;
-  const template = () => { // depois de ` ou de }
+  const template = () => { // after ` or }
     while (at < text.length && text[at] !== "`") {
       if (text[at] === "\\") at++;
       else if (text.startsWith("${", at)) {
@@ -105,7 +105,7 @@ function tokensOf(text: string): Token[] {
 }
 
 type Declaration = { name: string; kind: string; exported: boolean; text: string; line: number; column: number; tokens: Token[]; std: Map<string, string> };
-// std: os nomes que o arquivo importa da biblioteca padrão, e de onde.
+// std: the names that the file imports from the standard library, and from where.
 function declarationsOf(text: string): Declaration[] | null {
   const tokens = tokensOf(text);
   const found: Declaration[] = [];
@@ -146,16 +146,16 @@ function declarationsOf(text: string): Declaration[] | null {
   return new Set(found.map((one) => one.name)).size === found.length ? found : null;
 }
 
-// ------------------------------------------------------------------ divisão
+// ------------------------------------------------------------------ splitting
 
-type Module = { path: string; text: string; lines: number[] }; // lines: a linha do arquivo único, ou 0
-// declarations: as do arquivo único, na ordem em que o compilador as lê na divisão, porque de vários
-// erros ele mostra o primeiro.
-// isShifted: um campo curto virou `campo: Nome`, ou um nome mudou de tamanho; as colunas não se comparam.
+type Module = { path: string; text: string; lines: number[] }; // lines: the line of the single file, or 0
+// declarations: those of the single file, in the order in which the compiler reads them in the split, because out of
+// several errors it shows the first.
+// isShifted: a shorthand field became `field: Name`, or a name changed length; the columns are not compared.
 type Division = { modules: Module[]; aliases: Map<string, string>; declarations: Declaration[]; isShifted: boolean; renamed: number; collisions: number };
 
 type Use = "field" | "short" | "bound" | "free";
-// O que cada palavra é onde está escrita: um campo, um campo curto, um nome declarado ali ou o uso de um nome.
+// What each word is where it is written: a field, a shorthand field, a name declared there or the use of a name.
 const usesOf = new WeakMap<Declaration, Use[]>();
 function uses(one: Declaration): Use[] {
   const known = usesOf.get(one);
@@ -168,10 +168,10 @@ function uses(one: Declaration): Use[] {
     if (")]}".includes(text)) open.pop();
     const isColon = after === ":" || (after === "?" && tokens[i + 2]?.text === ":");
     if (before === "." || before === "?.") return "field";
-    if (text === "copy" && /^copy +[A-Za-z_]/.test(one.text.slice(tokens[i]!.at)) && !["const", "let"].includes(before)) return "field"; // copy b, e não um nome
-    if (before === ":" && after === "=>") return "free"; // o tipo que um literal devolve
+    if (text === "copy" && /^copy +[A-Za-z_]/.test(one.text.slice(tokens[i]!.at)) && !["const", "let"].includes(before)) return "field"; // copy b, and not a name
+    if (before === ":" && after === "=>") return "free"; // the type that a literal returns
     if (open.at(-1) === "{" && isColon && ["{", ",", ";", "}", "readonly"].includes(before)) return "field";
-    if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";"].includes(before === "readonly" ? tokens[i - 2]!.text : before)) return "field"; // mesmo sem o seu :, e não o tipo em `a: readonly Box`
+    if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";"].includes(before === "readonly" ? tokens[i - 2]!.text : before)) return "field"; // even without its :, and not the type in `a: readonly Box`
     if (open.at(-1) === "{" && ["{", ","].includes(before) && [",", "}"].includes(after)) return "short";
     if (["const", "let", "function", "class", "interface", "type"].includes(before) || (before === "<" && i === 3)) return "bound";
     if (isColon && open.at(-1) === "(" && ["(", ",", "ref"].includes(before)) return "bound";
@@ -183,8 +183,8 @@ function uses(one: Declaration): Use[] {
 }
 
 const RESERVED = new Set("OutOfMemory ReadFailed readFile writeFile WriteFailed RunFailed InputTooLong Error any unknown string boolean number u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64 own uses throws readonly extends break case catch class const continue default else export extends false finally for function if import in interface let new null raw ref return switch throw true try type typeof undefined void while main".split(" "));
-// As palavras que o arquivo pode dar a um nome importado e que já são, nele, campos, campos curtos, variáveis
-// ou parâmetros: nada disso é um uso do nome importado.
+// The words that the file can give to an imported name and that are already, in it, fields, shorthand fields, variables
+// or parameters: none of this is a use of the imported name.
 function collisionsWith(mine: Declaration[], name: string, isTaken: (word: string) => boolean): string[] {
   const words = new Set<string>();
   const refused = new Set<string>();
@@ -202,7 +202,7 @@ function collisionsWith(mine: Declaration[], name: string, isTaken: (word: strin
   return [...words].filter((word) => word !== name && !refused.has(word) && !RESERVED.has(word) && !isTaken(word)).sort();
 }
 
-// Um nome que só aparece onde é o da declaração pode ter outro no arquivo.
+// A name that only appears where it is that of the declaration can have another one in the file.
 function canRename(declarations: Declaration[], name: string): boolean {
   return declarations.every(({ tokens }) => tokens.every(({ text }, i) => {
     const before = tokens[i - 1]?.text ?? "";
@@ -211,7 +211,7 @@ function canRename(declarations: Declaration[], name: string): boolean {
   }));
 }
 
-// Um nome do mesmo tamanho, que o programa não tem em lugar nenhum. Null se o sorteio não acha.
+// A name of the same length, which the program does not have anywhere. Null if the random draw finds none.
 function unused(name: string, random: Random, taken: Set<string>): string | null {
   for (let i = 0; i < 20; i++) {
     const other = `${"QZXWKJ"[random.below(6)]}${"qzxwkj"[random.below(6)]}${name.slice(2)}`.slice(0, name.length);
@@ -228,14 +228,14 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
   const std = declarations[0]!.std;
   const taken = new Set([...declarations.flatMap((one) => one.tokens.map((token) => token.text)), ...std.keys()]);
   const aliases = new Map<string, string>();
-  // Dois arquivos podem dar o mesmo nome a coisas diferentes: todos os nomes ligados assim contam como um.
+  // Two files can give the same name to different things: all the names linked this way count as one.
   const alias = (as: string, name: string) => {
     const root = (word: string): string => (aliases.has(word) ? root(aliases.get(word)!) : word);
     if (root(as) !== root(name)) aliases.set(root(as), root(name));
   };
   let isShifted = false;
   let collisions = 0;
-  const exported: Map<string, number>[] = paths.map(() => new Map()); // reexportações: nome e de onde
+  const exported: Map<string, number>[] = paths.map(() => new Map()); // re-exports: name and from where
   const imports: Map<string, { from: number; as: string }>[] = [];
 
   for (let here = 0; here < count; here++) {
@@ -244,20 +244,20 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
     const list = new Map<string, { from: number; as: string }>();
     for (const name of needs) {
       let from = home.get(name)!;
-      for (let step = 0; step < 3 && random.chance(20); step++) { // por outro módulo, que o exporta de novo
+      for (let step = 0; step < 3 && random.chance(20); step++) { // through another module, which exports it again
         const through = random.below(count);
         if (through === home.get(name) || through === from || exported[through]!.has(name)) break;
         exported[through]!.set(name, from);
         from = through;
       }
       let as = name;
-      // Quem muda de nome deixa de esconder o predefinido: a mensagem de parse e o erro Overflow são outros.
+      // What changes names stops hiding the predefined one: the message of parse and the Overflow error are different.
       if ((isExact && name === "parse") || (name === "Overflow" && declarations.some((one) => one.name === name && one.kind === "const"))) {
         list.set(name, { from, as });
         continue;
       }
       const isShort = mine.some((one) => one.tokens.some((token, i) => token.text === name && uses(one)[i] === "short"));
-      if (isExact) { // de um tamanho só, para as colunas não mudarem, e que não esteja no programa: veja a nota em checkWrong
+      if (isExact) { // of a single length, so that the columns do not change, and not in the program: see the note in checkWrong
         const other = isShort || !random.chance(50) ? null : unused(name, random, taken);
         if (other !== null) {
           as = other;
@@ -267,7 +267,7 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
         list.set(name, { from, as });
         continue;
       }
-      // Um tipo não pode ter o nome de uma função predefinida. Os de std começam com maiúscula.
+      // A type cannot have the name of a predefined function. Those of std start with a capital letter.
       const kind = declarations.find((one) => one.name === name)?.kind ?? (/^[A-Z]/.test(name) ? "interface" : "function");
       const isType = kind !== "function" && kind !== "const";
       const others = random.chance(40) ? collisionsWith(mine, name, (word) => (isType && FUNCTIONS.includes(word)) || std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
@@ -276,7 +276,7 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
         alias(as, name);
         collisions++;
         if (isShort || as.length !== name.length) isShifted = true;
-      } else if (name.length > 2 && random.chance(25) && canRename(mine, name)) { // do mesmo tamanho, para as colunas não mudarem
+      } else if (name.length > 2 && random.chance(25) && canRename(mine, name)) { // of the same length, so that the columns do not change
         const other = `${"QZXWKJ"[random.below(6)]}${"qzxwkj"[random.below(6)]}${name.slice(2)}`;
         if (!taken.has(other)) {
           as = other;
@@ -289,10 +289,10 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
     imports.push(list);
   }
 
-  // Quem é importado precisa ser alcançado a partir do principal; senão, não faz parte do programa.
+  // What is imported has to be reached from the main file; otherwise, it is not part of the program.
   const links: number[][] = paths.map(() => []);
   const drafts = paths.map((path, here) => {
-    const lines: [Declaration, number][] = []; // de cada linha: a declaração e a linha dela
+    const lines: [Declaration, number][] = []; // of each line: the declaration and its line
     const text: string[] = [];
     const add = (part: string, one?: Declaration) => part.split("\n").forEach((piece, i) => {
       if (one) lines[text.length] = [one, i];
@@ -307,7 +307,7 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
     for (const [name, from] of std) {
       if (declarations.some((one) => home.get(one.name) === here && one.tokens.some((token) => token.text === name))) add(`import { ${name} } from ${from};`);
     }
-    if (here === 0) { // um módulo que ninguém nomeia é importado pelo principal
+    if (here === 0) { // a module that nobody names is imported by the main one
       const reached = new Set([0]);
       const reach = (from: number) => [...imports[from]!.values()].map((one) => one.from).concat([...exported[from]!.values()]).forEach((other) => {
         if (reached.has(other)) return;
@@ -357,7 +357,7 @@ function write(at: string, modules: { path: string; text: string }[]): void {
   for (const { path, text } of modules) writeFileSync(join(at, path), text, "latin1");
 }
 
-// As posições do programa dividido, como as do arquivo único.
+// The positions of the split program, as those of the single file.
 function whole(text: string, { modules }: Division): string {
   const lines = text.replace(/^((?:lib\/)?(?:deep\/)?\w+\.ty):.*$/gm, (all, here: string) => all.replace(/on line (\d+)(?: of ([\w/]+\.ty))?/g, (same, line: string, path?: string) => {
     const there = modules.find((one) => one.path === (path ?? here))?.lines[Number(line) - 1];
@@ -370,7 +370,7 @@ function whole(text: string, { modules }: Division): string {
   return places;
 }
 
-// O que muda com a divisão fica igual nos dois lados: um nome e os outros dele, e, se elas mudaram, as colunas.
+// What changes with the splitting is made equal on both sides: a name and its others, and, if they changed, the columns.
 function plain(text: string, { aliases, isShifted }: Division): string {
   const root = (word: string): string => {
     const other = aliases.get(word);
@@ -379,7 +379,7 @@ function plain(text: string, { aliases, isShifted }: Division): string {
   return text.replace(/(main\.ty:\d+):\d+/g, isShifted ? "$1" : "$&").replace(/[A-Za-z_]\w*/g, root);
 }
 
-// Uma por linha. A de uma função exportada na divisão começa na linha de cima.
+// One per line. That of a function exported in the splitting starts on the line above.
 function signatures(text: string, division: Division): string[] {
   const { declarations } = division;
   const starts = new Map(declarations.map((one) => [`main.ty:${one.line}:1`, `main.ty:${one.line}:${one.column + 1}`]));
@@ -388,11 +388,11 @@ function signatures(text: string, division: Division): string[] {
     one.signature = one.signature.replace(/^export /, "");
     one.at = one.literal ? one.at : starts.get(one.at) ?? one.at;
     const text = plain(JSON.stringify(one), division);
-    return text.replace(/"alters":\[(.*)\]/, (_, list: string) => `"alters":[${list.split(",").sort()}]`); // na ordem dos nomes
+    return text.replace(/"alters":\[(.*)\]/, (_, list: string) => `"alters":[${list.split(",").sort()}]`); // in the order of the names
   }).sort();
 }
 
-// ------------------------------------------------------------------ programas
+// ------------------------------------------------------------------ programs
 
 const sources: { name: string; text: string }[] = [];
 const wrongs: { name: string; text: string }[] = [];
@@ -402,8 +402,8 @@ const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "l
   return { name: `${name}: ${text.slice(0, end)}`, text: clean.includes("function main") ? clean : `${clean}\nexport function main(): void { }\n` };
 });
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push({ name, text: readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1") });
-// Uma função chamada `any`, que não vale, daria outro erro no `import` dela, que o arquivo único não tem.
-// Aqui não se distingue a marca `ref` de uma função `ref`, nem as outras quatro palavras: names.ts as importa.
+// A function called `any`, which is not valid, would give another error in its `import`, which the single file does not have.
+// Here the mark `ref` is not told apart from a function `ref`, nor are the other four words: names.ts imports them.
 const divides = (text: string) => !text.startsWith("#nomain") && !/\bfunction (?:any|raw|own|ref|throws|uses)\(/.test(text);
 for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"]) sources.push(...cases(name).filter((one) => divides(one.text)));
 for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "rejected-4.txt"]) wrongs.push(...cases(name).filter((one) => divides(one.text)));
@@ -415,7 +415,7 @@ await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {
   for (const file of readdirSync(at)) if (file.endsWith(".ty")) sources.push({ name: `${name} ${file}`, text: readFileSync(join(at, file), "latin1") });
 }));
 
-// ------------------------------------------------------------------ conferência
+// ------------------------------------------------------------------ checking
 
 let failures = 0;
 const counts = { divided: 0, wrong: 0, undeclared: 0, alone: 0, unwritten: 0, defects: 0, modules: 0, aliases: 0, collisions: 0 };
@@ -426,21 +426,21 @@ function fail(name: string, detail: string, division: Division): void {
   write(kept, division.modules);
   console.log(`FALHOU ${name}: ${kept}\n${detail}`);
 }
-const inOrder = (text: string) => text.split("\n").sort().join("\n"); // a dos arquivos muda a dos erros
-// Um sinal ou o prazo esgotado reprovam, mesmo que os dois terminem assim.
+const inOrder = (text: string) => text.split("\n").sort().join("\n"); // that of the files changes that of the errors
+// A signal or the timeout fail the test, even if both end that way.
 const same = (a: Outcome, b: Outcome, division: Division) => typeof a.exit === "number" && a.exit === b.exit && a.stdout === b.stdout && inOrder(plain(a.stderr, division)) === inOrder(plain(whole(b.stderr, division), division));
 const show = (one: Outcome, division?: Division) => `${one.exit} ${(division ? whole(one.stderr, division) : one.stderr).trim().slice(0, 400)} ${JSON.stringify(one.stdout.slice(0, 300))}`;
 
-// O programa com o que cada função lança e usa escrito nela, se der para escrever.
+// The program with what each function throws and uses written in it, if it can be written.
 async function declared(text: string, at: string): Promise<Declaration[] | null> {
   if (declarationsOf(text) === null) return null;
   write(at, [{ path: "main.ty", text }]);
   const result = await start([compiler, "signatures", "main.ty"], at);
   if (result.exit !== 0) return null;
-  // Sem isto, uma saída perdida pelo sistema apareceria depois, como um erro da divisão.
+  // Without this, an output lost by the system would show up later, as an error of the splitting.
   const told = new Set(Array.from(result.stdout.matchAll(/^main\.ty:(\d+):1: /gm), (one) => Number(one[1])));
   const missing = declarationsOf(text)!.filter((one) => one.kind === "function" && one.column === 0 && !told.has(one.line));
-  // Os bytes como chegaram, o tamanho de cada pedaço e o que o mesmo comando diz de novo.
+  // The bytes as they arrived, the size of each piece and what the same command says again.
   const wrong = async (what: string) => {
     const again = await start([compiler, "signatures", "main.ty"], at);
     const raw = (one: Outcome) => `${one.exit} em pedaços de ${one.came?.map((part) => part.length).join(", ")}: ${Buffer.concat(one.came ?? []).toString("base64")} ${JSON.stringify(one.stderr)}`;
@@ -458,13 +458,13 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
     for (let i = first; i < last; i++) lines[i] = "";
     lines[last] = `${signature} ${lines[last]!.slice(open)}`;
   }
-  // Contadas de outro modo, para acusar também uma linha que a busca não vê.
+  // Counted another way, to also report a line that the search does not see.
   const there = result.stdout.split("\n").filter((one) => {
     const [name, line, column, ...rest] = one.split(":");
     return name === "main.ty" && line !== "" && !Number.isNaN(Number(line)) && column === "1" && rest.join(":").startsWith(" ") && !rest.join(":").startsWith(" (");
   }).length;
   if (applied !== there) throw await wrong(`aplicou ${applied} assinaturas de ${there}`);
-  // Um nome que o programa esconde, como o de um erro predefinido, não pode ser escrito ali.
+  // A name that the program hides, such as that of a predefined error, cannot be written there.
   const found = declarationsOf(lines.join("\n"));
   if (found !== null) write(at, [{ path: "main.ty", text: joined(found) }]);
   if (found !== null && (await start([compiler, "check", "main.ty"], at)).exit === 0) return found;
@@ -472,9 +472,9 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
   return null;
 }
 
-// O arquivo único com as declarações nos mesmos lugares.
+// The single file with the declarations in the same places.
 function joined(declarations: Declaration[]): string {
-  let text = Array.from(declarations[0]?.std ?? [], ([name, from]) => `import { ${name} } from ${from};`).join(" "); // só na primeira linha
+  let text = Array.from(declarations[0]?.std ?? [], ([name, from]) => `import { ${name} } from ${from};`).join(" "); // only on the first line
   let line = 1;
   let column = 0;
   for (const one of declarations) {
@@ -511,9 +511,9 @@ async function checkGood(name: string, declarations: Declaration[], random: Rand
   if (!same(e, f, division)) fail(name, `  esperado: ${show(e)}\n  obtido:   ${show(f, division)}`, division);
 }
 
-// O erro fica no mesmo lugar, com o mesmo código, e, se nenhum nome mudou, a mesma mensagem. Os nomes novos
-// não estão no programa: em um errado, uma variável pode ser lida como um tipo, e o arquivo dividido acharia um
-// tipo com esse nome, que o arquivo único não tem. Nomes iguais aos de campos e variáveis ficam em checkGood.
+// The error stays in the same place, with the same code, and, if no name changed, the same message. The new names
+// are not in the program: in a wrong one, a variable can be read as a type, and the split file would find a
+// type with that name, which the single file does not have. Names equal to those of fields and variables are in checkGood.
 async function checkWrong(name: string, declarations: Declaration[], random: Random, at: string, isDeclared: boolean): Promise<void> {
   const division = divide(declarations, random, true);
   write(join(at, "one"), [{ path: "main.ty", text: joined(division.declarations) }]);
@@ -521,7 +521,7 @@ async function checkWrong(name: string, declarations: Declaration[], random: Ran
   if (a.exit === 0) return;
   write(join(at, "many"), division.modules);
   const b = await start([compiler, "check", "main.ty"], join(at, "many"));
-  // O nome de main e os que nenhum programa pode declarar também não podem ser importados.
+  // The name of main and those that no program can declare cannot be imported either.
   const alone = declarations.some((one) => one.name !== "main" && one.tokens.some((token) => token.text === "main")) || declarations.some((one) => /^(?:[iu](?:8|16|32|64)|usize|f32|f64|boolean|string|void)$/.test(one.name)) || /is predefined, so it cannot be declared|cannot be a name|will be a type|expected a name/.test(a.stderr);
   if (same(a, b, division)) counts.wrong++;
   else if (alone) counts.alone++;
@@ -529,7 +529,7 @@ async function checkWrong(name: string, declarations: Declaration[], random: Ran
   else fail(name, `  esperado: ${show(a)}\n  obtido:   ${show(b, division)}`, division);
 }
 
-// Troca uma palavra do corpo de uma declaração por outra do programa.
+// Replaces a word of the body of a declaration by another one of the program.
 function broken(declarations: Declaration[], random: Random): Declaration[] {
   const words = declarations.flatMap((one) => one.tokens.map((token) => token.text)).filter((word) => /^\w/.test(word));
   const which = random.below(declarations.length);
@@ -544,7 +544,7 @@ function broken(declarations: Declaration[], random: Random): Declaration[] {
   return declarations.map((each, i) => i === which ? { ...one, text, tokens: tokensOf(text) } : each);
 }
 
-// Este dividia mal quando o nome novo de Graph era o de uma variável, que o erro faz ser lida como um tipo.
+// This one split badly when the new name of Graph was that of a variable, which the error makes be read as a type.
 const misread = `interface Graph { names: string[]; }
 function firstOf(colors: usize[]): usize {
   const taken: boolean[] = [true];

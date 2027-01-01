@@ -1,10 +1,10 @@
-// Gera runtime/powers.inc: as potências de dez usadas para ler e escrever f64.
-// Uso: node compiler/runtime/powers.ts > compiler/runtime/powers.inc
+// Generates runtime/powers.inc: the powers of ten used to read and write f64.
+// Usage: node compiler/runtime/powers.ts > compiler/runtime/powers.inc
 const [first, last, bits] = [-292, 324, 128n];
 
 const lines: string[] = [];
 for (let k = first; k <= last; k++) {
-  // 10^k = over / under, multiplicado por uma potência de dois até ter 128 bits, e arredondado para cima
+  // 10^k = over / under, multiplied by a power of two until it has 128 bits, and rounded up
   let [over, under] = k < 0 ? [1n, 10n ** BigInt(-k)] : [10n ** BigInt(k), 1n];
   while (over >= under << bits) under <<= 1n;
   while (over < under << (bits - 1n)) over <<= 1n;

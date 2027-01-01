@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export interface Wine {
-  // Comando até antes das variáveis de ambiente do programa.
+  // Command up to just before the environment variables of the program.
   prefix: string[];
   loader: string;
 }
@@ -16,7 +16,7 @@ export function startWine(): Wine {
   const server = join(folder, "wineserver64");
   const home = mkdtempSync(join(tmpdir(), "types-wine-"));
 
-  // O Wine 9 aborta com o ambiente de algumas sessões na nuvem, então recebe um limpo.
+  // Wine 9 aborts with the environment of some cloud sessions, so it receives a clean one.
   const variables = [`HOME=${home}`, "PATH=/usr/bin:/bin", `WINEPREFIX=${join(home, "prefix")}`, "WINEDEBUG=-all"];
   const prefix = ["/usr/bin/env", "-i", ...variables];
   const call = (...command: string[]) =>
@@ -28,11 +28,11 @@ export function startWine(): Wine {
     rmSync(home, { recursive: true, force: true });
   });
 
-  // Cria a pasta do Wine. O servidor não inicia sozinho antes de ela existir.
+  // Creates the Wine directory. The server does not start by itself before it exists.
   call(loader, "wineboot", "--init");
   call(server, "-w");
-  // O servidor fica ligado até o fim; iniciá-lo a cada programa distorceria os tempos.
-  // "stdio: ignore" evita que ele herde e segure a saída de um programa testado.
+  // The server stays on until the end; starting it for each program would distort the times.
+  // "stdio: ignore" prevents it from inheriting and holding the output of a tested program.
   call(server, "-p");
   const probe = call(loader, "cmd", "/c", "exit 7");
   if (probe.status !== 7) throw new Error(`o Wine não funciona neste host (código ${probe.status})`);

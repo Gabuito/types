@@ -1,13 +1,13 @@
-// Threads: nenhuma das corridas conhecidas de races.txt compila (types-5.md, seção 14, critério 3), e cada caso de
-// threads.txt é recusado no lugar marcado ou escreve o que se espera, com e sem otimizar, sem deixar memória.
-// Uso: node compiler/test/threads.ts [--only NÚMERO] [--races | --cases] [--show] [--collect] [--wine]
+// Threads: none of the known races of races.txt compiles (types-5.md, section 14, criterion 3), and each case of
+// threads.txt is refused at the marked place or writes what is expected, with and without optimizing, leaving no memory.
+// Usage: node compiler/test/threads.ts [--only NUMBER] [--races | --cases] [--show] [--collect] [--wine]
 import { spawn } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compiler, exe, wine, workFolder } from "./system.ts";
 
 const option = (name: string) => process.argv.indexOf(name);
-const collects = option("--collect") >= 0; // uma coleta em cada alocação
+const collects = option("--collect") >= 0; // a collection at each allocation
 const only = option("--only") < 0 ? 0 : Number(process.argv[option("--only") + 1]);
 const names = ["Atomic", "Channel", "ChannelClosed", "Mutex", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "cpuCount", "region", "scope"];
 const errors = ["ChannelClosed", "ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low"];
@@ -19,11 +19,11 @@ function table(count: usize): i64[][] {
   return all;
 }
 const parts: readonly usize[] = [0, 500];`;
-// Depois do primeiro, o mesmo programa pode ter outros erros, mas não de sintaxe nem de nomes.
+// After the first, the same program can have other errors, but not of syntax nor of names.
 const rules = ["T0203", "T0302", "T0311", "T0319", "T0322", "T0323", "T0324", "T0325", "T0411", "T0419", "T0501", "T0514", "T0515"];
 
 type Case = { number: number; name: string; code: string; program: string; at: string; output: string };
-// === CÓDIGO nome, ou === ok nome; as declarações, uma linha *** e o corpo de main. Nos aceitos, --- e o que sai.
+// === CODE name, or === ok name; the declarations, a line *** and the body of main. In the accepted ones, --- and the output.
 function casesOf(file: string): Case[] {
   return readFileSync(join(import.meta.dirname, file), "utf8").split(/^=== /m).slice(1).map((text, at) => {
     const [head, ...rest] = text.split("\n");
@@ -35,7 +35,7 @@ function casesOf(file: string): Case[] {
     const all = before + body;
     const used = names.filter((name) => name === "ThreadFailed" || new RegExp(`\\b${name}\\b`).test(all));
     const files = all.includes("std/fs");
-    // o que main pode lançar
+    // what main can throw
     const thrown = errors.filter((name) =>
       name === "ThreadFailed" || (name === "OutOfMemory" && all.includes("alloc<")) || (name === "FileFailed" && files) || body.includes(`#${name}`));
     const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");

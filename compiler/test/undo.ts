@@ -1,9 +1,9 @@
-// O `catch` que desfaz e deixa o erro seguir (types-4.md, seção 8): o que fica em cada variável, campo e elemento depois
-// que o `try` parou no meio e o `catch` pôs de volta uma parte. Funções genéricas sorteadas, com laços, desvios, funções
-// guardadas, outros `try` dentro e chamadas que falham na vez N, contra o mesmo programa em JavaScript, onde um `struct` é
-// copiado à mão.
-// Uso: node compiler/test/undo.ts [--seed N] [--count N] [--compiler ARQUIVO] [--wine] [--work PASTA]
-//      node compiler/test/undo.ts --broken, em que o JavaScript não põe de volta um dos lugares: o teste tem que notar
+// The `catch` that undoes and lets the error go on (types-4.md, section 8): what stays in each variable, field and element
+// after the `try` stopped midway and the `catch` put a part back. Random generic functions, with loops, branches, stored
+// functions, other `try` inside and calls that fail at time N, against the same program in JavaScript, where a `struct` is
+// copied by hand.
+// Usage: node compiler/test/undo.ts [--seed N] [--count N] [--compiler FILE] [--wine] [--work DIR]
+//      node compiler/test/undo.ts --broken, where the JavaScript does not put one of the places back: the test has to notice
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -24,7 +24,7 @@ function random(below: number): number { // mulberry32
 }
 const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 
-// O mesmo trecho nas duas linguagens.
+// The same fragment in both languages.
 type Both = readonly [types: string, js: string];
 const alike = (text: string): Both => [text, text];
 const both = (parts: readonly Both[], between: string): Both => [parts.map((one) => one[0]).join(between), parts.map((one) => one[1]).join(between)];
@@ -32,7 +32,7 @@ const both = (parts: readonly Both[], between: string): Both => [parts.map((one)
 const used: Record<string, number> = {};
 const note = (what: string): void => { used[what] = (used[what] ?? 0) + 1; };
 let names = 0;
-// Onde o trecho está: quantos níveis ainda cabem, se um laço em volta aceita `break`, se pode lançar e se um `return` cabe.
+// Where the fragment is: how many levels still fit, and whether a loop around accepts `break`, it can throw and `return` fits.
 interface Around { depth: number; loop: boolean; throws: boolean; returns: boolean }
 
 const NUMBERS = ["n0", "n1", "n2", "g0", "p0.x", "p0.pos[1]", "a0[0]", "a0[1]", "w.n", "w.at.x", "w.at.pos[0]", "w.list[1]"];
@@ -44,14 +44,14 @@ const number = (depth = 2): string => {
 };
 const test = (): string => `${pick([...NUMBERS, "k"])} % ${2 + random(3)} ${pick(["===", "<"])} ${random(3)}`;
 
-// Lugares que o catch pode pôr de volta: o nome guardado antes, e como guardar e devolver.
+// Places that the catch can put back: the name saved before, and how to save and give back.
 const PLACES: [string, Both, string][] = [
   ...NUMBERS.map((one): [string, Both, string] => [one, alike(one), one]),
   ["f0", alike("f0"), "f0"], ["s0", alike("s0"), "s0"], ["m0", alike("m0"), "m0"], ["w.name", alike("w.name"), "w.name"],
   ["p0", ["p0", "copy(p0)"], "p0"], ["w.at", ["w.at", "copy(w.at)"], "w.at"], ["k0", ["k0", "copy(k0)"], "k0"],
   ["w.list", ["copy w.list", "[...w.list]"], "w.list"], ["a0", ["copy a0", "[...a0]"], "a0"],
 ];
-// `w.at` e `p0` são um struct: guardar é copiar, e devolver também.
+// `w.at` and `p0` are a struct: saving is copying, and so is giving back.
 const back = (place: string, kept: string): Both => (["p0", "w.at", "k0"].includes(place) ? [`${place} = ${kept};`, `${place} = copy(${kept});`] : alike(`${place} = ${kept};`));
 
 function change(): Both {
@@ -71,7 +71,7 @@ function fails(): Both {
   const text = form < 3 ? `try ${call};` : form < 6 ? `${pick(["n0", "n1", "g0", "a0[0]", "w.n", "p0.x"])} = try ${call};` : form === 6 ? `n1 = (n1 + try ${call}) % 97;` : `f0 = f64(try ${call});`;
   return [text, js(text).replace(/f64\((.*)\);$/, "$1;")];
 }
-function kept(): { before: Both; after: Both } { // guarda alguns lugares e, no catch, os põe de volta
+function kept(): { before: Both; after: Both } { // saves some places and, in the catch, puts them back
   const list = Array.from({ length: 1 + random(4) }, () => pick(PLACES)).map(([place, save]) => ({ place, save, name: `kept${names++}` }));
   return {
     before: both(list.map(({ save, name }): Both => [`const ${name} = ${save[0]};`, `const ${name} = ${save[1]};`]), " "),
@@ -105,7 +105,7 @@ function statement(at: Around): Both {
   }
   if ((form === 9 || form === 10) && at.loop) { note("break ou continue"); return alike(`if (${test()}) { ${pick(["break", "continue"])}; }`); }
   if (form === 10 && at.returns) { note("return no meio"); return alike(`if (${test()}) { return n0; }`); }
-  if (form === 11) { // um erro conhecido, tratado ali
+  if (form === 11) { // a known error, handled there
     note("try com switch");
     const x = `err${names++}`;
     return both([["try { try known(ref w, n0);", "try { known(w, n0);"], change(), alike(`} catch (${x}) { switch (${x}.kind) { case "C": n1 = ${x}.code; break; } }`)], " ");
@@ -137,7 +137,7 @@ const LOCALS: Both = [
 const bump = (): void => { g0 = (g0 * 3 + 1) % 97; };`,
   "let n0 = k, n1 = 3, n2 = 5, g0 = 2, f0 = 1, s0 = \"s\", m0 = 1, p0 = { x: 1, pos: [2, 3] }, k0 = [4, 5], a0 = [6, 7]; const bump = () => { g0 = (g0 * 3 + 1) % 97; };",
 ];
-const STOPS = 7; // em que chamada falha: 0 é nenhuma
+const STOPS = 7; // at which call it fails: 0 is none
 const WORLD = `
   const copy = (v) => Array.isArray(v) ? [...v] : { x: v.x, pos: [...v.pos] };
   const mix = (w, n) => { w.hash = (w.hash * 31 + n + 1) % 1000003; };

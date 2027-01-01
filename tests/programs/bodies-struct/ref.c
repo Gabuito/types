@@ -2,8 +2,8 @@
 
 #include "../../support/text.h"
 
-// A instrução do processador, para não depender da biblioteca de matemática em nenhum nível de
-// otimização.
+// The processor instruction, so as not to depend on the math library at any optimization
+// level.
 static double square_root(double x) {
   __m128d value = _mm_set_sd(x);
   return _mm_cvtsd_f64(_mm_sqrt_sd(value, value));
@@ -26,7 +26,7 @@ static vector minus(vector a, vector b) { return (vector){a.x - b.x, a.y - b.y, 
 
 static double dot(vector a, vector b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
-// Soma a target um vetor vezes um número.
+// Adds to target a vector times a number.
 static void add_scaled(vector *target, vector a, double by) {
   target->x += a.x * by;
   target->y += a.y * by;
@@ -77,7 +77,7 @@ int main(void) {
   printf("%.9f\n", energy(bodies));
   for (int i = 0; i < 2000000; i++) advance(bodies, 0.01);
   printf("%.9f\n", energy(bodies));
-  for (int digits = 1; digits <= 17; digits++) { // o menor texto que dá o mesmo valor
+  for (int digits = 1; digits <= 17; digits++) { // the shortest text that gives the same value
     char text[40];
     sprintf(text, "%.*g", digits, bodies[1].place.x);
     if (strtod(text, NULL) == bodies[1].place.x) {

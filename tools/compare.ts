@@ -1,5 +1,5 @@
-// Compara a Types com as versões de referência em C e TypeScript.
-// Uso e contrato com o compilador: docs/contrato.md
+// Compares Types with the reference versions in C and TypeScript.
+// Usage and contract with the compiler: docs/contrato.md
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release } from "node:os";
@@ -55,13 +55,13 @@ if (options.help) {
   process.exit(0);
 }
 
-// O sistema para o qual os programas são compilados, e como os resultados o chamam.
+// The system that the programs are compiled for, and how the results call it.
 const target = options.wine ? "windows-x64" : native;
 const platform = options.wine ? "windows-x64-wine" : wsl ? "linux-x64-wsl" : native;
 const windows = target === "windows-x64";
 const exe = windows ? ".exe" : "";
 
-// Existe só na pasta montada por tools/kit.ts: referências em C já compiladas.
+// Exists only in the directory built by tools/kit.ts: C references already compiled.
 const references = join(root, "references", target);
 
 const rounds = Number(options.rounds);
@@ -73,14 +73,14 @@ const compilerFile = resolve(options.compiler ?? join(root, "build", target, `ty
 const compiler = existsSync(compilerFile) ? compilerFile : null;
 const wine = options.wine ? startWine() : null;
 
-// Comando que executa um programa do sistema testado. O Wine recebe o ambiente aqui,
-// porque parte de um ambiente limpo; os demais, pela opção env de run().
+// Command that runs a program of the tested system. Wine receives the environment here,
+// because it starts from a clean one; the others, through the env option of run().
 function launch(file: string, args: string[] = [], env: Record<string, string> = {}): string[] {
   if (wine) return [...wine.prefix, ...Object.entries(env).map(([key, value]) => `${key}=${value}`), wine.loader, file, ...args];
   return [file, ...args];
 }
 
-// Caminho como o compilador testado o enxerga.
+// Path as the tested compiler sees it.
 const pathFor = (file: string) => (wine ? `Z:${file.replaceAll("/", "\\")}` : file);
 
 function compile(args: string[]): Outcome {
@@ -92,7 +92,7 @@ interface Case {
   stdin?: string;
   exit: number;
   stdout: string;
-  // Código do defeito que a Types precisa informar no stderr.
+  // Code of the defect that Types has to report on stderr.
   defect?: string;
 }
 
@@ -101,7 +101,7 @@ interface Program {
   cases: Case[];
   benchmark: boolean;
   allocates?: boolean;
-  // Usa o coletor. Com "small", o primeiro caso é grande demais para uma coleta em cada alocação.
+  // Uses the collector. With "small", the first case is too large for a collection at each allocation.
   collects?: "all" | "small";
   outOfMemoryExit?: number;
 }
@@ -153,7 +153,7 @@ function compilerProblem(outcome: Outcome): string {
 interface Built {
   outcome: Outcome;
   file: string;
-  // Compilou e gravou o arquivo.
+  // Compiled and wrote the file.
   ok: boolean;
 }
 
@@ -181,7 +181,7 @@ function checkMemory(name: string, source: string, program: Program): void {
     return;
   }
 
-  // Um defeito encerra o programa sem desfazer nada, então só saídas normais contam.
+  // A defect ends the program without undoing anything, so only normal exits count.
   const normal = program.cases.filter((item) => item.exit !== 101);
   let problem: string | null = null;
   const allocations = new Map<Case, number>();
@@ -228,7 +228,7 @@ function checkMemory(name: string, source: string, program: Program): void {
   record(failureId, "types", problem);
 }
 
-// Com uma coleta em cada alocação, um objeto que o coletor perca de vista muda a saída na hora.
+// With a collection at each allocation, an object that the collector loses sight of changes the output right away.
 function checkStress(name: string, source: string, program: Program): void {
   const id = `${name}/gc-stress`;
   const built = build(source, `${name}-stress`, ["--debug-alloc"]);
@@ -248,7 +248,7 @@ function peakMemoryKb(command: string[], item: Case): number | undefined {
   return peak === undefined ? undefined : Number(peak);
 }
 
-// A contagem de instruções quase não varia entre rodadas, ao contrário do tempo.
+// The instruction count hardly varies between rounds, unlike the time.
 const valgrind = !windows && run(["valgrind", "--version"]).exit === 0;
 
 function countInstructions(command: string[], item: Case): number | undefined {
@@ -270,7 +270,7 @@ interface Runnable {
 function benchmark(name: string, item: Case, runnables: Runnable[]): void {
   const times = new Map(runnables.map((runnable) => [runnable, [] as number[]]));
   const broken = new Map<Runnable, string>();
-  // Alternar as implementações espalha por todas elas o ruído da máquina.
+  // Alternating the implementations spreads the noise of the machine over all of them.
   for (let round = -1; round < rounds; round++) {
     for (const [runnable, samples] of times) {
       const outcome = run(runnable.command, item.stdin);
@@ -283,7 +283,7 @@ function benchmark(name: string, item: Case, runnables: Runnable[]): void {
     const { implementation, command, binary, compileMs } = runnable;
     const problem = broken.get(runnable);
     if (problem) {
-      // Passou na conferência e falhou na medição: o resultado não é estável.
+      // Passed the check and failed the measurement: the result is not stable.
       const id = implementation.startsWith("types-") ? `${name}/${implementation.slice(6)}` : `${name}/${implementation}`;
       const check = checks.find((candidate) => candidate.id === id)!;
       check.status = "fail";
@@ -330,7 +330,7 @@ function checkProgram(name: string): void {
     }
   }
 
-  // No Wine, o Node seria o mesmo do Linux e não acrescentaria nada.
+  // On Wine, Node would be the same as on Linux and would add nothing.
   const node = [process.execPath, join(folder, "ref.ts")];
   if (!wine && record(`${name}/node`, "reference", firstMismatch(node, program.cases))) {
     runnables.push({ implementation: "node", command: node });
@@ -379,8 +379,8 @@ function checkProgram(name: string): void {
   if (program.benchmark && !options["no-benchmark"]) benchmark(name, program.cases[0]!, runnables);
 }
 
-// O programa de cem mil linhas: o que se mede é o compilador, e não o que ele gera. As instruções dizem de um processador
-// para outro se ele passou a trabalhar mais, e a memória é a do compilador.
+// The hundred-thousand-line program: what is measured is the compiler, and not what it generates. The instructions say, from
+// one processor to another, whether it came to work more, and the memory is that of the compiler.
 function checkLarge(): void {
   const id = `${largeName}/build`;
   if (!compiler) return notRun(id, "não há compilador");
@@ -394,7 +394,7 @@ function checkLarge(): void {
   benchmark(largeName, { name: "base", exit: 0, stdout: "" }, [{ implementation: "types-build", command, binary: built.file }]);
 }
 
-// Linha marcada com "//~ T0000 nome_do_erro": onde e por que o compilador precisa recusar.
+// Line marked with "//~ T0000 error_name": where and why the compiler has to refuse.
 function expectedError(source: string): { line: number; error: string } {
   const lines = readFileSync(source, "utf8").split("\n");
   const index = lines.findIndex((line) => line.includes("//~"));
@@ -404,7 +404,7 @@ function expectedError(source: string): { line: number; error: string } {
 }
 
 function rejectionProblem(bad: string, good: string, checked: Outcome, accepted: Outcome): string | null {
-  // Sem o par correto, um compilador que recusa tudo seria aprovado.
+  // Without the right pair, a compiler that refuses everything would be approved.
   if (accepted.failure || accepted.exit !== 0) return `recusou a versão correta: ${compilerProblem(accepted)}`;
   if (checked.failure || checked.exit !== 1) return `deveria recusar com código 1; ${compilerProblem(checked)}`;
 
@@ -451,14 +451,14 @@ function checkRejected(name: string): void {
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
-// "types run" grava ali um arquivo temporário no Windows; assim nada sai da pasta de trabalho.
+// "types run" writes a temporary file there on Windows; this way nothing leaves the working directory.
 if (process.platform === "win32") process.env["TMP"] = process.env["TEMP"] = work;
 
 const wanted = options.program;
 const requiredByPlatform: Record<string, string[]> = JSON.parse(readFileSync(join(tests, "required.json"), "utf8"));
 const required = requiredByPlatform[target];
 if (!required) throw new Error(`tests/required.json não tem a plataforma ${target}`);
-// As pastas de teste do próprio comparador não o pedem.
+// The test directories of the comparer itself do not ask for it.
 const isLarge = required.includes(`${largeName}/build`) && (!wanted || wanted.includes(largeName));
 const programs = names(join(tests, "programs")).filter((name) => !wanted || wanted.includes(name));
 const rejected = names(join(tests, "rejected")).filter((name) => !wanted || wanted.includes(name));
@@ -483,7 +483,7 @@ for (const name of rejected) {
 const selected = [...programs, ...rejected, ...(isLarge ? [largeName] : [])];
 const applicable = wanted ? required.filter((id) => id.split("/").some((part) => selected.includes(part))) : required;
 
-// Os resultados vão para um repositório público, e um caminho pode ter o nome de alguém.
+// The results go to a public repository, and a path can have someone's name.
 function withoutPaths(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutPaths);
   if (value && typeof value === "object") {
@@ -493,7 +493,7 @@ function withoutPaths(value: unknown): unknown {
   let text = value;
   for (const [folder, name] of [[out, "OUT"], [root, "REPO"], [homedir(), "HOME"]] as const) {
     if (folder.length < 2) continue;
-    // Dentro de uma mensagem entre aspas, cada barra invertida aparece dobrada.
+    // Inside a message in quotes, each backslash appears doubled.
     for (const form of [folder.replaceAll("\\", "\\\\"), folder, folder.replaceAll("\\", "/"), folder.replaceAll("/", "\\")]) {
       text = text.replaceAll(form, name);
     }
@@ -501,7 +501,7 @@ function withoutPaths(value: unknown): unknown {
   return text;
 }
 
-// No host, quem roda estes testes é compiler/test.sh, chamado por tools/validate.ts.
+// On the host, compiler/test.sh runs these tests, called by tools/validate.ts.
 function testCompiler(): NonNullable<Results["compilerTests"]> {
   return compilerTests.flatMap(([name, ...args]) => {
     console.error(`testes do compilador: ${name}`);

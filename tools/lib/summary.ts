@@ -35,7 +35,7 @@ export function measureTable(measures: Measure[]): string {
   return lines.join("\n");
 }
 
-// Entradas antigas do histórico não têm estes dados.
+// Old entries of the history do not have these data.
 export const context = ({ node, notes }: { node?: string; notes?: string[] }) =>
   [...(node ? [`Node ${node}.`] : []), ...(notes ?? [])];
 

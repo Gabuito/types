@@ -1,5 +1,5 @@
-// Valida o commit atual por inteiro no host da sessão e registra o resultado na
-// branch historico. É o que decide se um PR pode entrar na main.
+// Validates the whole current commit on the session host and records the result in the
+// historico branch. It is what decides whether a PR can go into main.
 // node tools/validate.ts [--no-record]
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -41,7 +41,7 @@ const onMain = run(["git", "-C", root, "merge-base", "--is-ancestor", commit, "o
 
 type Step = Validation["steps"][number];
 
-// As linhas de falha podem estar no meio da saída, longe do fim.
+// The failure lines can be in the middle of the output, far from the end.
 function failureText(output: string): string {
   const lines = output.trim().split("\n");
   const first = lines.findIndex((line) => /FALHOU|✖|not ok|error TS/.test(line));
@@ -86,7 +86,7 @@ async function buildCompiler(): Promise<Step> {
   }
 }
 
-// Os programas sorteados mudam a cada commit, mas o mesmo commit repete os mesmos.
+// The random programs change at each commit, but the same commit repeats the same ones.
 async function testCompiler(built: Step): Promise<Step> {
   const name = "Testes próprios do compilador";
   if (!existsSync(join(root, "compiler", "test.sh"))) return { name, ok: null, detail: "não há compiler/test.sh" };
@@ -96,7 +96,7 @@ async function testCompiler(built: Step): Promise<Step> {
   return { ...tested, detail: `semente ${seed}: ${tested.detail}` };
 }
 
-// Mede de novo, uma vez, os programas em que o ruído não deixou concluir.
+// Measures again, once, the programs where the noise did not allow concluding.
 async function measureAgain(result: Results, results: Results[]): Promise<Step | null> {
   const found = withHistory((folder) => findRegressions(withResults(readEntries(folder), results), released));
   const doubtful = found.regressions.filter((item) => item.inconclusive && item.platform === result.platform);
@@ -114,21 +114,21 @@ async function measureAgain(result: Results, results: Results[]): Promise<Step |
 }
 
 async function validate(): Promise<Validation> {
-  // Sem um compilador novo, um binário antigo em build/ seria testado por engano.
+  // Without a new compiler, an old binary in build/ would be tested by mistake.
   if (!existsSync(join(root, "compiler", "build.sh"))) rmSync(join(root, "build"), { recursive: true, force: true });
 
-  // Estas etapas não medem tempo, então podem dividir a máquina.
+  // These steps do not measure time, so they can share the machine.
   const steps: [Step, Step, Step, ...Step[]] = await Promise.all([
     step("Tipos das ferramentas", ["npx", "tsc", "--noEmit"]),
     step("Testes das ferramentas", ["npm", "test"]),
     buildCompiler(),
   ]);
 
-  // Usa todos os processadores, então roda sozinho.
+  // Uses all the processors, so it runs alone.
   steps.push(await testCompiler(steps[2]));
 
-  // As comparações medem tempo: uma por vez, com a máquina livre.
-  // Um commit já reprovado não as espera: elas rodam inteiras quando ele for consertado.
+  // The comparisons measure time: one at a time, with the machine free.
+  // A commit that already failed does not wait for them: they run whole when it is fixed.
   const failed = steps.some((item) => item.ok === false);
   const results: Results[] = [];
   for (const [name, folder, extra] of [
@@ -158,7 +158,7 @@ async function validate(): Promise<Validation> {
   return { commit, tree, date: new Date().toISOString(), approved: steps.every((item) => item.ok !== false), steps, results };
 }
 
-// Um merge que não mudou nenhum arquivo em relação ao PR aprovado não precisa rodar de novo.
+// A merge that changed no file relative to the approved PR does not need to run again.
 function reuse(): Validation | null {
   return withHistory((folder) => {
     const listed = run(["grep", "-rlF", "--include=validacao.json", `"tree": "${tree}"`, folder]);
@@ -180,7 +180,7 @@ if (record) {
     const entries = withResults(readEntries(folder), validation.results);
     const found = findRegressions(entries, released);
     writeValidation(folder, validation, found);
-    // O histórico de desempenho segue só a main; as branches ficam em commits/.
+    // The performance history follows only main; the branches stay in commits/.
     if (onMain) writeHistory(folder, entries, found);
   });
 }

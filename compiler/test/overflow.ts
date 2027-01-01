@@ -1,13 +1,13 @@
-// Estouro de pilha: cada programa de overflow.txt precisa terminar com 101 e a linha do defeito
-// D0007, no nome de uma das funções marcadas com §, compilado e com `run`. O lugar em que a pilha
-// acaba depende de onde ela começa, então cada programa também roda com quadros de tamanhos
-// sorteados antes da recursão: assim ela acaba ora no programa, ora na biblioteca, ora no runtime.
-// Depois, confere que outro acesso inválido não é dado como estouro de pilha.
-// No Wine, a página de guarda fica no fim da pilha, e a reserva pedida ao sistema não vale. Se um
-// quadro grande leva o topo para perto do fim dessa página, o Wine encerra o programa antes de
-// chamar o runtime, ou no meio do aviso. Só nos programas marcados com [página da guarda], isso conta
-// como não coberto, e não como falha: quem os confere é o Windows real.
-// Uso: node compiler/test/overflow.ts [--wine] [--count N] [--seed N]
+// Stack overflow: each program of overflow.txt has to end with 101 and the line of defect
+// D0007, in the name of one of the functions marked with §, compiled and with `run`. The place where the
+// stack runs out depends on where it starts, so each program also runs with frames of random
+// sizes before the recursion: this way it runs out now in the program, now in the library, now in the runtime.
+// Then, checks that another invalid access is not reported as a stack overflow.
+// On Wine, the guard page sits at the end of the stack, and the reserve requested from the system does not apply. If a
+// large frame takes the top close to the end of that page, Wine ends the program before
+// calling the runtime, or in the middle of the message. Only in the programs marked with [página da guarda], this counts
+// as not covered, and not as a failure: the real Windows is what checks them.
+// Usage: node compiler/test/overflow.ts [--wine] [--count N] [--seed N]
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +35,7 @@ const fail = (message: string) => {
 };
 
 const wide = (n: number, start: string) => Array.from({ length: n }, (_, i) => `const v${i}: u64 = ${start} ^ ${i};`).join(" ");
-// Em blocos, porque uma expressão tem um limite de níveis.
+// In blocks, because an expression has a limit of levels.
 const sum = (n: number) => {
   let list = Array.from({ length: n }, (_, i) => `v${i}`);
   while (list.length > 1) list = Array.from({ length: Math.ceil(list.length / 30) }, (_, i) => `(${list.slice(i * 30, i * 30 + 30).join(" ^ ")})`);
@@ -48,7 +48,7 @@ for (const text of cases) {
   const [, name, body, output] = text.match(/^(.*)\n([^]*?)(?:^--- (.*)\n)?$(?![^])/m)!;
   const marked = body!.replace(/WIDE\((\d+)\)/g, (_, n) => wide(Number(n), "n")).replace(/SUM\((\d+)\)/g, (_, n) => sum(Number(n)));
   for (let round = 0; round <= count; round++) {
-    // main passa a chamar a si mesma por meio de uma função com um quadro sorteado.
+    // main now calls itself through a function with a random frame.
     const slots = round === 0 ? 0 : 1 + random(520);
     const source = slots === 0 ? marked
       : `${marked.replace("export function main(): void uses io.out {", "function inner(): void uses io.out {")}
@@ -72,7 +72,7 @@ export function main(): void uses io.out { print(before(1)); }\n`;
     for (const [how, command] of ways) {
       checks++;
       const result = launch(command);
-      // O código 1 é do Wine, e run, que não o recebe, devolve 0.
+      // Exit code 1 is Wine's, and run, which does not receive it, returns 0.
       if (wine && large && result.exit === (how === "run" ? 0 : 1) && places.some((place) => `defect D0007 stack_overflow at ${file}:${place}\n`.startsWith(withoutCalls(result.stderr)))) {
         uncovered++;
         continue;
@@ -85,7 +85,7 @@ export function main(): void uses io.out { print(before(1)); }\n`;
   }
 }
 
-// Um endereço que não é da pilha seria um erro do compilador. Só uma função interna o faz.
+// An address that is not of the stack would be an error of the compiler. Only an internal function does it.
 {
   const file = join(folder, "wild.ty");
   writeFileSync(file, 'export function main(): void uses io.out { print("a"); print(#word(64)); }\n');
@@ -95,7 +95,7 @@ export function main(): void uses io.out { print(before(1)); }\n`;
   if (built.exit !== 0 || (result.failure === undefined && [0, 101].includes(result.exit!)) || result.stderr.includes("defect")) fail(`acesso inválido: ${built.stderr}código ${result.exit}, ${result.stderr}`);
 }
 
-// Um SIGSEGV que outro processo manda termina o programa, como sem o tratador.
+// A SIGSEGV that another process sends ends the program, as without the handler.
 if (!windows) {
   const file = join(folder, "sent.ty");
   const binary = join(folder, "sent");
@@ -113,13 +113,13 @@ if (!windows) {
       }
       text += part;
     });
-    child.stdin.on("error", () => {}); // já terminou
+    child.stdin.on("error", () => {}); // has already ended
   });
   checks++;
   if (built.exit !== 0 || signal !== "SIGSEGV" || text !== "a\n") fail(`sinal de fora: ${built.stderr}código ${exit}, ${signal}, ${JSON.stringify(text)}`);
 }
 
-// No Windows, uma biblioteca pode ter threads suas no processo. Um acesso inválido que uma delas trata não é do programa.
+// On Windows, a library can have threads of its own in the process. An invalid access that one handles is not the program's.
 let skipped = "";
 if (windows) {
   const file = join(folder, "alheia.ty");

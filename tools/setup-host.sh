@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala no host da sessão (Ubuntu) o que a validação usa. Pode rodar de novo.
+# Installs on the session host (Ubuntu) what the validation uses. It can run again.
 set -euo pipefail
 sudo=""
 if [ "$(id -u)" -ne 0 ]; then sudo=sudo; fi

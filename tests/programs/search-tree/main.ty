@@ -5,7 +5,7 @@ interface Node {
   right: Node | null;
 }
 
-// Devolve a raiz, que só muda quando a árvore está vazia.
+// Returns the root, which only changes when the tree is empty.
 function insert(ref root: Node | null, key: u32): Node {
   const leaf: Node = { key, count: 1, left: null, right: null };
   if (root === null) {
@@ -57,7 +57,7 @@ function random(seed: u64): u64 {
   return seed * 48271 % 2147483647;
 }
 
-// A entrada diz quantas chaves inserir; vazia, são 400.000.
+// The input says how many keys to insert; when empty, they are 400,000.
 function measure(amount: u32): void uses io.out {
   let root: Node | null = null;
   let seed: u64 = 1;

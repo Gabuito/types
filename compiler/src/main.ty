@@ -226,17 +226,84 @@ export function say(ref m: Compiler, r: ref u8[], text: string): void {
   m.pos = pos + u64(text.length);
 }
 
-export function sayByte(ref m: Compiler, r: ref u8[], c: u8, json: boolean): void {
-  if (c < 32) { // also in text, where a message is one line and what it cites cannot command the terminal
-    say(ref m, ref r, "\\u00");
-    emit1(ref m, ref r, 48 + c / 16);
-    emit1(ref m, ref r, c % 16 < 10 ? 48 + c % 16 : 87 + c % 16);
-    return;
+// The code of the character that starts here, if it commands the terminal or changes the order of
+// what it shows, or 0. Its size is that of sizeOfHidden.
+function hiddenAt(s: ref readonly u8[], at: u64, end: u64): u64 {
+  const c: u8 = s[at];
+  if (c < 32 || c === 127) {
+    return u64(c) + HIDDEN; // 0 is one of them
   }
+  const next: u8 = at + 1 < end ? s[at + 1] : 0;
+  if ((c === 0xc2 && next >= 0x80 && next < 0xa0) || (c === 0xd8 && next === 0x9c)) {
+    return u64(c % 32) * 64 + u64(next % 64) + HIDDEN;
+  }
+  const last: u8 = at + 2 < end ? s[at + 2] : 0;
+  if (
+    c === 0xe2
+    && (
+      (next === 0x80 && ((last >= 0xaa && last <= 0xae) || last === 0x8e || last === 0x8f))
+      || (next === 0x81 && last >= 0xa6 && last <= 0xa9)
+    )
+  ) {
+    return 0x2000 + u64(next % 64) * 64 + u64(last % 64) + HIDDEN;
+  }
+  return 0;
+}
+
+const HIDDEN: u64 = 0x10000; // more than any code of these
+
+function sizeOfHidden(hidden: u64): u64 {
+  const code: u64 = hidden - HIDDEN;
+  return code < 128 ? 1 : code < 0x800 ? 2 : 3;
+}
+
+function escapeOf(hidden: u64): string {
+  const digits = "0123456789abcdef";
+  let text = "\\u";
+  for (let part: u64 = 4096; part > 0; part /= 16) {
+    const digit: usize = usize(hidden / part % 16);
+    text += digits.slice(digit, digit + 1);
+  }
+  return text;
+}
+
+// A text from outside, such as the name of a file, as a message can show it.
+export function shownText(text: ref readonly u8[]): string {
+  const end: u64 = u64(text.length);
+  let shown = "";
+  let start: u64 = 0;
+  let at: u64 = 0;
+  while (at < end) {
+    const hidden: u64 = hiddenAt(text, at, end);
+    if (hidden === 0) {
+      at++;
+    } else {
+      shown += pieceOf(text, start, at - start) + escapeOf(hidden);
+      at += sizeOfHidden(hidden);
+      start = at;
+    }
+  }
+  return shown + pieceOf(text, start, end - start);
+}
+
+// A message is one line, and what it cites cannot command the terminal nor change the order of what
+// it shows: that goes out as an escape, also in text.
+export function sayByte(ref m: Compiler, r: ref u8[], c: u8, json: boolean): void {
   if (json && (c === 34 || c === 92)) {
     emit1(ref m, ref r, 92);
   }
   emit1(ref m, ref r, c);
+  if (c >= 32 && c < 127 || c >= 0xc0) { // not the last byte of one
+    return;
+  }
+  for (let size: u64 = 1; size <= 3 && size <= m.pos; size++) {
+    const hidden: u64 = hiddenAt(r, m.pos - size, m.pos);
+    if (hidden !== 0 && sizeOfHidden(hidden) === size) {
+      m.pos -= size;
+      say(ref m, ref r, escapeOf(hidden));
+      return;
+    }
+  }
 }
 
 function sayText(
@@ -2240,7 +2307,7 @@ export function fileError(what: string, path: ref readonly u8[]): void uses io.e
   writeError("types: cannot ");
   writeError(what);
   writeError(" ");
-  writeError(path);
+  writeError(shownText(path));
   writeError("\n");
 }
 
@@ -2666,7 +2733,7 @@ function correct(
   for (const [name, text] of draft.edited) {
     if (!saves(name, text, start.sources.get(name) ?? "")) {
       for (const other of done) {
-        writeError(`types: --fix had already changed ${other}\n`);
+        writeError(`types: --fix had already changed ${shownText(other)}\n`);
       }
       return 2;
     }
@@ -2690,7 +2757,7 @@ export function saves(path: string, text: string, old: string): boolean uses fs.
         }
         fileError("write", path);
         if (e.reason !== "full" && !overwrites(path, old)) {
-          writeError(`types: ${path} may have lost its text\n`);
+          writeError(`types: ${shownText(path)} may have lost its text\n`);
         }
         return false;
     }
@@ -3380,7 +3447,7 @@ function runTests(
           command.paths.includes(loading.files[i].path)
           && m.tests.every((one) => one.module !== u64(i))
         ) {
-          writeError(`types: there are no tests in ${loading.files[i].path}\n`);
+          writeError(`types: there are no tests in ${shownText(loading.files[i].path)}\n`);
         }
       }
     }

@@ -1,13 +1,19 @@
 // What the modules that wait need to know of the task that runs them. In a program without std/thread, waits-alone.ty is
 // in the place of this, with the same functions: nothing can be cancelled there. See src/load.ty.
 import { IDLE } from "std/internal/bytes";
+import { ENDED, put, word } from "std/internal/contains";
 import { eventHere, isInside as isTask, listenHere as listen, seenHere, wasStopped as wasRung } from "std/internal/stop";
 import { steady } from "std/internal/system";
-import { waitWhile } from "std/internal/thread";
+import { waitWhile, wake } from "std/internal/thread";
 
 export const STOPPED: u64 = 0xffffffffffffffef; // a failure: it was cancelled while it waited, and has to end
 export const NO_BELL: u64 = 0xffffffffffffffff; // the system does not look at it
-const ENDED: u64 = 0xffffffff; // what #tryRun returns when what it called was stopped
+
+export const FREE: u64 = 0; // a lock
+const WANTED: u64 = 2; // and somebody waits for it
+export const HOLDS: u64 = 56; // after #here: the Mutex that this thread has, or 0
+export const PACK_VALUE: u64 = 64; // where it is, in its pack
+export const M_BROKEN: u64 = 8;
 
 // True in a task and in the body of a scope.
 export function isInside(): boolean {
@@ -64,5 +70,27 @@ export function runThen<E extends Error, F extends Effect>(run: () => void throw
     const again: () => void throws E uses F = #thrower(failed);
     #throwFields(fields); // nothing comes between this and the error, because a collection would not see it
     try again();
+  }
+}
+
+export function unlock(address: u64): void {
+  if (#swap(address, FREE) === WANTED) {
+    wake(address, false);
+  }
+}
+
+// This thread lets go the Mutex that it has.
+export function letGo(place: u64): void {
+  put(#here() + HOLDS, 0);
+  unlock(place);
+  #drop(place - PACK_VALUE);
+}
+
+// The same, if it has one, after a defect: nobody can use it until a repair.
+export function letHeldGo(): void {
+  const place = word(#here() + HOLDS);
+  if (place !== 0) {
+    put(place + M_BROKEN, 1);
+    letGo(place);
   }
 }

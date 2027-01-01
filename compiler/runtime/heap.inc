@@ -85,7 +85,6 @@
 %define HP_STARTED   192                ; when this collection started, in nanoseconds: see stats.inc
 %define HP_TIME      200                ; time of all the collections
 %define HP_LONGEST   208                ; and of the longest one
-%define HP_SHARES    216                ; handles of what is shared: see thread.inc
 %define HP_RANGES    224                ; in a collection, where what they lead to is: see share_ranges
 %define HP_RANGED    232                ; and how many of those there are
 %define HP_RAW       240                ; Linux: the address that the system gave, before HP_BASE

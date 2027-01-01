@@ -12,6 +12,7 @@ import {
 } from "std/internal/net";
 import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
+import { CONTEXT_SIZE, ENDED, enterContext, leaveContext, recover, WAS_EXHAUSTED } from "std/internal/contains";
 import { runThen } from "std/internal/waits";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
@@ -52,6 +53,7 @@ export interface ServeOptions {
   readonly idleTimeout?: u32; // 30,000
   readonly writeTimeout?: u32; // 30,000, and one second more for every 16 KiB
   readonly stopTimeout?: u32; // 10,000
+  readonly containDefects?: boolean; // a defect in an answer ends only it, with 500, or 503 if memory is missing: true
 }
 
 // What answer can ask to the server that called it: stop ends serve after the answers under way.
@@ -155,7 +157,7 @@ interface Talk {
   left: u64; // bytes of the body or of the chunk
   body: string; // with room for more than what came
   filled: usize;
-  status: u16; // only of an answer that sendRequest reads
+  status: u16; // of an answer that sendRequest reads, or what goes in the place of one that had a defect
 }
 
 function newTalk(peer: string): Talk {
@@ -672,7 +674,10 @@ interface Parcel {
 const SMALL: usize = 16384; // up to here, it is better to copy a body than to send it by itself
 
 // The bytes of the response to the request that was just taken from t.
-function written(t: Talk, response: Response, limits: Limits, date: string): Parcel uses io.err {
+function written(t: Talk, response: Response | null, limits: Limits, date: string): Parcel uses io.err {
+  if (response === null) {
+    return { head: refusal(t.status, date, !t.stays, t.isHead), body: "" };
+  }
   const wrong = wrongWith(response, limits);
   if (wrong !== null) {
     writeError(`types: the response to ${t.method} ${oneLine(t.path)} cannot be sent: ${wrong}\n`);
@@ -700,6 +705,39 @@ function written(t: Talk, response: Response, limits: Limits, date: string): Par
 
 const GO_AHEAD: string = "HTTP/1.1 100 Continue\r\n\r\n";
 
+// Calls answer with the request that is whole. Null if a defect ended it, and then t has the status to send. Without a
+// context, it ends also what is around.
+function answerTo<F extends Effect>(ref t: Talk, server: ServerControl, context: u64, answer: (request: Request, server: ServerControl) => Response uses F): Response | null uses io.err, F {
+  const request = takeRequest(ref t);
+  if (context === 0) {
+    return answer(request, server);
+  }
+  const run: () => Response uses F = () => answer(request, server);
+  enterContext(context, true);
+  const failed = #tryRun(run);
+  leaveContext(context);
+  if (failed !== ENDED) {
+    return #result();
+  }
+  const why = recover();
+  if (why === 0) { // it was cancelled
+    #end();
+  }
+  t.status = why === WAS_EXHAUSTED ? 503 : 500;
+  writeError(`  in the answer to ${t.method} ${oneLine(t.path)}\n`);
+  return null;
+}
+
+function newContext(options: ServeOptions): u64 {
+  return options.containDefects === false ? 0 : #take(CONTEXT_SIZE);
+}
+
+function giveContext(context: u64): void {
+  if (context !== 0) {
+    #give(context, CONTEXT_SIZE);
+  }
+}
+
 // What serve sends to a client that sends these bytes and no more. No time passes and there is no
 // network: the peer is 127.0.0.1:0, and the date is always the first of 1970.
 export function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): string uses io.err, F {
@@ -716,26 +754,30 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
   };
   talk.held = input;
   talk.end = input.length;
-  let isLast: boolean = false; // talk.stays changes before the body of the last one is here
-  while (!isLast) {
-    const what = advance(ref talk, limits);
-    if (what === MORE) {
-      break;
+  const context = newContext(options);
+  const all: () => void uses io.err, F = () => {
+    let isLast: boolean = false; // talk.stays changes before the body of the last one is here
+    while (!isLast) {
+      const what = advance(ref talk, limits);
+      if (what === MORE) {
+        break;
+      }
+      if (what === GO_ON) {
+        parts.push(GO_AHEAD);
+      } else if (what === WHOLE) {
+        const response = answerTo(ref talk, server, context, answer);
+        talk.stays = talk.stays && !stops;
+        const parcel = written(talk, response, limits, date);
+        parts.push(parcel.head);
+        parts.push(parcel.body);
+        isLast = !talk.stays;
+      } else {
+        parts.push(refusal(what, date, true, false));
+        break;
+      }
     }
-    if (what === GO_ON) {
-      parts.push(GO_AHEAD);
-    } else if (what === WHOLE) {
-      const response = answer(takeRequest(ref talk), server);
-      talk.stays = talk.stays && !stops;
-      const parcel = written(talk, response, limits, date);
-      parts.push(parcel.head);
-      parts.push(parcel.body);
-      isLast = !talk.stays;
-    } else {
-      parts.push(refusal(what, date, true, false));
-      break;
-    }
-  }
+  };
+  runThen(all, () => giveContext(context));
   return parts.join("");
 }
 
@@ -803,6 +845,7 @@ interface Hall {
 export function serve<F extends Effect>(listener: own Listener, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): void throws NetFailed uses io.err, net.listen, F {
   #waits();
   const limits = limitsOf(options);
+  const context = newContext(options);
   const inside = #inside(listener);
   const hall = try openHall(inside.handle, inside.address, limits);
   const wanted: boolean[] = [false];
@@ -819,9 +862,8 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
       for (const client of ones) {
         let count: u32 = 0;
         while (step(ref hall, ref client)) {
-          const request = takeRequest(ref client.talk);
           const before = steady();
-          const response = answer(request, server);
+          const response = answerTo(ref client.talk, server, context, answer);
           hall.lost += steady() - before;
           hall.stops = hall.stops || wanted[0];
           reply(ref hall, ref client, response);
@@ -843,6 +885,7 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
     }
     closePoller(ref hall.poller);
     inside.handle = hall.door; // it is closed
+    giveContext(context);
   });
 }
 
@@ -1216,7 +1259,7 @@ function makeRoom(ref h: Hall, ref c: Client): boolean {
 
 // ---------------------------------------------------------------- sending
 
-function reply(ref h: Hall, ref c: Client, response: Response): void uses io.err {
+function reply(ref h: Hall, ref c: Client, response: Response | null): void uses io.err {
   const t = c.talk;
   t.stays = t.stays && !h.stops;
   c.isLast = !t.stays;

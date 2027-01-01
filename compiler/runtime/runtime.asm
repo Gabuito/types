@@ -50,8 +50,8 @@ consts:
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
         dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
         dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
-        dd      part_files - blob, part_run - blob, part_stats - blob, part_live - blob
-        dd      part_thread - blob
+        dd      part_files - blob, part_run - blob, part_task - blob, part_stats - blob
+        dd      part_live - blob, part_thread - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -79,7 +79,7 @@ part_base:
         jmp     near %1
 %endmacro
 
-; Entry %1 of thread.inc, from a part that a program can have without that one. Changes rcx and rdx before it.
+; Entry %1 of task.inc, from a part that a program can have without that one. Changes rcx and rdx before it.
 %macro SHARED 1
         mov     rcx, [C(C_SHARE)]
         lea     rdx, [blob + ENTRY_SIZE*%1]
@@ -87,7 +87,7 @@ part_base:
         call    rcx
 %endmacro
 
-; Entry %1 of thread.inc, if this thread runs a task or the body of a scope. Changes what a call does, but rax.
+; Entry %1 of task.inc, if this thread runs a task or the body of a scope. Changes what a call does, but rax.
 %macro IN_TASK 1
         THREAD  r10
         cmp     qword [r10+TH_CONTEXT], 0
@@ -310,12 +310,12 @@ run:
         call    flush
         cmp     qword [C(C_DEBUG)], 0
         je      .quit
-        cmp     qword [C(C_SHARE)], 0
-        je      .count
         mov     r12d, ebx
         lea     rbx, [D(D_THREAD)]      ; the heap of the first thread
+        cmp     qword [rbx+HP_SHARES], 0
+        je      .alone
         SHARED  34                      ; let_go, for what is `own` in a Mutex or a Channel
-        mov     ebx, r12d
+.alone: mov     ebx, r12d
 .count: lea     rsi, [s_live]
         call    err_z
         mov     rax, [D(D_LIVE)]
@@ -764,6 +764,8 @@ u64_digits:
 %include "stop.inc"
         PART    host
 %include "host.inc"
+        PART    task
+%include "task.inc"
         PART    stats
 %include "stats.inc"
 %include "live.inc"

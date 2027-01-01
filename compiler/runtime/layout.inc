@@ -23,6 +23,7 @@
 ; word there is its own address.
 %define TH_SIZE      0x150
 %define HP_SIZE      0x920
+%define HP_SHARES    216                ; in the heap: handles of what is shared, see thread.inc
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
                                         ; ArbitraryUserPointer of the thread: one instruction, and not a search for the
@@ -50,7 +51,7 @@
 %define TH_CONTEXT   (TH_HERE + 24)     ; the task or body that runs here, or 0: its first word says if it was cancelled, and
                                         ; the second one is that of the body around it. The third is not 0 if a
                                         ; defect here ends only the task, and not the process
-%define TH_FAILED    (TH_HERE + 48)     ; 1 = a defect ended what ran here, and not a cancellation
+%define TH_FAILED    (TH_HERE + 48)     ; the exit code of the defect that ended what ran here, or 0
 %define TH_HOLDS     (TH_HERE + 56)     ; the Mutex that this thread has, or 0
 %define TH_RECOVER   (TH_HERE + 64)     ; while a stack overflow is told, the stack of who tells it, or 0
 %define TH_GUARD     (TH_HERE + 72)     ; Windows: after one, where the stack ends, to put the guard page there again
@@ -96,7 +97,7 @@ field D_BELL,      0xc28, 8            ; Linux: what #onStop rings
 field D_STOPS,     0xc30, 8            ; how many times someone asked the program to end, after #onStop
 field D_UNIT,      0xc40, 8            ; types run --watch: the table of the functions, or 0: see live.inc. Src/image.ty repeats these two places
 field D_ACTIVE,    0xc48, 8            ; and how many calls of each one did not return, 4 bytes each
-field D_THREADED,  0xc50, 8            ; 1 = the program opened a thread, at some time: see thread.inc
+field D_THREADED,  0xc50, 8            ; 1 = the program opened a thread or called #tryRun, at some time: see task.inc
 field D_ENDING,    0xc58, 8            ; the state of the thread that is ending the process, or 0
 field D_WRITER,    0xc60, 8            ; the state of the thread that is writing to the output, or 0
 field D_READER,    0xc68, 8            ; and of the one that is reading the input
@@ -135,7 +136,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define C_ANSWER     0xc70      ; q: Windows: where it waits for the answer
 ; For any program:
 %define C_CLOCK      0xc78      ; q: offset from text of PART_STATS, 0 = nobody asks how long the collections take
-%define C_SHARE      0xc80      ; q: offset from text of PART_THREAD, 0 = the program has no threads or areas
+%define C_SHARE      0xc80      ; q: offset from text of PART_TASK, 0 = the program does not have it
 %define C_END        0xc88      ; q: size of the image, from the constants of the runtime on
 %define C_FIELDS     0xc90      ; q: bit i = the error with the number i has fields
 %define C_FIXED      0xc98      ; from here on, the constants of the runtime
@@ -166,10 +167,11 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_ARGS    11
 %define PART_FILES   12
 %define PART_RUN     13         ; needs FILES and MEMORY
-%define PART_STATS   14         ; for memoryStats
-%define PART_LIVE    15         ; for types run --watch; needs MEMORY
-%define PART_THREAD  16         ; threads, areas and what they share; needs MANAGED, MEMORY and COPY
-%define PARTS        17
+%define PART_TASK    14         ; #tryRun, and what it needs; needs MANAGED and MEMORY
+%define PART_STATS   15         ; for memoryStats
+%define PART_LIVE    16         ; for types run --watch; needs MEMORY
+%define PART_THREAD  17         ; threads, areas and what they share; needs TASK and COPY
+%define PARTS        18
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0

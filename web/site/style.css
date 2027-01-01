@@ -3,14 +3,14 @@
 @font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #0d0e18);
+  --bg: light-dark(#ffffff, #0b1220);
   --ink: light-dark(#14110f, #ececf2);
   --quiet: light-dark(#5a5b66, #a3a5b5);
-  --line: light-dark(#dcdde4, #2b2d40);
-  --tint: light-dark(#f2f3f8, #151727);
-  --blue: light-dark(#1d2bd8, #97a1ff);
-  --on-blue: light-dark(#ffffff, #0d0e18);
-  --deep: light-dark(#1d2bd8, #1a2299);
+  --line: light-dark(#d9dee5, #27334a);
+  --tint: light-dark(#f0f4f9, #131d2f);
+  --blue: light-dark(#2161ad, #8dbcf2);
+  --on-blue: light-dark(#ffffff, #0b1220);
+  --deep: light-dark(#143a66, #102e52);
   --bad: light-dark(#b3261e, #ffa59c);
   --title: Spectral, Georgia, serif;
   --code: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -49,7 +49,8 @@ pre i { font-style: normal; }
 .top > a { color: inherit; text-decoration: none; padding: 10px 0; }
 .top > a:hover { text-decoration: underline; }
 .top > a[aria-current] { box-shadow: inset 0 -2px var(--blue); }
-.top .name { font: 500 26px/1 var(--title); margin-right: auto; }
+.top .name { font: 500 26px/1 var(--title); margin-right: auto; display: flex; align-items: center; }
+.name img { width: 32px; height: 32px; margin-right: 10px; }
 .name small { font: 500 13px/1 Inter, sans-serif; color: var(--quiet); margin-left: 6px; }
 .foot { border-top: 1px solid var(--line); margin-top: 64px; padding-block: 28px 48px; color: var(--quiet); font-size: 15px; }
 .foot p { margin: 0 0 6px; }
@@ -58,11 +59,13 @@ pre i { font-style: normal; }
 section { padding-block: clamp(40px, 6vw, 80px); }
 .hero { background: var(--deep); color: #fff; --blue: #fff; }
 .hero h1 { max-width: 16ch; font-size: clamp(38px, 6vw, 68px); }
+.hero .logo { float: right; width: clamp(180px, 27vw, 340px); height: auto; margin: 0 0 24px 32px; }
+.signature { clear: both; }
 .lead { font-size: 18px; max-width: 62ch; }
-.hero .lead { color: #e3e5ff; }
+.hero .lead { color: #dbe7f5; }
 .button { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 18px; border-radius: 5px; background: var(--blue); color: var(--on-blue); font: 600 16px/1.3 Inter, sans-serif; text-decoration: none; border: 1px solid transparent; cursor: pointer; }
-.hero .button, .deep .button { background: #fff; color: #1d2bd8; }
-.hero .button.plain { background: none; color: #fff; border-color: #aab1ff; }
+.hero .button, .deep .button { background: #fff; color: #143a66; }
+.hero .button.plain { background: none; color: #fff; border-color: #8db3dd; }
 .button:hover:enabled, a.button:hover { text-decoration: underline; text-underline-offset: 3px; }
 :is(.button, button).plain { background: var(--bg); color: var(--ink); border-color: var(--line); }
 .button:disabled { opacity: 0.5; cursor: default; }
@@ -70,14 +73,14 @@ section { padding-block: clamp(40px, 6vw, 80px); }
 .signature { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: clamp(32px, 5vw, 64px) 0 0; align-items: center; }
 .signature dt { white-space: pre-wrap; padding: 6px 0; }
 .signature code { font-size: clamp(15px, 2vw, 25px); font-weight: 500; }
-.signature dd { margin: 0; display: flex; align-items: center; gap: 14px; font-size: 16px; color: #e3e5ff; }
-.signature dd::before { content: ""; flex: 1; min-width: 28px; margin-left: 18px; border-top: 1px solid #8f98ff; }
+.signature dd { margin: 0; display: flex; align-items: center; gap: 14px; font-size: 16px; color: #dbe7f5; }
+.signature dd::before { content: ""; flex: 1; min-width: 28px; margin-left: 18px; border-top: 1px solid #6f9bcb; }
 .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px clamp(28px, 5vw, 72px); align-items: start; }
 .even { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 24px; }
 .split ul { margin: 0; padding-left: 20px; }
 .split li { margin-bottom: 6px; }
 .split pre { margin: 0; }
-mark { background: light-dark(#d9dcff, #333b9e); color: inherit; border-radius: 3px; padding: 1px 2px; }
+mark { background: light-dark(#cfe2f8, #27548a); color: inherit; border-radius: 3px; padding: 1px 2px; }
 .refusals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-top: 32px; }
 .refusals div { border-top: 1px solid var(--ink); padding-top: 14px; }
 .refusals p:last-child { margin: 0; color: var(--bad); font: 14px/1.6 var(--code); }
@@ -86,13 +89,13 @@ mark { background: light-dark(#d9dcff, #333b9e); color: inherit; border-radius: 
 .bars meter { grid-column: 1 / -1; width: 100%; height: 26px; appearance: none; border: 0; border-radius: 0; background: linear-gradient(to right, transparent calc(62.5% - 1px), var(--ink) calc(62.5% - 1px) calc(62.5% + 1px), transparent calc(62.5% + 1px)), var(--line); }
 .bars meter::-webkit-meter-bar { background: none; border: 0; border-radius: 0; height: 26px; }
 .bars meter::-webkit-meter-inner-element { height: 26px; }
-.bars meter::-webkit-meter-optimum-value { background: light-dark(#1d2bd8cc, #97a1ffcc); border-radius: 0; }
-.bars meter::-moz-meter-bar { background: light-dark(#1d2bd8cc, #97a1ffcc); border-radius: 0; }
+.bars meter::-webkit-meter-optimum-value { background: light-dark(#2c6fbdcc, #6ea8e8cc); border-radius: 0; }
+.bars meter::-moz-meter-bar { background: light-dark(#2c6fbdcc, #6ea8e8cc); border-radius: 0; }
 .bars p { color: var(--quiet); font-size: 15px; margin: 0; }
 .deep { background: var(--deep); color: #fff; --blue: #fff; }
-.deep p { color: #e3e5ff; }
+.deep p { color: #dbe7f5; }
 .files { list-style: none; padding: 0 !important; }
-.files li { padding: 14px 0; border-top: 1px solid #6f79f0; margin: 0; }
+.files li { padding: 14px 0; border-top: 1px solid #3f6a9b; margin: 0; }
 .deep + .foot { margin-top: 0; border: 0; }
 
 /* Documents */
@@ -141,6 +144,7 @@ input, select, textarea { font: 16px/1.4 Inter, sans-serif; color: inherit; back
 }
 @media (max-width: 760px) {
   .split, .refusals { grid-template-columns: minmax(0, 1fr); }
+  .hero .logo { float: none; display: block; width: 112px; margin: 0 0 20px; }
   .signature { grid-template-columns: minmax(0, 1fr); }
   .signature dd { padding: 0 0 14px; }
   .signature dd::before { flex: none; width: 20px; min-width: 0; margin: 0; }

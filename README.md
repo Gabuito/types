@@ -1,3 +1,5 @@
+<img src="web/site/logo.svg" width="128" height="128" alt="The logo of Types">
+
 # Types
 
 A language with the syntax of TypeScript that compiles to a native program, with no virtual machine and nothing to install next to it. It is made for AI agents and people to write the same code: before anything runs, the compiler says which errors each function can throw and what it uses from the system.

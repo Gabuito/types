@@ -116,6 +116,9 @@ function layout(page: Page, version: string): string {
 <meta name="description" content="${escape(page.about)}">
 <meta property="og:title" content="${escape(page.title)}">
 <meta property="og:description" content="${escape(page.about)}">
+<meta property="og:image" content="${SITE}assets/share.png">
+<meta property="og:image:alt" content="The logo of Types: a silicon wafer on a blue square with the letters TY">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${up}assets/icon.svg">
 <link rel="stylesheet" href="${up}assets/style.css">
 <link rel="alternate" type="text/plain" title="For agents" href="${up}llms.txt">
@@ -124,7 +127,7 @@ ${(page.scripts ?? []).map((name) => `<script type="module" src="${up}assets/${n
 <body>
 <a class="band" href="${up}compile/"><b>Compile in your browser</b> <span>Open a project folder, test it and download the program. Nothing to install.</span></a>
 <header class="wide top">
-<a class="name" href="${up === "" ? "./" : up}">Types<small>${version}</small></a>
+<a class="name" href="${up === "" ? "./" : up}"><img src="${up}assets/icon.svg" width="32" height="32" alt="">Types<small>${version}</small></a>
 ${links}
 <a href="${SOURCE}">GitHub</a>
 </header>
@@ -317,5 +320,5 @@ ${line("timeline.md", "Timeline", "the published versions")}
   write("llms-full.txt", `${about}\n${whole.join("\n")}`);
   write("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages.filter(({ path }) => path !== "404.html").map(({ path }) => `<url><loc>${SITE}${path}</loc></url>`).join("\n")}\n</urlset>\n`);
   cpSync(join(here, "fonts"), join(out, "assets", "fonts"), { recursive: true });
-  for (const name of ["style.css", "icon.svg"]) copyFileSync(join(here, name), join(out, "assets", name));
+  for (const name of ["style.css", "icon.svg", "logo.svg", "share.png"]) copyFileSync(join(here, name), join(out, "assets", name));
 }

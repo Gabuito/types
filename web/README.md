@@ -26,7 +26,7 @@ To open it, serve `out/web/` with any server of static files: the browser refuse
 | `agent.ts` | The tools for an agent. All that depends on WebMCP is here |
 | `site/site.ts`, `site/markdown.ts` | Make the pages: the list of documents is in `site.ts` |
 | `site/history.ts` | The timeline, and where each stage of `docs/plano.md` is |
-| `site/` | The home, the paper, the page for agents, the examples of the playground, the style and the fonts |
+| `site/` | The home, the paper, the page for agents, the examples of the playground, the style, the fonts and the logo |
 | `programs/` | Programs that only test the site |
 
 ## When a version is released

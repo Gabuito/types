@@ -19,6 +19,9 @@ export class PermissionDenied extends Error {}
 // It was not ready after this time.
 export class TimedOut extends Error {}
 
+// The channel is closed, and nothing is left in it.
+export class ChannelClosed extends Error {}
+
 // Nobody sees this one: what waits for a task that will give nothing throws it, and the compiler takes it to the end of
 // the body of the scope, past each `catch`. By then, the scope has the error to throw.
 export class #Ended extends Error {}
@@ -50,7 +53,7 @@ export interface Shared<T> {
 export function region<T, E extends Error, F extends Effect>(build: () => T throws E uses F): Shared<T> throws E uses F {
   const run: () => #Held<T> throws E uses F = () => ({ value: try build() });
   const pack = #seal(run);
-  const outer = #enter();
+  const outer = #enter(0);
   const inside: () => #Held<T> throws E uses F = #unseal(pack); // what it uses from outside is copied to the new area
   #drop(pack);
   const failed = #tryRun(inside);
@@ -102,6 +105,7 @@ function partOf<T>(shared: Shared<T[]>, start: u64, length: u64, size: u64): Sha
   const items = held + 48;
   const handle = items + 48;
   put(pack, 1);
+  put(pack + PACK_KIND, word(shared.#pack + PACK_KIND) >> 32 << 32); // PK_LEADS: this leads where the whole does
   put(pack + PACK_HANDLES, handle);
   put(pack + PACK_START, pack);
   put(pack + PACK_END, pack + PART);
@@ -179,6 +183,370 @@ export function #updateAtomic<T>(atomic: Atomic<T>, change: (value: T) => T): T 
       return old;
     }
   }
+}
+
+// ---------------------------------------------------------------- data that one thread at a time uses
+
+// A value that one thread at a time uses, in the function that it gives to lock. T is an object, an array, a Map or a Set,
+// which is then in memory of its own, a string, a struct, a Shared or an own T[].
+//: interface Mutex<T> {
+//:   lock<R>(f: (ref value: T) => R): R; // waits for its turn. In f nothing can wait, and what f returns crosses, or is copy x
+//:   isBroken(): boolean; // a defect stopped who had the lock, so lock is a defect until repair
+//:   repair<R>(f: (ref value: T) => R): R; // the same as lock, also if it is broken
+//: }
+//: new Mutex<T>(value: T) // copy x, new Map(), new Set(), [] or what crosses
+export interface Mutex<T> {
+  readonly #place: u64; // in its pack, of M_LOCK and the others
+  readonly #pack: u64;
+  readonly #next: u64;
+}
+
+const PACK_KIND: u64 = 8;
+const PACK_NEXT: u64 = 40;
+const CONTROL: u64 = 2; // kinds of a pack: see runtime/thread.inc
+const FREES: u64 = 4;
+const OF_MUTEX: u64 = 0x100; // see heap_open, there
+const AREA_LEADS: u64 = 0x108; // see HP_LEADS, in runtime/heap.inc
+const WEIGHT: u64 = 0x10000; // about what an area takes, for a thread that makes many to collect
+
+// The first word is its lock.
+const M_BROKEN: u64 = 8; // 1 = a defect ended who had the lock
+const M_PACK: u64 = 16; // what is not in an area: a pack with the value
+const M_AREA: u64 = 24; // the area, or 0
+const M_VALUE: u64 = 32; // what f receives: the object, or the address of the struct or array. 0 = a place for a reference
+const MUTEX: u64 = 40;
+
+// A pack that has what a Mutex or a Channel needs. Returns the address of its words, which are zero.
+function control(size: u64, weight: u64): u64 {
+  const pack = #take(PACK_VALUE + size);
+  put(pack, 1);
+  put(pack + PACK_KIND, CONTROL);
+  put(pack + PACK_END, weight);
+  put(pack + PACK_SIZE, PACK_VALUE + size);
+  return pack + PACK_VALUE;
+}
+
+function shareControl(place: u64): #Result {
+  return #share(place - PACK_VALUE, place);
+}
+
+// new Mutex<T>(value), of something managed
+export function #newMutex<T>(value: T): Mutex<T> {
+  const held: #Held<T> = { value };
+  const outer = #enter(OF_MUTEX);
+  const mine: #Held<T> = #cross(held);
+  #keep(mine);
+  const place = control(MUTEX, WEIGHT);
+  put(place + M_VALUE, #place(mine.value));
+  put(place + M_AREA, #change(outer));
+  return #given(shareControl(place));
+}
+
+// The same, of a string or a Shared
+export function #newMutexCell<T>(value: T): Mutex<T> {
+  const held: #Held<T> = { value };
+  const place = control(MUTEX, 0);
+  put(place + M_PACK, #seal(held));
+  return #given(shareControl(place));
+}
+
+// Of a struct or [T; N]
+export function #newMutexWhole<T>(value: T): Mutex<T> {
+  const held: #Held<T> = { value };
+  const place = control(MUTEX, 0);
+  const pack = #seal(held);
+  put(place + M_PACK, pack);
+  put(place + M_VALUE, word(pack + PACK_ROOT) + 16); // after the header of the object
+  return #given(shareControl(place));
+}
+
+// Of an own T[], with elements of this size
+export function #newMutexOwned<T>(value: T, size: u64): Mutex<T> {
+  const held: #Held<T> = { value };
+  const place = control(MUTEX, 0);
+  const pack = #seal(held);
+  put(pack + PACK_KIND, FREES | size << 8);
+  put(place + M_PACK, pack);
+  put(place + M_VALUE, word(word(pack + PACK_ROOT)));
+  return #given(shareControl(place));
+}
+
+// m.lock(f) and m.repair(f). What f receives is the address of the value: the compiler checks f with its type.
+export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => R throws E uses F, repairs: boolean): R throws E uses F {
+  #waits();
+  const place = mutex.#place;
+  #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
+  lock(place);
+  if (!repairs && word(place + M_BROKEN) !== 0) {
+    #misuse(12);
+  }
+  const area = word(place + M_AREA);
+  const value = word(place + M_VALUE);
+  let failed: u64 = 0;
+  let back: #Result | null = null; // what f returned, or the fields of its error
+  if (area !== 0) {
+    const outer = #change(area);
+    const inside: (value: u64) => R throws E uses F = #cross(f); // what it uses from outside is copied
+    const run: () => #Held<R> throws E uses F = () => ({ value: try inside(value) });
+    failed = #tryRun(run);
+    const made: u64 = failed === 0 ? #result() : #fields();
+    #change(outer);
+    back = #cross(made); // nobody else touches the area yet
+    if (word(area + AREA_LEADS) !== 0) { // what f used from outside could lead back to this area: it does not stay there
+      #change(area);
+      const nothing: #Result | null = null;
+      put(place + M_VALUE, #keep(nothing));
+      #change(outer);
+    }
+  } else if (value !== 0) {
+    const run: () => #Held<R> throws E uses F = () => ({ value: try f(value) });
+    failed = #tryRun(run);
+    back = failed === 0 ? #result() : #given(#fields());
+  } else {
+    const pack = word(place + M_PACK);
+    const cell: #Result = #unseal(pack);
+    const before = word(#place(cell));
+    const run: () => #Held<R> throws E uses F = () => ({ value: try f(#place(cell)) });
+    failed = #tryRun(run);
+    back = failed === 0 ? #result() : #given(#fields());
+    if (word(#place(cell)) !== before) {
+      put(place + M_PACK, #seal(cell));
+      #drop(pack);
+    }
+  }
+  if (repairs && failed === 0) {
+    put(place + M_BROKEN, 0);
+  }
+  unlock(place);
+  #drop(place - PACK_VALUE);
+  if (failed !== 0) {
+    const again: () => R throws E uses F = #thrower(failed);
+    #throwFields(back); // nothing comes between this and the error, because a collection would not see it
+    try again();
+  }
+  const held: #Held<R> = #given(back);
+  return held.value;
+}
+
+export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean): void throws E uses F {
+  #waits();
+  const all: (value: u64) => u8 throws E uses F = (value) => {
+    try f(value);
+    return 0;
+  };
+  try #lock(mutex, all, repairs);
+}
+
+export function #isBroken<T>(mutex: Mutex<T>): boolean {
+  return word(mutex.#place + M_BROKEN) !== 0;
+}
+
+// ---------------------------------------------------------------- values that go from one thread to another
+
+// A queue: each value goes to one of those who receive. T is a number, a string, a struct, a Shared, an own T[] or a
+// resource. What one thread sends arrives in that order.
+//: interface Channel<T> {
+//:   send(value: T): void throws ChannelClosed; // waits while it is full
+//:   send(value: T, options: { timeout: u32 }): void throws ChannelClosed | TimedOut; // in milliseconds
+//:   receive(): T throws ChannelClosed; // waits for a value. It throws once it is closed and empty
+//:   receive(options: { timeout: u32 }): T throws ChannelClosed | TimedOut;
+//:   close(): void; // nothing more enters
+//: }
+//: new Channel<T>(capacity: usize)
+export interface Channel<T> {
+  readonly #place: u64;
+  readonly #pack: u64;
+  readonly #next: u64;
+}
+
+// The first word is the lock for the others.
+const C_CLOSED: u64 = 8;
+const C_FIRST: u64 = 16; // the values, each in a pack that leads to the next one
+const C_LAST: u64 = 32;
+const C_LENGTH: u64 = 40;
+const C_CAPACITY: u64 = 48;
+const C_KIND: u64 = 56; // of each of those packs: what goes away with one that nobody receives
+const C_TAKEN: u64 = 64; // grows when there is room for one more, for
+const C_SENDERS: u64 = 72; // how many wait for that,
+const C_SENT: u64 = 80; // and when there is one more,
+const C_RECEIVERS: u64 = 88; // for those who wait for it
+const CHANNEL: u64 = 96;
+
+// new Channel<T>(capacity)
+export function #newChannel<T>(capacity: usize, kind: u64): Channel<T> {
+  if (capacity === 0) {
+    #misuse(8);
+  }
+  const place = control(CHANNEL, 0);
+  put(place + C_CAPACITY, u64(capacity));
+  put(place + C_KIND, kind);
+  return #given(shareControl(place));
+}
+
+const DONE: u64 = 0;
+const CLOSED: u64 = 1;
+const LATE: u64 = 2;
+
+// Who has the lock waits for a change in the number at place + event. False if the time passed. Start is when it began to
+// wait, or 0 before that: who does not wait does not look at the clock.
+function restUntil(place: u64, event: u64, waiting: u64, ref start: u64, time: u64, ref isLoose: boolean): boolean {
+  if (start === 0) {
+    start = steady();
+    isLoose = #isLoose();
+  }
+  const spent = time === NOTHING ? 0 : steady() - start;
+  if (spent > time) {
+    return false;
+  }
+  put(place + waiting, word(place + waiting) + 1);
+  restLong(place, event, start, time === NOTHING ? NOTHING : time - spent + 1, ref isLoose);
+  put(place + waiting, word(place + waiting) - 1);
+  return true;
+}
+
+// Who has the lock lets one of those who wait go on.
+function tellOne(place: u64, event: u64, waiting: u64): void {
+  if (word(place + waiting) !== 0) {
+    #count(place + event, 1);
+    wake(place + event, false);
+  }
+}
+
+// The pack is of the channel from here on, or goes away.
+function pushPack(place: u64, pack: u64, time: u64): u64 {
+  let start: u64 = 0;
+  let isLoose: boolean = false;
+  let result = DONE;
+  put(pack + PACK_KIND, word(place + C_KIND));
+  lock(place);
+  while (word(place + C_CLOSED) === 0 && word(place + C_LENGTH) >= word(place + C_CAPACITY)) {
+    if (!restUntil(place, C_TAKEN, C_SENDERS, ref start, time, ref isLoose)) {
+      result = LATE;
+      break;
+    }
+  }
+  if (word(place + C_CLOSED) !== 0) {
+    result = CLOSED;
+  }
+  if (result === DONE) {
+    const last = word(place + C_LAST);
+    put(last === 0 ? place + C_FIRST : last + PACK_NEXT, pack);
+    put(place + C_LAST, pack);
+    put(place + C_LENGTH, word(place + C_LENGTH) + 1);
+    tellOne(place, C_SENT, C_RECEIVERS);
+  }
+  unlock(place);
+  #drop(place - PACK_VALUE);
+  if (result !== DONE) {
+    #drop(pack);
+  }
+  return result;
+}
+
+// Returns a pack, which is of who called, or CLOSED or LATE.
+function takePack(place: u64, time: u64): u64 {
+  let start: u64 = 0;
+  let isLoose: boolean = false;
+  let pack: u64 = 0;
+  lock(place);
+  while (true) {
+    pack = word(place + C_FIRST);
+    if (pack !== 0) {
+      const next = word(pack + PACK_NEXT);
+      put(place + C_FIRST, next);
+      if (next === 0) {
+        put(place + C_LAST, 0);
+      }
+      put(pack + PACK_NEXT, 0);
+      put(place + C_LENGTH, word(place + C_LENGTH) - 1);
+      tellOne(place, C_TAKEN, C_SENDERS);
+      break;
+    }
+    if (word(place + C_CLOSED) !== 0) {
+      pack = CLOSED;
+      break;
+    }
+    if (!restUntil(place, C_SENT, C_RECEIVERS, ref start, time, ref isLoose)) {
+      pack = LATE;
+      break;
+    }
+  }
+  unlock(place);
+  #drop(place - PACK_VALUE);
+  return pack;
+}
+
+function patience(timeout: u32): u64 {
+  if (timeout === 0) {
+    #misuse(8);
+  }
+  return u64(timeout) * 1_000_000;
+}
+
+// The channel stays while this runs, even if nobody else has it: pushPack and takePack let it go.
+function placeOf<T>(channel: Channel<T>): u64 {
+  #count(channel.#pack, 1);
+  return channel.#place;
+}
+
+// channel.send(value)
+export function #send<T>(channel: Channel<T>, value: T): void throws ChannelClosed {
+  #waits();
+  const held: #Held<T> = { value };
+  if (pushPack(placeOf(channel), #seal(held), NOTHING) === CLOSED) {
+    throw new ChannelClosed();
+  }
+}
+
+// channel.send(value, { timeout })
+export function #sendWithin<T>(channel: Channel<T>, value: T, timeout: u32): void throws ChannelClosed | TimedOut {
+  #waits();
+  const time = patience(timeout);
+  const held: #Held<T> = { value };
+  const result = pushPack(placeOf(channel), #seal(held), time);
+  if (result === CLOSED) {
+    throw new ChannelClosed();
+  }
+  if (result === LATE) {
+    throw new TimedOut();
+  }
+}
+
+function openPack<T>(pack: u64): T throws ChannelClosed {
+  if (pack === CLOSED) {
+    throw new ChannelClosed();
+  }
+  const held: #Held<T> = #unseal(pack);
+  put(pack + PACK_KIND, 0); // what it has is of who receives it now
+  #drop(pack);
+  return held.value;
+}
+
+// channel.receive()
+export function #receive<T>(channel: Channel<T>): T throws ChannelClosed {
+  #waits();
+  return try openPack<T>(takePack(placeOf(channel), NOTHING));
+}
+
+// channel.receive({ timeout })
+export function #receiveWithin<T>(channel: Channel<T>, timeout: u32): T throws ChannelClosed | TimedOut {
+  #waits();
+  const pack = takePack(placeOf(channel), patience(timeout));
+  if (pack === LATE) {
+    throw new TimedOut();
+  }
+  return try openPack<T>(pack);
+}
+
+// channel.close()
+export function #closeChannel<T>(channel: Channel<T>): void {
+  const place = placeOf(channel);
+  lock(place);
+  put(place + C_CLOSED, 1);
+  tell(place, C_TAKEN);
+  tell(place, C_SENT);
+  unlock(place);
+  #drop(place - PACK_VALUE);
 }
 
 // ---------------------------------------------------------------- memory that several threads use
@@ -420,6 +788,7 @@ const SMALLEST_STACK: usize = 65_536;
 // options can be left out.
 //: function scope<R>(options: ScopeOptions, body: (ref tasks: Tasks) => R): R;
 export function scope<R extends Nullable, E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => R throws E uses F, drop: ((value: R) => void) | null, check: (options: ScopeOptions) => void throws C): R throws E | C uses F {
+  #waits();
   if (options.threads === 0 || (options.stackSize ?? STACK) < SMALLEST_STACK || options.cores?.length === 0) {
     #misuse(8);
   }
@@ -461,6 +830,7 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
 }
 
 export function #scopeNothing<E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => void throws E uses F, check: (options: ScopeOptions) => void throws C): void throws E | C uses F {
+  #waits();
   const all: (ref tasks: Tasks) => u8 throws E uses F = (ref tasks) => {
     try body(ref tasks);
     return 0;
@@ -639,17 +1009,20 @@ function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
 
 // task.join()
 export function #joinTask<T extends Nullable>(task: Task<T>): T throws #Ended {
+  #waits();
   waitFor(task.#task, NOTHING);
   return known(task);
 }
 
 // task.join({ timeout })
 export function #joinWithin<T extends Nullable>(task: Task<T>, timeout: u32): T throws TimedOut | #Ended {
+  #waits();
   try waitUntil(task.#task, timeout);
   return known(task);
 }
 
 export function #joinNothing(task: Task<u8>): void throws #Ended {
+  #waits();
   waitFor(task.#task, NOTHING);
   if (word(task.#task + T_STATE) === LOST) {
     ended();
@@ -658,12 +1031,14 @@ export function #joinNothing(task: Task<u8>): void throws #Ended {
 
 // The same for a result with an owner, which is given once.
 export function #joinTaken<T extends Nullable>(task: Task<T>): T throws #Ended {
+  #waits();
   waitFor(task.#task, NOTHING);
   const held: #Held<T> = resultOf(task.#task);
   return held.value;
 }
 
 export function #joinTakenWithin<T extends Nullable>(task: Task<T>, timeout: u32): T throws TimedOut | #Ended {
+  #waits();
   try waitUntil(task.#task, timeout);
   const held: #Held<T> = resultOf(task.#task);
   return held.value;

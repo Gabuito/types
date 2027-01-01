@@ -29,8 +29,9 @@ import {
   TY_EXIT,
   TY_STRING,
   TY_VOID,
-  W_ATOMIC,
   W_SHARED,
+  W_TASK,
+  W_TASKS,
 } from "./defs.ty";
 import { inInstance } from "./generic.ty";
 import { Limit, Rejected, become, reject } from "./memory.ty";
@@ -80,7 +81,9 @@ function obstacle(
   seen.add(inner);
   const shared: u64 = threadType(m, inner);
   if (shared !== 0) { // a `Shared` stays the same one
-    return shared === W_SHARED || (shares && shared === W_ATOMIC) ? null : { type: inner, way };
+    return shared === W_SHARED || (shares && shared !== W_TASK && shared !== W_TASKS)
+      ? null
+      : { type: inner, way };
   }
   const record = typeRecord(m, inner);
   const kind: u64 = record.kind;
@@ -127,7 +130,7 @@ function obstacleOf(m: Compiler, type: u64): Obstacle | null {
   return obstacle(m, type, { field: 0, before: null }, ref seen, false);
 }
 
-// A Shared can have it: what `copy` accepts, and also an Atomic, which a `region` puts there.
+// A Shared can have it: what `copy` accepts, and also an Atomic, a Mutex or a Channel, which a `region` puts there.
 export function canShare(m: Compiler, type: u64): boolean {
   const seen = new Set<u64>();
   return obstacle(m, type, { field: 0, before: null }, ref seen, true) === null;

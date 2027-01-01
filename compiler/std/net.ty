@@ -70,6 +70,7 @@ function shownName(host: string, port: u16): string {
 
 // Tries each address that the name has, all in the same time.
 export function connect(options: ConnectOptions): own Connection throws NetFailed uses net.connect {
+  #waits();
   const patience = patienceOf(options.timeout);
   const deadline = steady() + patience;
   const address = shownName(options.host, options.port);
@@ -103,6 +104,7 @@ export function connect(options: ConnectOptions): own Connection throws NetFaile
 
 // Waits for calls at a port, from this machine only if nothing else is asked.
 export function listen(options: ListenOptions): own Listener throws NetFailed uses net.listen {
+  #waits();
   const patience = patienceOf(options.timeout);
   const host = options.host ?? "127.0.0.1";
   const address = shownName(host, options.port);
@@ -118,6 +120,7 @@ export function listen(options: ListenOptions): own Listener throws NetFailed us
 
 // Waits for the next connection, for as long as it takes.
 function #listenerAccept(listener: ref Listener): own Connection throws NetFailed uses net.listen {
+  #waits();
   const l = #inside(listener);
   while (true) {
     const peer = zeros(28);
@@ -143,6 +146,7 @@ function #listenerPort(listener: ref Listener): u16 {
 
 // Waits for something to come and gives up to so many bytes. "" is only when the other side will send no more.
 function #connectionRead(connection: ref Connection, limit: usize): string throws NetFailed {
+  #waits();
   if (limit === 0) {
     #misuse(8);
   }
@@ -163,6 +167,7 @@ function #connectionRead(connection: ref Connection, limit: usize): string throw
 
 // Sends a text, and only returns when the system has all of it.
 function #connectionWrite(connection: ref Connection, text: string): void throws NetFailed {
+  #waits();
   const c = #inside(connection);
   let sent: usize = 0;
   let deadline = Math.min(steady() + c.patience, c.end);
@@ -182,6 +187,7 @@ function #connectionWrite(connection: ref Connection, text: string): void throws
 
 // Says that nothing else will be sent. What the other side sends can still be read.
 function #connectionFinish(connection: ref Connection): void throws NetFailed {
+  #waits();
   const c = #inside(connection);
   const result = endSending(c.handle);
   if (failed(result)) {

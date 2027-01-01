@@ -34,6 +34,7 @@ const REASONS: readonly ProcessReason[] = ["notFound", "denied", "other", "denie
 // from the current one. If the time ends or an output passes its limit, the program is ended, and so
 // is all that came from it, before the error is thrown.
 export function run(program: string, args: readonly string[], options: RunOptions): RunResult throws ProcessFailed uses process.run {
+  #waits();
   const timeout = options.timeout ?? 60_000;
   if (timeout === 0) {
     #misuse(8);

@@ -767,6 +767,12 @@ function errorTitle(code: u64): string {
   if (code === 324) {
     return "missing_copy";
   }
+  if (code === 325) {
+    return "nested_shared";
+  }
+  if (code === 514) {
+    return "forbidden_wait";
+  }
   if (code === 515) {
     return "task_escapes";
   }
@@ -1234,6 +1240,13 @@ function sayArgument(
       if (name !== 0) {
         sayPlain(ref m, ref r, s, name, json);
       }
+    }
+    say(ref m, ref r, "`");
+  } else if (kind === 97) { // a, the names of functions that lead to one another
+    say(ref m, ref r, "`");
+    for (let i: usize = 0; i < m.path.length; i++) {
+      say(ref m, ref r, i === 0 ? "" : " → ");
+      sayPlain(ref m, ref r, s, m.path[i], json);
     }
     say(ref m, ref r, "`");
   } else if (kind === 101) { // e
@@ -1986,6 +1999,7 @@ function sayFunction(
     sayPlace(ref m, ref r, s, at, false);
     say(ref m, ref r, ": ");
     saySignature(ref m, ref r, s, names, f, false);
+    say(ref m, ref r, f.waits !== 0 ? " waits" : "");
     sayOrigins(ref m, ref r, s, " // ", false);
     say(ref m, ref r, "\n");
     return;
@@ -2029,7 +2043,7 @@ function sayDeduced(
     ref r,
     hidesThrows ? hidesUses ? "\"throws\",\"uses\"" : "\"throws\"" : hidesUses ? "\"uses\"" : "",
   );
-  say(ref m, ref r, "]");
+  say(ref m, ref r, f.waits !== 0 ? "],\"waits\":true" : "]");
 }
 
 // A literal, if it changes variables from outside.

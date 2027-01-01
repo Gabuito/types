@@ -449,7 +449,7 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
   if (missing.length > 0 || !result.stdout.endsWith("\n")) throw await wrong(`signatures não listou ${missing.map((one) => one.name).join(", ")}`);
   const lines = text.split("\n");
   let applied = 0;
-  for (const [, line, signature] of result.stdout.matchAll(/^main\.ty:(\d+):1: ((?!\().*)$/gm)) {
+  for (const [, line, signature] of result.stdout.replace(/ waits(?= \/\/|$)/gm, "").matchAll(/^main\.ty:(\d+):1: ((?!\().*)$/gm)) {
     applied++;
     const first = Number(line) - 1;
     let last = first;

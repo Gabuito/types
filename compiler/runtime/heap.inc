@@ -36,13 +36,18 @@
 %define GROW_BLOCKS  16                 ; made usable at a time. Windows: each is a piece of its own
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
-%define OTHER_BITS   35                 ; 32 GB for each heap after the first one
+%define OTHER_BITS   35                 ; 32 GB for each heap after the first one,
+%define LATE_BITS    30                 ; and 1 GB for that of a `Mutex` while there are so many, as when each object has one:
+%define OF_MUTEX     0x100
+%define MANY_AREAS   512                ; with 32 GB for all, there would be no addresses after 4,000
 ; Windows: the first heap, at 16 TB; the others, every 256 GB after it. A heap grows where it is, so nobody else may be
 ; there. In each process, Windows draws a place below 1 TB for the stacks and another, from 1 to 3 TB, for memory without
 ; a chosen address, and goes up from them. Executables and libraries are near 127 TB.
 %define HEAP_PLACE   0x100000000000
 %define HEAP_PLACES  256
 %define OTHER_PLACES 1024
+%define LATE_PLACE   (HEAP_PLACE + (HEAP_PLACES << MAX_BITS)) ; from 80 to 96 TB, those of LATE_BITS
+%define LATE_PLACES  16384
 %define MARK_STEP    0x10000            ; Windows: how much of the mark stack becomes usable at a time
 
 ; states of a block, one byte each in the table
@@ -86,7 +91,9 @@
 %define HP_RAW       240                ; Linux: the address that the system gave, before HP_BASE
 %define HP_MARKEND   240                ; Windows: end of what is usable of the mark stack
 %define HP_FOREIGN   248                ; 1 = something here may refer to memory that is not of this heap
-%define HP_PTR       0x100              ; by class: the current run,
+%define HP_KEPT      0x100              ; an object that stays while the heap does, or 0: what a `Mutex` has
+%define HP_LEADS     0x108              ; 1 = a handle that came here can lead to a `Mutex` or a `Channel`: see area_settle
+%define HP_PTR       0x110              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
 %define HP_AVAILABLE (HP_CURRENT + CLASSES*8) ; and other blocks with free slots
@@ -150,13 +157,22 @@ s_exhausted:  db "memory exhausted", 10, 0
         TEXT
 
 ; heap_open: fills in the heap at rbx, all zeros. Rax = end of the stack of its thread, and edx = MAX_BITS for the
-; first one, or OTHER_BITS. Returns rbx, or 0.
+; first one, or OTHER_BITS, with OF_MUTEX if it is for one. Returns rbx, or 0.
 heap_open:
         push    r12
         push    r13
-        mov     r12d, edx
+        movzx   r12d, dl
         mov     [rbx+HP_STACK], rax
-        mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
+        cmp     r12d, OTHER_BITS
+        jne     .bits
+        mov     eax, 1
+        lock xadd [D(D_AREAS)], rax
+        cmp     rax, MANY_AREAS
+        jb      .bits
+        test    edx, OF_MUTEX           ; a thread or a `region` never has less because of them
+        jz      .bits
+        mov     r12d, LATE_BITS
+.bits:  mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
         mov     qword [rbx+HP_MARKS], B_MAPS
         mov     qword [rbx+HP_USED], B_MAPS + MAP_SIZE
         mov     rax, 0x7fffffffffffffff
@@ -175,10 +191,18 @@ heap_open:
         add     rax, MARK_STEP
         mov     [rbx+HP_MARKEND], rax
         mov     r13, HEAP_PLACE
-        cmp     r12d, OTHER_BITS
-        jne     .place
+        cmp     r12d, MAX_BITS
+        je      .place
         mov     eax, 1                  ; the places come after those that the first one can try
         lock xadd [D(D_PLACE)], rax
+        cmp     r12d, LATE_BITS
+        jne     .other
+        and     eax, LATE_PLACES-1
+        shl     rax, LATE_BITS
+        mov     rcx, LATE_PLACE
+        lea     r13, [rax+rcx]
+        jmp     .place
+.other:
         and     eax, OTHER_PLACES-1
         shl     rax, OTHER_BITS
         mov     rcx, HEAP_PLACE + (4 << MAX_BITS)
@@ -192,8 +216,11 @@ heap_open:
         mov     eax, 1
         shl     rax, cl
         add     r13, rax
-        mov     rax, HEAP_PLACE + (HEAP_PLACES << MAX_BITS)
-        cmp     r13, rax
+        mov     rax, LATE_PLACE
+        cmp     r12d, LATE_BITS
+        jne     .end
+        mov     rax, LATE_PLACE + (LATE_PLACES << LATE_BITS)
+.end:   cmp     r13, rax
         jb      .place
         xor     eax, eax
         jmp     .r
@@ -906,7 +933,9 @@ gc_collect:
         cmp     qword [rbx+HP_SHARES], 0
         je      .mine
         SHARED  0                       ; share_ranges
-.mine:  mov     rdi, rsp
+.mine:  mov     rax, [rbx+HP_KEPT]
+        call    gc_mark
+        mov     rdi, rsp
 .root:  mov     rax, [rdi]
         mov     rcx, rax
         sub     rcx, r12

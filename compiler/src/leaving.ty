@@ -151,7 +151,12 @@ export function tellLoop(ref m: Compiler, start: u64, middle: u64, close: u64): 
     close,
     pieces,
     declares,
-    { first: middle + 1, last: close - 2, name: declares ? m.tokens[first + 1].value : 0 },
+    // Without a condition there is nothing to show, and close - 2 is before middle + 1.
+    {
+      first: middle + 1,
+      last: endless ? middle + 1 : close - 2,
+      name: declares ? m.tokens[first + 1].value : 0,
+    },
   );
 }
 

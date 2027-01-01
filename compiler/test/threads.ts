@@ -9,8 +9,8 @@ import { compiler, exe, wine, workFolder } from "./system.ts";
 const option = (name: string) => process.argv.indexOf(name);
 const collects = option("--collect") >= 0; // uma coleta em cada alocação
 const only = option("--only") < 0 ? 0 : Number(process.argv[option("--only") + 1]);
-const names = ["Atomic", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "cpuCount", "region", "scope"];
-const errors = ["ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low"];
+const names = ["Atomic", "Channel", "ChannelClosed", "Mutex", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "cpuCount", "region", "scope"];
+const errors = ["ChannelClosed", "ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low"];
 const helpers = `function numbers(count: usize): i64[] { return new Array<i64>(count).fill(1); }
 function places(count: usize): usize[] { return new Array<usize>(count).fill(1); }
 function table(count: usize): i64[][] {
@@ -20,7 +20,7 @@ function table(count: usize): i64[][] {
 }
 const parts: readonly usize[] = [0, 500];`;
 // Depois do primeiro, o mesmo programa pode ter outros erros, mas não de sintaxe nem de nomes.
-const rules = ["T0203", "T0302", "T0319", "T0322", "T0323", "T0324", "T0411", "T0419", "T0515"];
+const rules = ["T0203", "T0302", "T0311", "T0319", "T0322", "T0323", "T0324", "T0325", "T0411", "T0419", "T0501", "T0514", "T0515"];
 
 type Case = { number: number; name: string; code: string; program: string; at: string; output: string };
 // === CÓDIGO nome, ou === ok nome; as declarações, uma linha *** e o corpo de main. Nos aceitos, --- e o que sai.
@@ -38,7 +38,7 @@ function casesOf(file: string): Case[] {
     // o que main pode lançar
     const thrown = errors.filter((name) =>
       name === "ThreadFailed" || (name === "OutOfMemory" && all.includes("alloc<")) || (name === "FileFailed" && files) || body.includes(`#${name}`));
-    const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
+    const effects = ["io.out", "thread.start", ...(files ? ["fs.write"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
     const marked = `${declared.filter(isImport).join("\n")}
 import { ${used.join(", ")} } from "std/thread";
 ${helpers}

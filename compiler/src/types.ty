@@ -107,6 +107,7 @@ import {
   TY_VALUE,
   TY_VOID,
   W_ATOMIC,
+  W_CHANNEL,
   W_COPYABLE,
   W_EFFECT,
   W_EQUAL,
@@ -115,6 +116,7 @@ import {
   W_KIND,
   W_LISTENER,
   W_MAP_TYPE,
+  W_MUTEX,
   W_NUMBER,
   W_PTR,
   W_SET_TYPE,
@@ -1558,14 +1560,14 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   }
   const list = blankTypeListEnds();
   const open: boolean = m.open;
-  m.open = threadType(m, type) === W_TASK;
+  m.open = [W_TASK, W_MUTEX, W_CHANNEL].includes(threadType(m, type));
   const count: u64 = try parseTypeArguments(ref m, ref list);
   m.open = open;
   try countTypes(ref m, token, count, arity);
   const arguments = list.first;
   const made: u64 = try instanceOf(ref m, type, arguments, at);
   const shared: u64 = threadType(m, made);
-  if ((shared === W_ATOMIC || shared === W_SHARED) && !m.inLibrary) {
+  if (shared !== 0 && shared !== W_TASK && !m.inLibrary) {
     if (m.complete !== 0) {
       try checkContent(ref m, made, list.first!.at);
     } else {

@@ -17,6 +17,7 @@ import {
   isManaged,
   isNullable,
   isParameter,
+  isResource,
   isStored,
   limitOf,
   newType,
@@ -107,7 +108,10 @@ import {
   LIMITED_ERROR,
   LIMITED_FIELDS,
   L_NEW_ATOMIC,
+  L_NEW_CHANNEL,
+  L_NEW_MUTEX,
   L_NEW_SHARED,
+  L_WAITS,
   MAX_DEPTH,
   MAX_HEIGHT,
   NONE,
@@ -179,7 +183,9 @@ import {
   TR_INTERFACE,
   TY_EXIT,
   TY_I32,
+  TY_MODE,
   TY_POINTER,
+  TY_REF,
   TY_VOID,
   USES_ARGS,
   USES_COLLECT,
@@ -203,6 +209,7 @@ import {
   W_ARGS,
   W_ARRAY_TYPE,
   W_ATOMIC,
+  W_CHANNEL,
   W_COLLECT,
   W_CONNECT,
   W_COPY,
@@ -215,9 +222,11 @@ import {
   W_IO,
   W_KIND,
   W_LISTEN,
+  W_LOCK,
   W_MAIN,
   W_MAP_TYPE,
   W_MEMORY,
+  W_MUTEX,
   W_NET,
   W_OF,
   W_OS,
@@ -230,6 +239,7 @@ import {
   W_RANDOM,
   W_RAW,
   W_READ,
+  W_REPAIR,
   W_RUN,
   W_SET_TYPE,
   W_SHARED,
@@ -1002,6 +1012,7 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
         if (m.tokens[token].kind === KW_RAW && m.tokens[token + 1].kind === P_LBRACE) {
           f.hasRaw = true;
         }
+        f.rests = f.rests || wordAt(m, token) === L_WAITS;
       }
       m.token = end;
     } else {
@@ -1117,7 +1128,7 @@ export function parseParameter(
     symbol.type = type;
     symbol.tells = told !== null && told.thrown !== null ? told : null;
     if (isLinear(type)) {
-      if (f.kind !== 0) {
+      if (f.kind !== 0 && (!f.locks || (type & TY_MODE) !== TY_REF || isResource(type))) {
         m.token = first;
         try rejectToken(
           ref m,
@@ -1150,6 +1161,7 @@ export function parseParameter(
       }
       if (
         !isStored(type)
+        && !f.locks
         && (
           !isManaged(type) || isLiterals(m, withoutNull(type)) || isFunctional(m, withoutNull(type))
         )
@@ -1421,6 +1433,15 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   let statement: Node | null = null;
   if (kind === P_LBRACE) {
     return try parseBlock(ref m);
+  }
+  if ((m.inLibrary || m.internal) && wordAt(m, m.token) === L_WAITS) { // see waits.ty
+    const nothing = try newNode(ref m, S_BLOCK);
+    advance(ref m);
+    try expect(ref m, P_LPAREN);
+    try expect(ref m, P_RPAREN);
+    try expect(ref m, P_SEMICOLON);
+    m.parsing!.rests = true;
+    return nothing;
   }
   if (kind === KW_IF) {
     return try parseIf(ref m);
@@ -2205,6 +2226,7 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
   f.library = m.inLibrary;
   f.node = lambda;
   lambda.target = f;
+  f.locks = m.locksAt !== 0 && m.token === m.locksAt;
   m.parsing!.literals = true;
   lambda.note = NONE;
   if (peek(m) === K_NAME) {
@@ -2463,6 +2485,8 @@ function parseMember(ref m: Compiler, base: Node | null): Node throws Rejected |
   member.value = name;
   if (peek(m) === P_LPAREN) {
     member.kind = E_METHOD;
+    const word: u64 = plain(m, name);
+    m.locksAt = word === W_LOCK || word === W_REPAIR ? m.token + 1 : 0;
     const list = try parseValues(ref m);
     member.second = list;
   }
@@ -2791,8 +2815,13 @@ function parseTemplate(ref m: Compiler): Node throws Rejected | Limit {
 // new Map<K, V>(), new Set<K>(list) or new Array<T>(size).fill(value)
 function parseNew(ref m: Compiler): Node throws Rejected | Limit {
   const name: u64 = wordAt(m, m.token + 1);
-  if (name === W_ATOMIC || name === W_SHARED) {
-    return try parseShared(ref m, name === W_ATOMIC ? L_NEW_ATOMIC : L_NEW_SHARED);
+  const shared: u64 = name === W_ATOMIC ? L_NEW_ATOMIC
+    : name === W_SHARED ? L_NEW_SHARED
+    : name === W_MUTEX ? L_NEW_MUTEX
+    : name === W_CHANNEL ? L_NEW_CHANNEL
+    : 0;
+  if (shared !== 0) {
+    return try parseShared(ref m, shared);
   }
   if (name !== W_MAP_TYPE && name !== W_SET_TYPE) {
     return try parseFilled(ref m);
@@ -2814,7 +2843,7 @@ function parseNew(ref m: Compiler): Node throws Rejected | Limit {
   return node;
 }
 
-// new Atomic<T>(value) and new Shared(copy value), which call a function of std/thread
+// new Atomic<T>(value), new Shared(copy value) and the others that call a function of std/thread
 function parseShared(ref m: Compiler, word: u64): Node throws Rejected | Limit {
   const node = try newNode(ref m, E_CALL);
   advance(ref m);
@@ -2833,7 +2862,10 @@ function parseShared(ref m: Compiler, word: u64): Node throws Rejected | Limit {
   node.value = m.modules[module].names.get(word)!;
   if (peek(m) === P_LT) {
     const types = blankTypeListEnds();
+    const open: boolean = m.open;
+    m.open = word === L_NEW_MUTEX || word === L_NEW_CHANNEL;
     const count: u64 = try parseTypeArguments(ref m, ref types);
+    m.open = open;
     node.detail = types.first;
     try countTypes(ref m, token, count, 1);
   }

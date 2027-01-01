@@ -109,6 +109,12 @@ export function main(): void uses io.out {
   print(i);
 }
 --- 3
+=== T0102 review for with a name only, and a space between the ;
+export function main(): void uses io.out {
+  ‹for (let i: u32 = 0; ;§)¦let i: u32 = 0;
+  while (true)› { i++; if (i > 2) { print(i); break; } }
+}
+--- 3
 === T0102 fix for só com a condição
 export function main(): void uses io.out {
   let i: u32 = 0;

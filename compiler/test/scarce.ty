@@ -28,6 +28,30 @@ function results(throws_: boolean): void throws ThreadFailed | Large uses io.out
   });
 }
 
+// A task that is cancelled before it starts has no room for what it uses
+function queued(takes: boolean): void throws ThreadFailed | OutOfMemory uses io.out, thread.start, time.sleep {
+  const goes = new Atomic<boolean>(false);
+  try scope({ containDefects: true, threads: 1 }, (ref tasks) => {
+    try tasks.spawn(() => {
+      while (!goes.read()) {
+        sleep(1);
+      }
+    });
+    const used = long(24_000_000);
+    if (takes) {
+      const mine = try alloc<u8>(10);
+      const one = try tasks.spawn(() => { mine[0] = 1; print(used.length); });
+      one.cancel();
+    } else {
+      const one = try tasks.spawn(() => { print(used.length); });
+      one.cancel();
+    }
+    const other = try tasks.spawn(() => u64(7));
+    goes.write(true);
+    print(other.join());
+  });
+}
+
 // Each time, the area has no room for what it copies. Nothing of it stays
 function areas(kind: u32): void throws ThreadFailed uses io.out, thread.start {
   const ended = new Channel<u64>(100);
@@ -133,6 +157,8 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
     switch (args()[0]) {
       case "result": try results(false); break;
       case "error": try results(true); break;
+      case "queued": try queued(false); break;
+      case "queued-own": try queued(true); break;
       case "region": try areas(0); break;
       case "mutex": try areas(1); break;
       case "thrown": try reserve(true); break;
@@ -145,6 +171,7 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
     switch (e.kind) {
       case "ThreadFailed": print("no thread"); break;
       case "Large": print("large"); break;
+      case "OutOfMemory": print("no memory"); break;
     }
   }
 }

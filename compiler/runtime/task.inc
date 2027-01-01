@@ -195,13 +195,13 @@ try_run:
         mov     [D(D_WRITER)], rax
 .free:  cmp     [D(D_REPAIRER)], r10
         jne     .heap
+        mov     [D(D_REPAIRER)], rax    ; first, to come here once even if the stack ends in what follows
         HEAP    rbx, .far2, .got2
         call    give_reserve
         cmp     rbx, [rsp+MK_HEAP]
-        je      .let
+        je      .heap
         mov     rbx, [rsp+MK_HEAP]
         call    give_reserve
-.let:   mov     qword [D(D_REPAIRER)], 0
 .heap:  mov     rbx, [rsp+MK_HEAP]
         call    set_heap
         THREAD  r10

@@ -701,7 +701,8 @@ const T_DROP: u64 = 48; // a pack with the function that frees the result that n
 const T_CONTEXT: u64 = 56; // three words, the second one 0
 const T_HERE: u64 = 80; // #here of the thread that runs it, or 0
 const T_ASKED: u64 = 88; // 1 = the program cancelled it, so nobody can join it
-const TASK: u64 = 96;
+const T_TAKES: u64 = 96; // 1 = what has an owner is in its work
+const TASK: u64 = 104;
 
 const RUNNING: u64 = 1; // before that, 0
 const FINISHED: u64 = 2;
@@ -796,7 +797,7 @@ function serveTasks(record: u64): void {
         leaveContext(task + T_CONTEXT);
       } else {
         unlock(group);
-        dropWork(word(task + T_WORK));
+        dropWork(word(task + T_WORK), word(task + T_TAKES) !== 0);
         endTask(task, LOST);
       }
       start = steadyHere();
@@ -1178,6 +1179,7 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     if (drop !== null) {
       put(task + T_DROP, #seal(free));
     }
+    put(task + T_TAKES, takes ? 1 : 0);
     put(task + T_WORK, #seal(work)); // the last that asks for memory: what f takes is of the task from here on
   };
   if (#tryRun(prepares) === ENDED) {
@@ -1210,8 +1212,20 @@ export function #begin(): void {
   }
 }
 
-// The task with this work never runs.
-function dropWork(work: u64): void {
+// The task with this work never runs. Only what has an owner asks for it to be opened, and there can be no memory for that.
+function dropWork(work: u64, takes: boolean): void {
+  if (takes) {
+    put(#here() + PASSED, work);
+    #tryRun(dropOpened);
+    recover(); // nothing of it is of who comes next
+  } else {
+    #drop(work);
+  }
+}
+
+// Of the work that dropWork says
+function dropOpened(): void {
+  const work = word(#here() + PASSED);
   put(#here() + PENDING, work);
   const run: (task: u64) => void = #unseal(work);
   put(#here() + PENDING, 0);
@@ -1237,8 +1251,9 @@ function start(group: u64, task: u64, worker: u64): void throws ThreadFailed {
       if (word(task + T_DROP) !== 0) {
         #drop(word(task + T_DROP));
       }
+      const takes = word(task + T_TAKES) !== 0;
       #give(task, TASK);
-      dropWork(work);
+      dropWork(work, takes);
       throw new ThreadFailed();
     }
     put(worker + W_NEXT, word(group + G_WORKERS));

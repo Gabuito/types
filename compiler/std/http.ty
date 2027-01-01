@@ -863,6 +863,7 @@ interface Hall {
   shut: u64; // how many were closed for lack of memory since this was last told
   tellAt: u64;
   shortAt: u64; // the first time, since an answer last ended or closing some was enough
+  isEased: boolean; // closing some may have been enough
 }
 
 // Answers the requests that come to this listener, one at a time, until someone stops it: answer,
@@ -979,7 +980,7 @@ function openHall(door: u64, address: string, limits: Limits): Hall throws NetFa
     limits, poller, door, address, scratch: #text(READ_AT_ONCE + 1), clients: [null], free: 0, next: [0], count: 0,
     networks: new Map(), ones: [], at: 0, queue: [], held: 0, now: steady(), lost: 0,
     checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, stopAt: NOTHING, second: -1, date: "",
-    doing: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING,
+    doing: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING, isEased: false,
   };
 }
 
@@ -988,6 +989,10 @@ function openHall(door: u64, address: string, limits: Limits): Hall throws NetFa
 function nextOnes(ref h: Hall): void uses io.err {
   #flush();
   clearShut(ref h);
+  if (h.isEased) { // what needed the memory got it
+    h.isEased = false;
+    h.shortAt = NOTHING;
+  }
   if (h.now >= h.tellAt) {
     tellShut(ref h);
   }
@@ -1418,11 +1423,9 @@ function makeMemory(ref h: Hall, context: u64): boolean {
   if (freed === 0) {
     return false;
   }
-  if (freed >= word(context + NEEDED)) { // it was of use
-    h.shortAt = NOTHING;
-    return true;
-  }
-  return !isTooLong(ref h);
+  const isLong = isTooLong(ref h);
+  h.isEased = freed >= word(context + NEEDED);
+  return h.isEased || !isLong;
 }
 
 // Those that makeMemory ended go out of clients. Nothing here asks for memory.
@@ -1443,6 +1446,7 @@ function clearShut(ref h: Hall): void {
 
 // What the server was doing ended for lack of memory. Who it was for is closed, and the server goes on, if this returns true.
 function goOn(ref h: Hall): boolean {
+  h.isEased = false;
   clearShut(ref h);
   if (h.coming !== NOTHING) {
     dropComing(ref h);

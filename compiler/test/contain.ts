@@ -70,20 +70,20 @@ for (const { file, debug } of programs) {
     expect(`memories ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, one.repeat(3), true], ended.err);
   }]);
 }
-// A table for 100,000 Shared is more than what the norm keeps for the collection, and only a limit that the system does not
-// count, as the one here on Linux, lets it pass
+// Kind 4 has the 50,000 Shared that the norm promises. The collection of the 100,000 of kind 5 needs a table larger than
+// the reserve: it only passes on Linux, where the limit of this test is a file that the system does not enforce
 if (limited !== null) for (const kind of windows ? [0, 1, 3, 4] : [0, 1, 3, 4, 5]) jobs.push(["repair", async () => {
   const ended = await start([programs[0]!.file, "repair", `${kind}`], true).ended;
   expect(`repair ${kind}`, [ended.exit, ended.out], [0, `${kind === 3 ? "0\n" : ""}${kind} true\n`], ended.err);
 }]);
 
 // Each operation of an array, a Map or a Set is whole, in whole.ty.
-for (const { file, debug } of build("whole")) for (const [kind, count] of [["stack", 924], ["memory", 96]] as const) {
+for (const { file, debug } of build("whole")) for (const [kind, count] of [["stack", 924], ["memory", windows ? 132 : 96]] as const) {
   if (kind === "memory" && limited === null) continue;
   jobs.push(["whole", async () => {
     const ended = await start([file, kind, "0", `${count}`], kind === "memory").ended;
     const [, all, wrong] = /^(\d+) ended, \d+ before the operation, (\d+) wrong\n$/.exec(ended.out)?.map(Number) ?? [];
-    expect(`whole ${kind} ${debug}`, [ended.exit, all! > count * 0.9, wrong, clean(debug, ended.err)], [0, true, 0, true], ended.out.slice(0, 1000) + ended.err.slice(-500));
+    expect(`whole ${kind} ${debug}`, [ended.exit, all! > (kind === "memory" ? 86 : count * 0.9), wrong, clean(debug, ended.err)], [0, true, 0, true], ended.out.slice(0, 1000) + ended.err.slice(-500));
   }]);
 }
 
@@ -111,12 +111,13 @@ for (const { file, debug } of build("together")) jobs.push(["together", async ()
 
 // The steps around what a program writes, in scarce.ty: a result, an error, a region, a Mutex and a repair with no memory for it.
 for (const { file, debug } of build("scarce")) {
+  // The own of a task that cannot be opened is lost: issue 190
   const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
-  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["region", "40000000\nend\n", 0],
+  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["region", "40000000\nend\n", 0],
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
   for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
     const ended = await start([file, kind], limited !== null).ended;
-    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || clean(debug, ended.err)], [exit, out, true], ended.err);
+    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || kind === "queued-own" || clean(debug, ended.err)], [exit, out, true], ended.err);
   }]);
 }
 

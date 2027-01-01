@@ -6,6 +6,7 @@ import { Atomic, Channel, Mutex, scope, ThreadFailed } from "std/thread";
 interface Box { list: u64[]; texts: string[]; map: Map<u64, string>; set: Set<string>; }
 const KINDS: u32 = 12;
 const FIRST: u64 = 40;
+const RETURNED: u64 = 1_000_000_000_000; // the task came to its end, which none does; without a value of its own, which would take memory
 
 function scrambled(n: u64, i: u64): u64 { return (i * 7919 + n * 31) % 1009 * 64 + i; }
 
@@ -85,6 +86,9 @@ export function main(): void uses io.out, os.args, thread.start {
   let ended: u64 = 0;
   let wrong: u64 = 0;
   let before: u64 = 0;
+  let unlocked: u64 = 0; // it ended before the lock
+  let preparing: u64 = 0; // or in what comes before an operation
+  let other: u64 = 0; // and nothing else is expected
   for (let round = first; round < first + rounds; round++) {
     const kind = u32(round % u64(KINDS));
     const step = round / u64(KINDS);
@@ -102,12 +106,17 @@ export function main(): void uses io.out, os.args, thread.start {
             }
             wide(step % 7, step / 7 % 11, kind, at, ref box);
           });
+          at.write(RETURNED);
         });
       });
     } catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
     held.close();
     try { while (true) { free(try held.receive()); } } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
-    if (!m.isBroken() || at.read() % 2 === 0) { continue; } // it ended before the lock, or in what comes before an operation
+    const failed = at.read() !== RETURNED;
+    if (!failed || !m.isBroken() || at.read() % 2 === 0) {
+      if (failed && m.isBroken()) { preparing++; } else if (failed && at.read() === 0) { unlocked++; } else { other++; }
+      continue;
+    }
     ended++;
     const found = m.repair((ref box) => textOf(box));
     const n = at.read() / 2;
@@ -119,5 +128,5 @@ export function main(): void uses io.out, os.args, thread.start {
       if (found === textOf(box)) { before++; } else if (found !== expected(kind, n + 1)) { wrong++; print(`round ${round}, kind ${kind}, operation ${n}: ${found.length}\n${found.slice(0, 300)}\n${old.slice(0, 300)}`); }
     }
   }
-  print(`${ended} ended, ${before} before the operation, ${wrong} wrong`);
+  print(`${ended} ended, ${before} before the operation, ${wrong} wrong; not counted: ${unlocked} before the lock, ${preparing} preparing, ${other} other`);
 }

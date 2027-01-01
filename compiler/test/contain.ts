@@ -77,13 +77,16 @@ if (limited !== null) for (const kind of windows ? [0, 1, 3, 4] : [0, 1, 3, 4, 5
   expect(`repair ${kind}`, [ended.exit, ended.out], [0, `${kind === 3 ? "0\n" : ""}${kind} true\n`], ended.err);
 }]);
 
-// Each operation of an array, a Map or a Set is whole, in whole.ty.
-for (const { file, debug } of build("whole")) for (const [kind, count] of [["stack", 924], ["memory", windows ? 132 : 96]] as const) {
+// Each operation of an array, a Map or a Set is whole, in whole.ty. Nine of ten rounds have to end in what it repeats. With no
+// memory that holds in a new process, of 12 rounds. In a long one, what the rounds before kept can make one end before the lock.
+const parts = [["stack", 0, 924, 832], ...Array.from({ length: 8 }, (_, i) => ["memory", i * 12, 12, 11] as const), ["memory", 0, 132, 87]] as const;
+for (const { file, debug } of build("whole")) for (const [kind, first, count, least] of parts) {
   if (kind === "memory" && limited === null) continue;
   jobs.push(["whole", async () => {
-    const ended = await start([file, kind, "0", `${count}`], kind === "memory").ended;
-    const [, all, wrong] = /^(\d+) ended, \d+ before the operation, (\d+) wrong\n$/.exec(ended.out)?.map(Number) ?? [];
-    expect(`whole ${kind} ${debug}`, [ended.exit, all! > (kind === "memory" ? 86 : count * 0.9), wrong, clean(debug, ended.err)], [0, true, 0, true], ended.out.slice(0, 1000) + ended.err.slice(-500));
+    const ended = await start([file, kind, `${first}`, `${count}`], kind === "memory").ended;
+    const [, all, wrong, other] = /^(\d+) ended, \d+ before the operation, (\d+) wrong; not counted: \d+ before the lock, \d+ preparing, (\d+) other\n$/.exec(ended.out)?.map(Number) ?? [];
+    expect(`whole ${kind} ${first} ${count} ${debug}`, [ended.exit, all! >= least, wrong, other, clean(debug, ended.err)], [0, true, 0, 0, true], ended.out.slice(0, 1000) + ended.err.slice(-500));
+    console.log(`whole ${kind} ${first} ${count} ${debug}: ${ended.out.trimEnd().split("\n").at(-1)}`);
   }]);
 }
 
@@ -111,13 +114,15 @@ for (const { file, debug } of build("together")) jobs.push(["together", async ()
 
 // The steps around what a program writes, in scarce.ty: a result, an error, a region, a Mutex and a repair with no memory for it.
 for (const { file, debug } of build("scarce")) {
-  // The own of a task that cannot be opened is lost: issue 190
+  // The own of a task that cannot be opened is lost, and nothing else: the 10 bytes that it asks for, with no slack.
+  // When issue 190 closes, this has to be 0 as in the others.
+  const isLeft = (kind: string, err: string) => Number(/ live=(\d+) /.exec(err)?.[1]) <= (kind === "queued-own" ? 10 : 0);
   const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
   if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["region", "40000000\nend\n", 0],
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
   for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
     const ended = await start([file, kind], limited !== null).ended;
-    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || kind === "queued-own" || clean(debug, ended.err)], [exit, out, true], ended.err);
+    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || !debug || isLeft(kind, ended.err)], [exit, out, true], ended.err);
   }]);
 }
 

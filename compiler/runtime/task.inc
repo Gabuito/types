@@ -56,7 +56,6 @@
         INNER_ENTRY stack_room
         INNER_ENTRY relieve
         INNER_ENTRY close_open
-        ENTRY   lot                     ; entry 47
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -147,11 +146,6 @@ try_run:
         mov     rax, [r10+TH_OPEN]
         mov     [rsp+MK_OPEN], rax
         mov     [r10+TH_MARK], rsp
-%assign i 6
-%rep 10
-        movups  [rsp+MK_FLOATS+(i-6)*16], xmm %+ i
-  %assign i i+1
-%endrep
         mov     r10, r11
         lea     rcx, [blob]
         add     rcx, [r10]
@@ -235,13 +229,7 @@ try_run:
         jmp     .own
 .close: call    close_resource
         jmp     .own
-.all:                                   ; what ended did not give these back
-%assign i 6
-%rep 10
-        movups  xmm %+ i, [rsp+MK_FLOATS+(i-6)*16]
-  %assign i i+1
-%endrep
-        mov     edx, ENDED
+.all:   mov     edx, ENDED
         xor     eax, eax
         jmp     .back
         HEAP_FAR rbx, .far2, .got2
@@ -268,19 +256,14 @@ end_here:
 
 ; stop_here: does that if the task or body that runs here, or one around it, was cancelled
 stop_here:
-        THREAD  r10
-        cmp     qword [r10+TH_FIBER], 0
-        jne     .fiber                  ; there it has both, and a call from so far down would touch one more page
         sub     rsp, 4096               ; more than publish asks for, which a wait calls deeper and with a lock
         test    [rsp], eax
         call    stack_room
         add     rsp, 4096
-.look:  THREAD  r10
+        THREAD  r10
         call    is_stopped
         jnz     end_here
         ret
-.fiber: call    stack_room
-        jmp     .look
 
 ; is_contained: no zero flag if a defect in this thread ends only the task, and the opposite if it ends the process.
 ; Returns r10 = the state of this thread. Changes rcx.
@@ -416,28 +399,12 @@ fault_there:
 
 ; stack_room: if the stack is about to end, it ends here, and not in the middle of what changes an area, or of what has one
 ; of the locks of std. Only what runs in a task calls it: out of it, a defect ends the process, and nobody sees the rest.
-; The stack of an `async` task keeps what it touches, so this only looks at where it ends.
 stack_room:
-        THREAD  r10
-        mov     r10, [r10+TH_FIBER]
-        test    r10, r10
-        jz      .touch
-        mov     r10, [r10+F_LIMIT]
-        test    r10, r10
-        jz      .touch
-        add     r10, 24576 + 2*4096
-        cmp     rsp, r10
-        ja      .r
-.touch:
 %rep 6
         sub     rsp, 4096
         test    [rsp], eax
 %endrep
         add     rsp, 24576
-.r:     ret
-
-; #lot(): u64, the address of D_LOT
-lot:    lea     rax, [D(D_LOT)]
         ret
 
 ; is_stopped: eax = 1 and no zero flag if so, and the opposite if not. r10 = the state of this thread. Changes rcx.
@@ -464,14 +431,9 @@ publish:
         jmp     is_stopped
 
 ; input_begin: before this thread reads from the input, which can take for ever, and input_end, after it. Each ends what
-; runs here if it was cancelled. An `async` task only reads once there is something, and the others go on until then.
+; runs here if it was cancelled.
 input_begin:
         THREAD  r10
-        cmp     qword [r10+TH_FIBER], 0
-        je      .mine
-        call    fiber_input
-        THREAD  r10
-.mine:
 %if WINDOWS
         mov     eax, [gs:0x48]          ; the number of this thread, for interrupt
         mov     [r10+TH_HERE+32], rax
@@ -556,22 +518,6 @@ input_end:
         xor     r8d, r8d
         call    publish
         jnz     end_here
-        ret
-
-; in_turn: in an `async` task, the others go on until there is input, with rax = 1, or for some time, with 0. It can come
-; back sooner.
-in_turn:
-        push    rbp
-        mov     rbp, rsp
-        and     rsp, -16
-        THREAD  r10
-        mov     r10, [r10+TH_FIBER]
-        mov     r10, [r10+F_LOOP]
-        mov     r10, [r10+L_INPUT]
-        lea     rcx, [blob]
-        add     rcx, [r10]
-        call    rcx
-        leave
         ret
 
 ; ---------------------------------------------------------------- what has an owner
@@ -753,16 +699,7 @@ hold:
         jb      .try
         push    r8
         push    r10
-        cmp     qword [r10+TH_FIBER], 0
-        je      .rest
-        lea     rax, [D(D_READER)]      ; it can be of another task of this thread, which has to go on to let it go
-        cmp     r8, rax
-        jne     .rest
-        xor     eax, eax
-        call    in_turn
-        jmp     .rested
-.rest:  call    rest
-.rested:
+        call    rest
         pop     r10
         pop     r8
         lea     rax, [D(D_READER)]      ; who reads can take for ever, and who writes does not

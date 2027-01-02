@@ -5,7 +5,7 @@ import {
   withCode, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
-import { isFiber, isLooseHere, isOver, listenHere, lookAgain, NO_BELL, restFor, STOPPED, wasStopped } from "std/internal/waits";
+import { lookAgain, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
 
 const CALL_POLL: u64 = 7;
 const CALL_SOCKET: u64 = 41;
@@ -86,11 +86,10 @@ function setOption(socket: u64, level: u64, option: u64): void {
 
 // Waits until this can be read or written, which is 0, or until a moment, which is TIMED_OUT. The system can also
 // refuse to wait, and who asks again and again would never stop: that is the other failure. STOPPED is for a task that
-// was cancelled. In an `async` task the others go on meanwhile.
+// was cancelled.
 export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
   const entry = zeros(16);
-  let isLoose: boolean = isLooseHere();
-  const hasTurns: boolean = isFiber();
+  let isLoose: boolean = #isLoose();
   // The system reads and writes in an array that is alive, with the size that it is given.
   raw {
     while (true) {
@@ -103,20 +102,6 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
           return TIMED_OUT;
         }
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
-      }
-      if (hasTurns) {
-        if (isOver()) {
-          return STOPPED;
-        }
-        const count: u64 = #call(CALL_POLL, addressOf(entry), 1, 0, 0, 0, 0);
-        if (count === 1) {
-          return 0;
-        }
-        if (count !== 0 && count !== INTERRUPTED) {
-          return answerOf(count);
-        }
-        restFor(socket, what, ms === NOTHING ? ms : ms * 1_000_000);
-        continue;
       }
       isLoose = isLoose && ms > IDLE;
       const bell = listenHere();
@@ -278,18 +263,9 @@ export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u6
 // How many of them have something to do, after waiting up to so many milliseconds, or for as long
 // as it takes if it is NOTHING. numberAt says which ones. It can also be none, and sooner, after giving memory back.
 export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
-  const isLoose = ms > IDLE && isLooseHere();
+  const isLoose = ms > IDLE && #isLoose();
   const now = isLoose ? IDLE : ms === NOTHING ? ms : Math.min(ms, 0x7fffffff);
-  const hasTurns = isFiber();
-  if (hasTurns) {
-    if (now !== 0) {
-      restFor(p.handle, TO_READ, now === NOTHING ? now : now * 1_000_000);
-    }
-    if (isOver()) {
-      return 0;
-    }
-  }
-  const bell = hasTurns ? NO_BELL : listenHere();
+  const bell = listenHere();
   if (bell === STOPPED) {
     return 0;
   }
@@ -306,7 +282,7 @@ export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
   }
   // The system writes to an array no more than the events that fit in it.
   raw {
-    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), bell === NO_BELL && !hasTurns ? lookAgain(bell, now) : 0, 0, 0);
+    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), bell === NO_BELL ? lookAgain(bell, now) : 0, 0, 0);
     if (count === 0 && isLoose) {
       #settle();
     }

@@ -51,7 +51,7 @@ consts:
         dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
         dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
         dd      part_files - blob, part_run - blob, part_task - blob, part_stats - blob
-        dd      part_live - blob, part_thread - blob, part_async - blob
+        dd      part_live - blob, part_thread - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -507,7 +507,7 @@ defect_names: db " index_out_of_bounds", 0
               db " invalid_argument", 0
               db " assertion_failed", 0
               db " array_grew", 0
-              db " held_thread", 0
+              db 0                      ; 11 comes with `async`
               db " broken_lock", 0
 s_error:      db "error", 0
 s_at:         db " at ", 0
@@ -516,10 +516,10 @@ s_zero:       db "0", 0
 s_index:      db "  index ", 0
 s_length:     db ", length ", 0
 s_colon:      db ":", 0
+s_nl:         db 10, 0
 s_nocpu:      db "this program needs a CPU with SSE4.2", 10, 0
 s_no_random:  db "the system gave no random numbers", 10, 0
-s_output:     db "output failed"
-s_nl:         db 10, 0
+s_output:     db "output failed", 10, 0
 s_live:       db "alloc live=", 0
 s_peak:       db " peak=", 0
 s_count:      db " count=", 0
@@ -773,8 +773,6 @@ u64_digits:
 %include "live.inc"
         PART    thread
 %include "thread.inc"
-        PART    async
-%include "async.inc"
 text_end:
 
         [section .sites]

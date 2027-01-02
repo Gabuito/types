@@ -11,7 +11,6 @@ import {
   refuseReturned,
   returnsOwned,
   takeOwned,
-  BORDER_ASYNC,
 } from "./thread.ty";
 import {
   checkArguments,
@@ -561,7 +560,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
     openName(ref m, ref parameter);
     try giveFact(ref m, ref parameter);
   }
-  if ((f.border === BORDER_SPAWN || f.border === BORDER_ASYNC || f.border === BORDER_SCOPE) && f.body !== null) {
+  if ((f.border === BORDER_SPAWN || f.border === BORDER_SCOPE) && f.body !== null) {
     try takeOwned(ref m, ref f, f.body!);
   }
   if (f.short) {
@@ -861,10 +860,7 @@ function wrapFunction(
   m.func = f;
   m.block = 0;
   m.inTry = 0; // the literal only passes the errors on
-  const entry = try noteNamed(ref m, n, callee, n.value);
-  call.awaits = callee.isAsync ? n.at : 0; // as if written with await
-  entry.awaits = call.awaits;
-  call.detail = entry;
+  call.detail = try noteNamed(ref m, n, callee, n.value);
   m.func = outer;
   m.inTry = inTry;
   m.block = outerBlock;

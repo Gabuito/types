@@ -2,7 +2,6 @@
 import { failed, hasZero, IDLE, kindOf, NOTHING, Order, systemCodeOf, textIn } from "std/internal/bytes";
 import { begin, finish, step } from "std/internal/launch";
 import { steady } from "std/internal/system";
-import { isLooseHere } from "std/internal/waits";
 
 // The program did not run to its end.
 export class ProcessFailed extends Error {
@@ -50,7 +49,7 @@ export function run(program: string, args: readonly string[], options: RunOption
   }
   const running = begin(order);
   const start = steady();
-  let isLoose: boolean = isLooseHere();
+  let isLoose: boolean = #isLoose();
   while (!step(ref running, isLoose ? IDLE : NOTHING)) {
     if (isLoose && steady() - start >= IDLE * 1_000_000) {
       #settle();

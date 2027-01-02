@@ -724,8 +724,7 @@ export function blankCall(): Call {
 // A call with await, and the innermost function around it.
 export interface Awaited {
   readonly func: Func;
-  readonly awaits: u64; // its position
-  readonly at: u64; // and that of the call
+  readonly call: Node;
 }
 
 // A function that becomes a value of a type with Promise, and where.

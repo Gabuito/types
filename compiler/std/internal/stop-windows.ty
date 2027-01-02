@@ -65,8 +65,7 @@ export function seenHere(): u64 {
   return field(EVENT) & 0xffffffff;
 }
 
-// Its number and 1 more, or 0.
-export function makeBell(): u64 uses memory.raw {
+function makeBell(): u64 uses memory.raw {
   const about = zeros(512);
   const place = zeros(16);
   place[0] = 2; // AF_INET

@@ -1,5 +1,5 @@
 import { plain } from "./modules.ty";
-import { L_SPAWN, L_SPAWN_ASYNC, L_SPAWN_ASYNC_NOTHING, L_SPAWN_NOTHING } from "./defs.ty";
+import { L_SPAWN, L_SPAWN_NOTHING } from "./defs.ty";
 import { noteHolds } from "./costs.ty";
 import { mendAsync, takeAway } from "./async.ty";
 import {
@@ -111,7 +111,7 @@ function origin(f: Func): Func {
 function waitingGiven(m: Compiler, call: Call): Func | null {
   const callee = origin(call.func!);
   const name: u64 = plain(m, callee.name);
-  if (!callee.library || [L_SPAWN, L_SPAWN_NOTHING, L_SPAWN_ASYNC, L_SPAWN_ASYNC_NOTHING].includes(name)) {
+  if (!callee.library || name === L_SPAWN || name === L_SPAWN_NOTHING) {
     return null;
   }
   for (let given = call.given; given !== null; given = given.next) {
@@ -272,12 +272,13 @@ function checkAsync(ref m: Compiler, f: Func): void {
     }
   }
   for (const entry of m.awaited) { // the predefined functions and the conversions, which are not in the list
-    if (entry.func === f && !f.failed && !waiting.includes(entry.awaits)) {
+    const call = entry.call;
+    if (entry.func === f && !f.failed && !waiting.includes(call.awaits)) {
       refuseAwait(
         ref m,
-        entry.awaits,
+        call.awaits,
         "%1k never waits, so its call does not need `await`",
-        tokenAt(m, entry.at),
+        tokenAt(m, call.at),
       );
     }
   }

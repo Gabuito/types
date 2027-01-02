@@ -17,6 +17,7 @@ const G_BELL: u64 = 8;
 const G_ROOM: u64 = 16; // two words that the system reads or writes
 const G_EVENTS: u64 = 32; // 12 bytes each: what, and the fiber
 const MOST: u64 = 64;
+const G_ONE: u64 = 800; // what rings
 const GATE: u64 = 808;
 
 function ask(call: u64, a: u64, b: u64, c: u64, d: u64): u64 uses memory.raw {
@@ -28,21 +29,24 @@ function ask(call: u64, a: u64, b: u64, c: u64, d: u64): u64 uses memory.raw {
 
 // 0 if the system has no room for it.
 export function openGate(): u64 {
+  const gate = #take(GATE); // first, because this is what can end here
   const poller = ask(CALL_POLLER, 0x80000, 0, 0, 0);
-  if (poller > 0x7fffffff) {
-    return 0;
-  }
-  const bell = ask(CALL_BELL, 0, 0x80800, 0, 0);
-  if (bell > 0x7fffffff) {
+  if (!failed(poller)) {
+    const bell = ask(CALL_BELL, 0, 0x80800, 0, 0);
+    put(gate + G_POLLER, poller);
+    put(gate + G_BELL, bell);
+    put(gate + G_ONE, 1);
+    put(gate + G_ROOM, 1); // to read, as often as it rings, and no fiber
+    if (!failed(bell) && !failed(ask(CALL_POLLER_SET, poller, 1, bell, gate + G_ROOM))) {
+      return gate;
+    }
+    if (!failed(bell)) {
+      ask(CALL_CLOSE, bell, 0, 0, 0);
+    }
     ask(CALL_CLOSE, poller, 0, 0, 0);
-    return 0;
   }
-  const gate = #take(GATE);
-  put(gate + G_POLLER, poller);
-  put(gate + G_BELL, bell);
-  put(gate + G_ROOM, 1); // to read, as often as it rings, and no fiber
-  ask(CALL_POLLER_SET, poller, 1, bell, gate + G_ROOM);
-  return gate;
+  #give(gate, GATE);
+  return 0;
 }
 
 export function closeGate(gate: u64): void {
@@ -85,8 +89,7 @@ export function readyGate(gate: u64, i: u64): u64 {
   return fiber;
 }
 
-// From another thread, which keeps the gate open: that one does not wait any more, or not the next time. Any number but 0
-// rings it, as that of the poller.
+// From another thread, which keeps the gate open: that one does not wait any more, or not the next time.
 export function ringGate(gate: u64): void {
-  ask(CALL_WRITE, word(gate + G_BELL), gate + G_POLLER, 8, 0);
+  ask(CALL_WRITE, word(gate + G_BELL), gate + G_ONE, 8, 0);
 }

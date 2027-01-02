@@ -316,12 +316,21 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     #end();
   }
   const place = mutex.#place;
+  const isInTurn = hasTurn && isFiber();
+  #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
   if (repairs) {
     #reserve(1); // one at a time, and before the line of the lock
+    while (isInTurn && !#exchange(place, FREE, TAKEN)) { // another task of the thread could want the reserve meanwhile
+      #reserve(0);
+      lockInTurn(place);
+      unlock(place);
+      #reserve(1);
+    }
   }
-  #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
-  if (hasTurn && isFiber()) {
-    lockInTurn(place);
+  if (isInTurn) {
+    if (!repairs) {
+      lockInTurn(place);
+    }
   } else {
     lock(place);
   }

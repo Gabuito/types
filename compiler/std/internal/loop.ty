@@ -52,6 +52,7 @@ const LOOP_SIZE: u64 = 304; // with that one
 
 const TURNS: u64 = 16;
 const LOOKS: u64 = 32;
+const FIRST_ROOM: u64 = 16;
 const AT_NUMBER: u64 = 1; // in L_ASLEEP
 const AT_GATE: u64 = 2;
 
@@ -115,6 +116,8 @@ export function openLoop(): boolean {
   put(loop + L_INPUT, #place(inputs));
   put(loop + L_PARK, #place(parks));
   put(loop + L_LOOKS, LOOKS);
+  put(loop + L_TIMES, #take(FIRST_ROOM * 8)); // the body can wait before there is any task
+  put(loop + L_ROOM, FIRST_ROOM);
   const body = loop + L_BODY;
   put(body + F_LOOP, loop);
   put(body + F_TURNS, TURNS);
@@ -129,9 +132,7 @@ export function closeLoop(): void {
   if (word(loop + L_GATE) !== 0) {
     closeGate(word(loop + L_GATE));
   }
-  if (word(loop + L_ROOM) !== 0) {
-    #give(word(loop + L_TIMES), word(loop + L_ROOM) * 8);
-  }
+  #give(word(loop + L_TIMES), word(loop + L_ROOM) * 8);
   #give(loop, LOOP_SIZE);
 }
 
@@ -142,14 +143,12 @@ export function openFiber<F extends Effect>(run: (fiber: u64) => void uses F, st
   const fibers = word(loop + L_FIBERS) + 1;
   const room = word(loop + L_ROOM);
   if (fibers >= room) { // all of them fit in the times, for nothing to be missing while one waits
-    const more = Math.max(room * 2, 16);
+    const more = room * 2;
     const times = #take(more * 8);
     for (let i: u64 = 0; i < word(loop + L_TIMED); i++) {
       put(times + i * 8, word(word(loop + L_TIMES) + i * 8));
     }
-    if (room !== 0) {
-      #give(word(loop + L_TIMES), room * 8);
-    }
+    #give(word(loop + L_TIMES), room * 8);
     put(loop + L_TIMES, times);
     put(loop + L_ROOM, more);
   }

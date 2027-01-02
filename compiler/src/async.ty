@@ -52,7 +52,8 @@ export function startsPromise(m: Compiler, token: u64, isAsync: boolean): boolea
   }
   const entry = m.names[m.tokens[token].value];
   return isAsync
-    || (entry.type === 0 && entry.declared === 0 && !m.inLibrary && !isDeclaredLater(m, token));
+    || m.inLibrary
+    || (entry.type === 0 && entry.declared === 0 && !isDeclaredLater(m, token));
 }
 
 // Promise<T>, which gives T.
@@ -220,7 +221,7 @@ export function parseAwait(ref m: Compiler): Node | null throws Rejected | Limit
   }
   const call = callIn(value);
   call.awaits = at;
-  m.awaited.push({ func: f, call });
+  m.awaited.push({ func: f, awaits: at, at: call.at }); // the node can become part of another one
   return value;
 }
 

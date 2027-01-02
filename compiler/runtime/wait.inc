@@ -72,9 +72,26 @@ wait_publish:
         SHARED  38                      ; publish
         ret
 
-; #waits(): void. If that is so, what the last #tryRun called ends here.
+; #waits(): void. If that is so, what the last #tryRun called ends here. In an `async` task, the others also have their turn
+; from time to time: what always finds something ready would hold them.
 wait_check:
         STOP_HERE
+        THREAD  r10
+        mov     r11, [r10+TH_FIBER]
+        test    r11, r11
+        jz      .r
+        dec     qword [r11+F_TURNS]
+        jns     .r
+        push    rbp
+        mov     rbp, rsp
+        and     rsp, -16
+        mov     r10, [r11+F_LOOP]
+        mov     r10, [r10+L_PASS]
+        lea     rcx, [blob]
+        add     rcx, [r10]
+        call    rcx
+        mov     rsp, rbp
+        pop     rbp
 .r:     ret
 
 ; heap_new: makes the state of a thread that has none, with a heap. Rax = end of its stack. Returns the

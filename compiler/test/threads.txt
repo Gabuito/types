@@ -2207,18 +2207,15 @@ m.lock(§async (ref list) => { list.push(1); });
 ***
 const a = new Atomic<u32>(1);
 a.update(§async (x) => x + 1);
-=== T0302 an async task, which this version does not have
+=== T0302 an async task in a common body
 import { sleep } from "std/time";
 ***
 try scope((ref tasks) => { try tasks.spawn(§async () => { await sleep(1); }); });
-=== T0302 an async function as a task, which this version does not have
+=== T0302 an async function as a task in a common body
 import { sleep } from "std/time";
 async function f(): Promise<void> { await sleep(1); }
 ***
 try scope((ref tasks) => { try tasks.spawn(§f); });
-=== T0302 an async body of a scope, which this version does not have
-***
-try scope(§async (ref tasks) => { try tasks.spawn(() => {}); });
 === ok async functions, called by common ones and with await
 import { sleep } from "std/time";
 class Bad extends Error { readonly n: u32; }
@@ -2334,6 +2331,28 @@ async function same(list: u32[]): Promise<u32[]> { return list; }
 print(try f());
 ---
 2
+=== ok what was calculated before a body that ends in the middle
+import { sleep } from "std/time";
+class Bad extends Error {}
+function spoil(n: f64): f64 uses time.sleep {
+  let a = n; let b = n * 2.0; let c = n * 3.0;
+  for (let i: u32 = 0; i < 1000; i++) { a = a + b * 0.5; b = b + c; c = c * 0.99; sleep(1); }
+  return a + b + c;
+}
+function keep(n: f64): f64 throws ThreadFailed uses thread.start, time.sleep {
+  let x = n + 1.0; let y = n + 2.0; let z = n + 3.0;
+  for (let i: u32 = 0; i < 3; i++) {
+    try {
+      try scope((ref tasks) => { try tasks.spawn(() => { sleep(5); throw new Bad(); }); if (spoil(7.0) < 0.0) { tasks.cancel(); } });
+    } catch (e) { switch (e.kind) { case "Bad": break; case "ThreadFailed": throw e; } }
+    x = x + 1.0; y = y + 1.0; z = z + 1.0;
+  }
+  return x + y * 100.0 + z * 10000.0;
+}
+***
+print(try keep(1.0));
+---
+70605
 === ok async functions with the errors and the effects of what they are given
 import { sleep } from "std/time";
 class Bad extends Error {}
@@ -2363,3 +2382,369 @@ bad
 async function each<E extends Error, F extends Effect>(f: () => Promise<void> throws E uses F): Promise<void> throws E uses F { try §f(); }
 ***
 each(async () => {});
+=== ok async tasks take turns at each await, in the order in which they can go on
+import { sleep } from "std/time";
+async function part(name: string, count: u32, ref log: string[]): Promise<u32> {
+  for (let i: u32 = 0; i < count; i++) { log.push(`${name}${i}`); await sleep(0); }
+  return count;
+}
+***
+scope(async (ref tasks) => {
+  const log: string[] = [];
+  const a = tasks.spawn(async () => await part("a", 2, ref log));
+  const b = tasks.spawn(async () => await part("b", 3, ref log));
+  tasks.spawn(async () => { log.push("c"); });
+  log.push("body");
+  const all = await a.join() + await b.join();
+  print(`${log.join(" ")} ${all}`);
+});
+---
+body a0 b0 c a1 b1 b2 5
+=== ok the result of an async task is the same object, and what it throws too
+import { sleep } from "std/time";
+class Bad extends Error { readonly list: u32[]; }
+***
+const all: u32[] = [1];
+scope(async (ref tasks) => {
+  const t = tasks.spawn(async () => { await sleep(1); all.push(2); return all; });
+  const same = await t.join();
+  same.push(3);
+});
+print(all.length);
+try {
+  try scope(async (ref tasks) => {
+    tasks.spawn(async () => { await sleep(1); throw new Bad({ list: all }); });
+    await sleep(5000);
+    print("never");
+  });
+} catch (e) { switch (e.kind) { case "Bad": e.list.push(4); break; } }
+print(all.length);
+---
+3
+4
+=== ok a copy of the Task of an async task, made before and after it ends
+import { sleep } from "std/time";
+***
+scope(async (ref tasks) => {
+  const t = tasks.spawn(async () => { await sleep(1); return ["a", "b"]; });
+  const before = { ...t };
+  const first = await before.join();
+  const after = { ...t };
+  first.push("c");
+  print((await t.join()).length);
+  print((await after.join()).join(","));
+  const nothing = tasks.spawn(async () => { await sleep(1); });
+  const same = { ...nothing };
+  await nothing.join();
+  await same.join();
+});
+---
+3
+a,b,c
+=== ok an error ends the async siblings, and no catch of them runs
+import { sleep } from "std/time";
+class Bad extends Error { readonly n: u32; }
+async function part(n: u32, ref log: string[]): Promise<void> throws Bad {
+  try { await sleep(n); if (n === 3) { throw new Bad({ n }); } await sleep(5000); } catch (e) { switch (e.kind) { case "Bad": log.push(`catch ${n}`); throw e; } }
+}
+***
+const log: string[] = [];
+try {
+  try scope(async (ref tasks) => {
+    for (let i: u32 = 0; i < 5; i++) { const n = i; tasks.spawn(async () => try await part(n, ref log)); }
+    await sleep(5000);
+  });
+} catch (e) { switch (e.kind) { case "Bad": log.push(`bad ${e.n}`); break; } }
+print(log.join(", "));
+---
+catch 3, bad 3
+=== ok cancel of an async task, and of all of them
+import { sleep } from "std/time";
+***
+scope(async (ref tasks) => {
+  const log: string[] = [];
+  const first = tasks.spawn(async () => { log.push("first"); await sleep(5000); log.push("never"); });
+  const early = tasks.spawn(async () => { log.push("never starts"); });
+  early.cancel();
+  await sleep(2);
+  first.cancel();
+  for (let i: u32 = 0; i < 3; i++) { tasks.spawn(async () => { log.push("x"); await sleep(5000); log.push("never"); }); }
+  await sleep(2);
+  tasks.cancel();
+  await sleep(1);
+  const last = tasks.spawn(async () => { await sleep(1); return "last"; });
+  log.push(await last.join());
+  const s = tasks.stats();
+  print(`${log.join(" ")} ${s.running}`);
+});
+---
+first x x x last 0
+=== D0008 join of an async task that was cancelled
+import { sleep } from "std/time";
+async function f(): Promise<void> {
+  await scope(async (ref tasks) => { const t = tasks.spawn(async () => { await sleep(5000); }); await sleep(1); t.cancel(); await t.§join(); });
+}
+***
+f();
+=== ok a defect in an async task that is contained ends only it
+import { sleep } from "std/time";
+function at(list: readonly u32[], i: usize): u32 { return list[i]; }
+***
+const n = scope({ containDefects: true }, async (ref tasks) => {
+  let sum: u32 = 0;
+  tasks.spawn(async () => { await sleep(1); sum += at([1, 2], 7); });
+  tasks.spawn(async () => { await sleep(3); sum += 5; });
+  await sleep(8);
+  return sum;
+});
+print(n);
+---
+5
+=== D0001 a defect in an async task
+import { sleep } from "std/time";
+async function f(list: u32[]): Promise<void> {
+  await scope(async (ref tasks) => { tasks.spawn(async () => { await sleep(1); print(list§[3]); }); await sleep(5000); });
+}
+***
+f([1]);
+=== D0011 a wait in a value of a type without Promise
+import { sleep } from "std/time";
+function rest(): void { §sleep(1); }
+function kept(): () => void uses time.sleep { const f: () => void uses time.sleep = rest; return f; }
+***
+const f = kept();
+f();
+scope(async (ref tasks) => { f(); });
+=== D0011 runProgram, which is not of std, in a value of a type without Promise
+function other(): void { try { const one = try alloc<u8>(1); try §runProgram(one); free(one); } catch (error) { switch (error.kind) { case "RunFailed": case "OutOfMemory": print("failed"); break; } } }
+function kept(): () => void uses process.run, io.out { const f: () => void uses process.run, io.out = other; return f; }
+***
+const f = kept();
+f();
+scope(async (ref tasks) => { tasks.spawn(async () => { f(); }); });
+=== D0011 an async function called by a value of a type without Promise, in a task
+import { sleep } from "std/time";
+async function rest(): Promise<u32> { return 1; }
+function kept(): () => u32 { const f: () => u32 = () => §rest(); return f; }
+***
+const f = kept();
+print(f());
+scope(async (ref tasks) => { tasks.spawn(async () => { print(f()); }); await sleep(5); });
+=== D0011 a wait in a value that goes to a type with Promise
+import { sleep } from "std/time";
+function kept(): () => Promise<void> uses time.sleep { const f: () => void uses time.sleep = () => { §sleep(1); }; return f; }
+***
+kept()();
+scope(async (ref tasks) => { await kept()(); });
+=== D0011 a scope of common tasks, without await
+import { sleep } from "std/time";
+function other(): () => void throws ThreadFailed uses thread.start { const f: () => void throws ThreadFailed uses thread.start = () => { try §scope((ref tasks) => { try tasks.spawn(() => {}); }); }; return f; }
+***
+const f = other();
+try f();
+try scope(async (ref tasks) => { try f(); });
+=== D0011 receive of a channel, without await
+function kept(c: Channel<u32>): () => u32 { const f: () => u32 = () => { try { return try c.§receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return 0; } } }; return f; }
+***
+const c = new Channel<u32>(2);
+try { try c.send(1); try c.send(2); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+const f = kept(c);
+print(f());
+scope(async (ref tasks) => { print(f()); });
+=== ok lock without await is not a defect, and waits for its turn
+import { sleep } from "std/time";
+function add(m: Mutex<u32[]>): () => void { return () => { m.lock((ref v) => { v[0] += 1; }); }; }
+***
+const m = new Mutex<u32[]>([0]);
+const f = add(m);
+try scope(async (ref tasks) => {
+  for (let k: u32 = 0; k < 2; k++) { try tasks.spawn(() => { for (let i: u32 = 0; i < 500; i++) { m.lock((ref v) => { v[0] += 1; }); } }); }
+  for (let k: u32 = 0; k < 3; k++) { tasks.spawn(async () => { for (let i: u32 = 0; i < 200; i++) { f(); await m.lock((ref v) => { v[0] += 1; }); } }); }
+});
+print(m.lock((ref v) => v[0]));
+---
+2200
+=== ok a common task that never runs, or is cancelled, beside async ones
+import { sleep } from "std/time";
+***
+for (let k: u32 = 0; k < 20; k++) {
+  const q = try alloc<u8>(8);
+  q[0] = 1;
+  try scope({ threads: 1 }, async (ref tasks) => {
+    tasks.spawn(async () => { await sleep(1); });
+    try tasks.spawn(() => { sleep(1); });
+    const t = try tasks.spawn(() => { q[0] = 2; sleep(5000); });
+    t.cancel();
+    await sleep(1);
+  });
+}
+print("end");
+---
+end
+=== ok what has an owner goes to an async task, and comes back
+import { sleep } from "std/time";
+***
+try scope(async (ref tasks) => {
+  const a = try alloc<u8>(3);
+  a[0] = 7;
+  const t = tasks.spawn(async () => { await sleep(1); a[1] = a[0] + 1; return a; });
+  const b = await t.join();
+  print(b[1]);
+  const c = try alloc<u8>(3);
+  const never = tasks.spawn(async () => { c[0] = 1; await sleep(5000); });
+  never.cancel();
+  const late = try alloc<u8>(3);
+  tasks.spawn(async () => { late[0] = 1; await sleep(1); return late; });
+});
+---
+8
+=== ok a scope inside an async task, of both kinds
+import { sleep } from "std/time";
+async function sum(from: u32, count: u32): Promise<u32> throws ThreadFailed uses thread.start, time.sleep {
+  return try await scope(async (ref tasks) => {
+    const all: Task<u32>[] = [];
+    for (let i: u32 = 0; i < count; i++) { const n = from + i; all.push(tasks.spawn(async () => { await sleep(1); return n; })); }
+    const other = try tasks.spawn(() => { sleep(1); return from * 100; });
+    let total: u32 = 0;
+    for (const t of all) { total += await t.join(); }
+    return total + await other.join();
+  });
+}
+***
+const n = try scope(async (ref tasks) => {
+  const a = tasks.spawn(async () => try await sum(1, 3));
+  const b = tasks.spawn(async () => try await sum(10, 3));
+  return await a.join() + await b.join();
+});
+print(n);
+---
+1139
+=== ok an async body that waits for the time before it has any async task
+import { sleep } from "std/time";
+***
+const n = scope(async (ref tasks) => {
+  await sleep(1);
+  const one = tasks.spawn(async () => { await sleep(1); return u32(2); });
+  await sleep(3);
+  return 1 + await one.join();
+});
+print(n);
+---
+3
+=== ok async tasks wait for channels that other threads and siblings fill
+import { sleep } from "std/time";
+***
+const c = new Channel<u32>(1);
+const done = new Channel<u32>(1);
+const n = try scope(async (ref tasks) => {
+  try tasks.spawn(() => { for (let i: u32 = 0; i < 200; i++) { try { try c.send(1); } catch (e) { switch (e.kind) { case "ChannelClosed": return; } } } });
+  tasks.spawn(async () => { for (let i: u32 = 0; i < 100; i++) { try { try await c.send(2); } catch (e) { switch (e.kind) { case "ChannelClosed": return; } } } });
+  let got: u32 = 0;
+  const reads = tasks.spawn(async () => { for (let i: u32 = 0; i < 150; i++) { try { got += try await c.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": return; } } } });
+  for (let i: u32 = 0; i < 150; i++) { try { const one = try await c.receive(); got += one; } catch (e) { switch (e.kind) { case "ChannelClosed": break; } } }
+  await reads.join();
+  try { try await done.receive({ timeout: 2 }); } catch (e) { switch (e.kind) { case "TimedOut": got += 1000; break; case "ChannelClosed": break; } }
+  return got;
+});
+print(n > 1000);
+---
+true
+=== ok an await that always finds something ready lets the others go on
+import { sleep } from "std/time";
+***
+const c = new Channel<u32>(4);
+scope(async (ref tasks) => {
+  let turns: u32 = 0;
+  let isOver = false;
+  tasks.spawn(async () => { while (!isOver) { try { try await c.send(1); const x = try await c.receive(); turns += x; } catch (e) { switch (e.kind) { case "ChannelClosed": break; } } } });
+  await sleep(5);
+  isOver = true;
+  print(turns > 10);
+});
+---
+true
+=== ok the stack of an async task ends with a defect, which can be contained
+import { sleep } from "std/time";
+function deep(n: u32): u32 { return n === 0 ? 0 : 1 + deep(n - 1) + deep(0); }
+***
+scope({ containDefects: true }, async (ref tasks) => {
+  for (let i: u32 = 0; i < 3; i++) { tasks.spawn(async () => { await sleep(1); print(deep(100_000_000)); }); }
+  const t = tasks.spawn(async () => { await sleep(2); return deep(1000); });
+  print(await t.join());
+});
+---
+1000
+=== ok the name of an async function where the type has more parameters
+import { sleep } from "std/time";
+async function half(n: u32): Promise<u32> uses time.sleep { await sleep(1); return n / 2; }
+async function one(): Promise<u32> { return 1; }
+async function both(f: (n: u32, m: u32) => Promise<u32>  uses time.sleep): Promise<u32> uses time.sleep { return await f(8, 2); }
+***
+scope(async (ref tasks) => {
+  const held: (n: u32, m: u32) => Promise<u32> uses time.sleep = half;
+  print(await held(4, 1) + await both(half) + await both(one));
+});
+---
+7
+=== ok a repair with await, and one without, of two locks, among tasks and with other threads
+import { sleep } from "std/time";
+function fixes(m: Mutex<u32[]>): () => void { return () => { m.repair((ref all) => { all[0] = all[0] + 1; }); }; }
+***
+  const m = new Mutex<u32[]>([0]);
+  const other = new Mutex<u32[]>([0]);
+  const same = fixes(other);
+    try scope(async (ref tasks) => {
+      for (let k: u32 = 0; k < 2; k++) {
+        try tasks.spawn(() => { for (let i: u32 = 0; i < 4000; i++) { m.lock((ref all) => { for (let j: u32 = 0; j < 50; j++) { all[0] = all[0] + 1; } }); } });
+        tasks.spawn(async () => { for (let i: u32 = 0; i < 500; i++) { await m.repair((ref all) => { all[0] = all[0] + 1; }); if (i % 50 === 0) { await sleep(0); } } });
+        tasks.spawn(async () => { for (let i: u32 = 0; i < 500; i++) { same(); await other.repair((ref all) => { all[0] = all[0] + 1; }); await sleep(0); } });
+      }
+    });
+print(m.lock((ref all) => copy all)[0] + other.lock((ref all) => copy all)[0]);
+---
+403000
+=== ok the stack of an async task ends, and the next tasks have stacks where that one was
+import { sleep } from "std/time";
+function deep(n: u32): u32 { return n === 0 ? 0 : 1 + deep(n - 1) + deep(0); }
+***
+const done = new Atomic<u32>(0);
+for (let round: u32 = 0; round < 3; round++) {
+  scope({ containDefects: true }, async (ref tasks) => {
+    for (let i: u32 = 0; i < 6; i++) {
+      tasks.spawn(async () => { await sleep(0); print(deep(100_000_000)); });
+      while (tasks.stats().finished <= i * 2) { await sleep(0); }
+      const good = tasks.spawn(async () => { await sleep(0); return deep(2000); });
+      const n = await good.join();
+      done.update((all) => all + n);
+      while (tasks.stats().finished <= i * 2 + 1) { await sleep(0); }
+    }
+  });
+}
+print(done.read());
+---
+36000
+=== ok the stack of one async task ends several times, and something contains each one
+import { simulate, textResponse } from "std/http";
+import { sleep } from "std/time";
+function deep(n: u32): u32 { return n === 0 ? 0 : 1 + deep(n - 1) + deep(0); }
+***
+scope(async (ref tasks) => {
+  for (let k: u32 = 0; k < 2; k++) {
+    tasks.spawn(async () => {
+      for (let i: u32 = 0; i < 4; i++) {
+        const said = await simulate("GET / HTTP/1.1\r\nHost: a\r\n\r\n", { containDefects: true }, (request) => textResponse(200, `${deep(100_000_000)}`));
+        print(said.slice(9, 12));
+        await sleep(0);
+      }
+    });
+  }
+});
+---
+500
+500
+500
+500
+500
+500
+500
+500

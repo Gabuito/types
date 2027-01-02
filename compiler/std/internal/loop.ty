@@ -1,0 +1,558 @@
+// The `async` tasks of a thread. Each has a stack of its own, in runtime/async.inc, and the body of their scope is one of them
+// too, in the stack of the thread. One runs until it waits, and then it gives its turn to the next one that can go on. If
+// none can, the one that runs waits for all of them: for a number to change, for the time, or for a socket.
+//
+// What waits for a number is in the lot, which is of the whole process, because another thread can change it. There each
+// fiber is in the list of one place, by the address of the number, and its state goes from PARKED to AWAKE once: who
+// does that puts it in a queue of its thread. Nothing here asks for memory but openLoop, openFiber and the start of park.
+import { IDLE, NOTHING } from "std/internal/bytes";
+import { ENDED, put, recover, word } from "std/internal/contains";
+import { closeGate, forgetGate, openGate, readyGate, readyRoom, restGate, ringGate, watchGate } from "std/internal/gate";
+import { eventHere, seenHere, steadyHere } from "std/internal/stop";
+import { waitWhile, wake } from "std/internal/thread";
+
+const FIBER: u64 = 112; // after #here: what runs there, or 0
+
+// Of a fiber: see F_... in runtime/layout.inc
+const F_STATE: u64 = 8; // the state of a thread that it has,
+const HERE: u64 = 384; // and the distance from there back to what #here gives
+const F_LOOP: u64 = 64;
+const F_TURNS: u64 = 72; // how many times more it can go on without giving its turn. The runtime counts them in #waits
+const F_QUEUE: u64 = 96; // the next one that can go on
+const F_PARKED: u64 = 104; // one of the three below
+const F_AT: u64 = 112; // the address of the number, while it is in the lot, or 0
+const F_BEFORE: u64 = 120; // in the list of its place there
+const F_AFTER: u64 = 128;
+const F_TIME: u64 = 136; // when it goes on in any case
+const F_PLACE: u64 = 144; // where it is in the times, and 1 more, or 0
+const FIBER_SIZE: u64 = 176;
+
+const RUNS: u64 = 0;
+const PARKED: u64 = 1;
+const AWAKE: u64 = 2;
+
+// Of a loop. The first two are of the runtime.
+const L_PASS: u64 = 0;
+const L_INPUT: u64 = 8;
+const L_PARK: u64 = 16; // park, for those who do not know of this module
+const L_FIRST: u64 = 24; // those that can go on
+const L_LAST: u64 = 32;
+const L_REMOTE: u64 = 40; // and those that other threads awoke, the last one first
+const L_ASLEEP: u64 = 48; // how the thread waits, for who awakes one
+const L_TIMES: u64 = 64; // the memory with those that wait for a time, the first one to go on first
+const L_TIMED: u64 = 72; // how many
+const L_ROOM: u64 = 80; // how many fit
+const L_FIBERS: u64 = 88; // and how many there are
+const L_GATE: u64 = 96; // for sockets, or 0
+const L_WATCHED: u64 = 104; // how many wait for one
+const L_DEAD: u64 = 112; // one that ended, and who runs next gives its stack back
+const L_LOOKS: u64 = 120; // turns until the time and the sockets are looked at, also if others can go on
+const L_BODY: u64 = 128; // the fiber of the thread
+const LOOP_SIZE: u64 = 304; // with that one
+
+const TURNS: u64 = 16;
+const LOOKS: u64 = 32;
+const FIRST_ROOM: u64 = 16;
+const AT_NUMBER: u64 = 1; // in L_ASLEEP
+const AT_GATE: u64 = 2;
+
+// The lot: how many are there, and what awakes them. Then, for each place, its lock and the two ends of its list.
+const LOT_COUNT: u64 = 0;
+const LOT_ROUSE: u64 = 8;
+const LOT_PLACES: u64 = 16;
+const PLACES: u64 = 64;
+const PLACE_SIZE: u64 = 24;
+
+const FREE: u64 = 0; // of a lock
+const TAKEN: u64 = 1;
+const WANTED: u64 = 2;
+
+// Only short things are done with one of these, and never another wait.
+function hold(address: u64): void {
+  if (#exchange(address, FREE, TAKEN)) {
+    return;
+  }
+  while (#swap(address, WANTED) !== FREE) {
+    waitWhile(address, WANTED, NOTHING);
+  }
+}
+
+function letGo(address: u64): void {
+  if (#swap(address, FREE) === WANTED) {
+    wake(address, false);
+  }
+}
+
+function here(): u64 {
+  return word(#here() + FIBER);
+}
+
+// ---------------------------------------------------------------- start and end
+
+function openLot(): void {
+  if (word(#lot()) !== 0) {
+    return;
+  }
+  const size = LOT_PLACES + PLACES * PLACE_SIZE;
+  const lot = #take(size);
+  const all: (address: u64, all: boolean) => void = rouseParked;
+  put(lot + LOT_ROUSE, #place(all));
+  if (!#exchange(#lot(), u64(0), lot)) {
+    #give(lot, size);
+  }
+}
+
+// From here on, this thread can have `async` tasks. False if it already could.
+export function openLoop(): boolean {
+  if (here() !== 0) {
+    return false;
+  }
+  openLot();
+  const loop = #take(LOOP_SIZE + FIRST_ROOM * 8); // with the first times, because this can end here
+  const passes: () => void = pass;
+  const parks: (address: u64, value: u64, time: u64, socket: u64, what: u64) => void = park;
+  const inputs: (isReady: u64) => void = restInput;
+  put(loop + L_PASS, #place(passes));
+  put(loop + L_INPUT, #place(inputs));
+  put(loop + L_PARK, #place(parks));
+  put(loop + L_LOOKS, LOOKS);
+  put(loop + L_TIMES, loop + LOOP_SIZE); // the body can wait before there is any task
+  put(loop + L_ROOM, FIRST_ROOM);
+  const body = loop + L_BODY;
+  put(body + F_LOOP, loop);
+  put(body + F_TURNS, TURNS);
+  #fiberRoot(body);
+  return true;
+}
+
+// The opposite, once all of them ended.
+export function closeLoop(): void {
+  const loop = word(here() + F_LOOP);
+  #fiberClose(loop + L_BODY);
+  if (word(loop + L_GATE) !== 0) {
+    closeGate(word(loop + L_GATE));
+  }
+  giveTimes(loop);
+  #give(loop, LOOP_SIZE + FIRST_ROOM * 8);
+}
+
+function giveTimes(loop: u64): void {
+  if (word(loop + L_TIMES) !== loop + LOOP_SIZE) {
+    #give(word(loop + L_TIMES), word(loop + L_ROOM) * 8);
+  }
+}
+
+// A fiber that calls run, which ends with leaveFiber, once startFiber puts it with the others. Lack of memory if the system
+// does not give a stack.
+export function openFiber<F extends Effect>(run: (fiber: u64) => void uses F, stack: u64): u64 {
+  const loop = word(here() + F_LOOP);
+  const fibers = word(loop + L_FIBERS) + 1;
+  const room = word(loop + L_ROOM);
+  if (fibers >= room) { // all of them fit in the times, for nothing to be missing while one waits
+    const more = room * 2;
+    const times = #take(more * 8);
+    for (let i: u64 = 0; i < word(loop + L_TIMED); i++) {
+      put(times + i * 8, word(word(loop + L_TIMES) + i * 8));
+    }
+    giveTimes(loop);
+    put(loop + L_TIMES, times);
+    put(loop + L_ROOM, more);
+  }
+  const fiber = #fiberOpen(run, stack);
+  if (fiber === 0) {
+    #exhausted();
+  }
+  put(loop + L_FIBERS, fibers);
+  put(fiber + F_LOOP, loop);
+  put(fiber + F_TURNS, TURNS);
+  return fiber;
+}
+
+// What others use to stop it: see #here
+export function hereOf(fiber: u64): u64 {
+  return word(fiber + F_STATE) - HERE;
+}
+
+export function startFiber(fiber: u64): void {
+  enqueue(word(fiber + F_LOOP), fiber);
+}
+
+// The first thing that a fiber does
+export function arrive(): void {
+  sweep(word(here() + F_LOOP));
+}
+
+// The last one. It never returns.
+export function leaveFiber(): void {
+  const fiber = here();
+  const loop = word(fiber + F_LOOP);
+  put(loop + L_FIBERS, word(loop + L_FIBERS) - 1);
+  const next = choose(loop);
+  put(loop + L_DEAD, fiber);
+  #fiberTurn(next);
+}
+
+// Gives back the stack of the one that ended just before.
+function sweep(loop: u64): void {
+  const dead = word(loop + L_DEAD);
+  if (dead !== 0) {
+    put(loop + L_DEAD, 0);
+    #fiberClose(dead);
+  }
+}
+
+// ---------------------------------------------------------------- whose turn it is
+
+function enqueue(loop: u64, fiber: u64): void {
+  put(fiber + F_QUEUE, 0);
+  const last = word(loop + L_LAST);
+  put(last === 0 ? loop + L_FIRST : last + F_QUEUE, fiber);
+  put(loop + L_LAST, fiber);
+}
+
+// Those that other threads awoke go to the end of the queue, in the order that they came.
+function gather(loop: u64): void {
+  if (word(loop + L_REMOTE) === 0) {
+    return;
+  }
+  let fiber = #swap(loop + L_REMOTE, u64(0));
+  let first: u64 = 0;
+  while (fiber !== 0) {
+    const next = word(fiber + F_QUEUE);
+    put(fiber + F_QUEUE, first);
+    first = fiber;
+    fiber = next;
+  }
+  while (first !== 0) {
+    const next = word(first + F_QUEUE);
+    enqueue(loop, first);
+    first = next;
+  }
+}
+
+// Each call of #waits that finds something ready comes here after some of them.
+function pass(): void {
+  const fiber = here();
+  const loop = word(fiber + F_LOOP);
+  put(fiber + F_TURNS, TURNS);
+  look(loop);
+  if (word(loop + L_FIRST) !== 0) {
+    enqueue(loop, fiber);
+    turnTo(loop, fiber, choose(loop));
+  }
+}
+
+function turnTo(loop: u64, fiber: u64, next: u64): void {
+  if (next !== fiber) {
+    #fiberTurn(next);
+    sweep(loop);
+  }
+}
+
+// What came meanwhile from outside, without waiting for more
+function look(loop: u64): void {
+  gather(loop);
+  put(loop + L_LOOKS, LOOKS);
+  if (word(loop + L_TIMED) !== 0) {
+    awakeTimed(loop, steadyHere());
+  }
+  if (word(loop + L_WATCHED) !== 0) {
+    awakeWatched(loop, 0);
+  }
+}
+
+// Takes the next one that can go on out of the queue, and waits for one if there is none.
+function choose(loop: u64): u64 {
+  let isLoose: boolean = false;
+  let start: u64 = 0;
+  while (true) {
+    const looks = word(loop + L_LOOKS);
+    if (word(loop + L_FIRST) === 0 || looks === 0) {
+      look(loop);
+    } else {
+      put(loop + L_LOOKS, looks - 1);
+      gather(loop);
+    }
+    const fiber = word(loop + L_FIRST);
+    if (fiber !== 0) {
+      put(loop + L_FIRST, word(fiber + F_QUEUE));
+      if (word(fiber + F_QUEUE) === 0) {
+        put(loop + L_LAST, 0);
+      }
+      return fiber;
+    }
+    const now = steadyHere();
+    if (start === 0) {
+      start = now;
+      isLoose = #isLoose();
+    }
+    if (isLoose && now - start >= IDLE * 1_000_000) { // all of them wait for long, so it is time to collect
+      isLoose = false;
+      if (#tryRun(settle) === ENDED) { // no memory for that, which nobody asked for
+        recover();
+      }
+      continue;
+    }
+    let time = word(loop + L_TIMED) === 0 ? NOTHING : until(now, word(word(word(loop + L_TIMES)) + F_TIME));
+    if (isLoose) {
+      time = Math.min(time, start + IDLE * 1_000_000 - now);
+    }
+    waitAll(loop, time);
+  }
+}
+
+function settle(): void {
+  #settle();
+}
+
+function until(now: u64, time: u64): u64 {
+  return time <= now ? 0 : time - now;
+}
+
+// The whole thread waits, for up to so many nanoseconds.
+function waitAll(loop: u64, time: u64): void {
+  const isWatching = word(loop + L_WATCHED) !== 0;
+  const how = isWatching ? AT_GATE : AT_NUMBER;
+  #swap(loop + L_ASLEEP, how); // before looking, and who awakes one does the opposite
+  if (word(loop + L_REMOTE) === 0) {
+    if (isWatching) {
+      awakeWatched(loop, time);
+    } else {
+      waitWhile(loop + L_ASLEEP, how, time);
+    }
+  }
+  #swap(loop + L_ASLEEP, u64(0));
+}
+
+// ---------------------------------------------------------------- waits
+
+// What runs here waits until the number of 32 bits at the address is not this one, if there is an address, until so many
+// nanoseconds passed, or until the socket, if it is not NOTHING, can be read or written. It can also be sooner. The others
+// go on.
+function park(address: u64, value: u64, time: u64, socket: u64, what: u64): void {
+  const fiber = here();
+  const loop = word(fiber + F_LOOP);
+  const lot = word(#lot());
+  if (socket !== NOTHING) { // first, as it asks for memory
+    if (word(loop + L_GATE) === 0) {
+      put(loop + L_GATE, openGate());
+    }
+    if (word(loop + L_GATE) !== 0) {
+      readyRoom(word(loop + L_GATE));
+    }
+  }
+  put(fiber + F_PARKED, PARKED);
+  if (address !== 0 && !enter(lot, fiber, address, value)) {
+    put(fiber + F_PARKED, RUNS);
+    return;
+  }
+  const isWatched = socket !== NOTHING && word(loop + L_GATE) !== 0 && watchGate(word(loop + L_GATE), socket, what, fiber);
+  let most = time;
+  if (isWatched) {
+    put(loop + L_WATCHED, word(loop + L_WATCHED) + 1);
+  } else if (socket !== NOTHING) { // the system has no room for it: who called looks again
+    most = Math.min(time, AGAIN);
+  }
+  if (most !== NOTHING) {
+    addTime(loop, fiber, steadyHere() + most);
+  }
+  turnTo(loop, fiber, choose(loop));
+  put(fiber + F_PARKED, RUNS);
+  put(fiber + F_TURNS, TURNS);
+  if (isWatched) {
+    put(loop + L_WATCHED, word(loop + L_WATCHED) - 1);
+    forgetGate(word(loop + L_GATE), socket, fiber);
+  }
+  if (word(fiber + F_PLACE) !== 0) {
+    dropTime(loop, word(fiber + F_PLACE) - 1);
+  }
+  if (address !== 0) {
+    leave(lot, fiber, address);
+  }
+}
+
+const AGAIN: u64 = 1_000_000;
+
+// What runs here waits for the input, which is 1, or for a short time. It can be cancelled in the first one: see input_begin.
+function restInput(what: u64): void {
+  if (what === 0) {
+    park(0, 0, AGAIN * 5, NOTHING, 0);
+    return;
+  }
+  const event = eventHere();
+  const seen = seenHere();
+  if (!#publish(event)) {
+    park(event, seen, NOTHING, 0, 1);
+  }
+  #publish(0);
+}
+
+function placeIn(lot: u64, address: u64): u64 {
+  return lot + LOT_PLACES + (address >> 3 ^ address >> 9 ^ address >> 15) % PLACES * PLACE_SIZE;
+}
+
+// False if the number is already another one.
+function enter(lot: u64, fiber: u64, address: u64, value: u64): boolean {
+  const place = placeIn(lot, address);
+  #count(lot + LOT_COUNT, 1); // before looking at the number, and who changes it looks at this after
+  hold(place);
+  const isSame = (#count(address, 0) & 0xffffffff) === (value & 0xffffffff);
+  if (isSame) {
+    const last = word(place + 16);
+    put(fiber + F_AT, address);
+    put(fiber + F_BEFORE, last);
+    put(fiber + F_AFTER, 0);
+    put(last === 0 ? place + 8 : last + F_AFTER, fiber);
+    put(place + 16, fiber);
+  }
+  letGo(place);
+  if (!isSame) {
+    #count(lot + LOT_COUNT, MINUS_ONE);
+  }
+  return isSame;
+}
+
+const MINUS_ONE: u64 = 0xffffffffffffffff;
+
+function leave(lot: u64, fiber: u64, address: u64): void {
+  const place = placeIn(lot, address);
+  hold(place);
+  if (word(fiber + F_AT) !== 0) {
+    unlink(place, fiber);
+  }
+  letGo(place);
+  #count(lot + LOT_COUNT, MINUS_ONE);
+}
+
+// Who calls has the lock of the place.
+function unlink(place: u64, fiber: u64): void {
+  const before = word(fiber + F_BEFORE);
+  const after = word(fiber + F_AFTER);
+  put(before === 0 ? place + 8 : before + F_AFTER, after);
+  put(after === 0 ? place + 16 : after + F_BEFORE, before);
+  put(fiber + F_AT, 0);
+}
+
+// Those that wait for the number at this address, of any thread, look at it again: the first one, or all. While a fiber is in
+// the list it does not go on without this lock, so its memory is there, and so is its loop.
+function rouseParked(address: u64, all: boolean): void {
+  const mine = here();
+  const loopHere = mine === 0 ? 0 : word(mine + F_LOOP);
+  const place = placeIn(word(#lot()), address);
+  hold(place);
+  let fiber = word(place + 8);
+  while (fiber !== 0) {
+    const after = word(fiber + F_AFTER);
+    if (word(fiber + F_AT) === address) {
+      const loop = word(fiber + F_LOOP);
+      unlink(place, fiber);
+      if (#exchange(fiber + F_PARKED, PARKED, AWAKE)) {
+        if (loop === loopHere) {
+          enqueue(loop, fiber);
+        } else {
+          send(loop, fiber);
+        }
+        if (!all) {
+          break;
+        }
+      }
+    }
+    fiber = after;
+  }
+  letGo(place);
+}
+
+// To the queue of its own thread, once.
+function awake(loop: u64, fiber: u64): void {
+  if (#exchange(fiber + F_PARKED, PARKED, AWAKE)) {
+    enqueue(loop, fiber);
+  }
+}
+
+// To that of another
+function send(loop: u64, fiber: u64): void {
+  while (true) {
+    const last = #count(loop + L_REMOTE, 0);
+    put(fiber + F_QUEUE, last);
+    if (#exchange(loop + L_REMOTE, last, fiber)) {
+      break;
+    }
+  }
+  const how = #swap(loop + L_ASLEEP, u64(0));
+  if (how === AT_NUMBER) {
+    wake(loop + L_ASLEEP, true);
+  } else if (how === AT_GATE) {
+    ringGate(word(loop + L_GATE));
+  }
+}
+
+function awakeWatched(loop: u64, time: u64): void {
+  const gate = word(loop + L_GATE);
+  const count = restGate(gate, time);
+  for (let i: u64 = 0; i < count; i++) {
+    const fiber = readyGate(gate, i);
+    if (fiber !== 0) {
+      awake(loop, fiber);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- times
+// A heap: each one goes on no later than the two at twice its place. F_PLACE says where each fiber is.
+
+function setTime(times: u64, place: u64, fiber: u64): void {
+  put(times + place * 8, fiber);
+  put(fiber + F_PLACE, place + 1);
+}
+
+function addTime(loop: u64, fiber: u64, time: u64): void {
+  const count = word(loop + L_TIMED);
+  put(loop + L_TIMED, count + 1);
+  put(fiber + F_TIME, time);
+  raiseTime(word(loop + L_TIMES), count, fiber);
+}
+
+function raiseTime(times: u64, from: u64, fiber: u64): void {
+  let place = from;
+  while (place !== 0) {
+    const above = word(times + (place - 1) / 2 * 8);
+    if (word(above + F_TIME) <= word(fiber + F_TIME)) {
+      break;
+    }
+    setTime(times, place, above);
+    place = (place - 1) / 2;
+  }
+  setTime(times, place, fiber);
+}
+
+function dropTime(loop: u64, from: u64): void {
+  const times = word(loop + L_TIMES);
+  const count = word(loop + L_TIMED) - 1;
+  put(loop + L_TIMED, count);
+  put(word(times + from * 8) + F_PLACE, 0);
+  if (from === count) {
+    return;
+  }
+  const fiber = word(times + count * 8);
+  let place = from;
+  while (place * 2 + 1 < count) { // down, and then up if it was of another part
+    let below = place * 2 + 1;
+    if (below + 1 < count && word(word(times + below * 8 + 8) + F_TIME) < word(word(times + below * 8) + F_TIME)) {
+      below++;
+    }
+    setTime(times, place, word(times + below * 8));
+    place = below;
+  }
+  raiseTime(times, place, fiber);
+}
+
+function awakeTimed(loop: u64, now: u64): void {
+  while (word(loop + L_TIMED) !== 0) {
+    const fiber = word(word(loop + L_TIMES));
+    if (word(fiber + F_TIME) > now) {
+      break;
+    }
+    dropTime(loop, 0);
+    awake(loop, fiber);
+  }
+}

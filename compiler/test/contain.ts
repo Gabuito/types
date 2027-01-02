@@ -116,8 +116,8 @@ for (const { file, debug } of build("together")) jobs.push(["together", async ()
 // What a task or the body of a scope takes, in taken.ty: the heap of main ends at each step before they start, or after it.
 for (const { file, debug } of build("taken")) if (debug) jobs.push(["taken", async () => {
   const ended = await start([file, `${HEAP}`], false, undefined, { TYPES_HEAP_LIMIT: `${HEAP}` }).ended;
-  const kinds = [...ended.out.matchAll(/^\d \d+ (\d+) (\d+)$/gm)].map(([, stopped, lost]) => [Number(stopped) > 50, lost]);
-  expect("taken", [ended.exit, kinds, clean(debug, ended.err)], [0, Array(8).fill([true, "0"]), true], ended.out + ended.err.slice(-500));
+  const kinds = [...ended.out.matchAll(/^\d+ \d+ (\d+) (\d+)$/gm)].map(([, stopped, lost]) => [Number(stopped) > 50, lost]);
+  expect("taken", [ended.exit, kinds, clean(debug, ended.err)], [0, Array(11).fill([true, "0"]), true], ended.out + ended.err.slice(-500));
 }]);
 
 // The steps around what a program writes, in scarce.ty: a result, an error, a region, a Mutex and a repair with no memory for it.
@@ -126,13 +126,13 @@ for (const { file, debug } of build("scarce")) {
   // When issue 190 closes, this has to be 0 as in the others.
   const isLeft = (kind: string, err: string) => Number(/ live=(\d+) /.exec(err)?.[1]) <= (kind === "queued-own" ? 10 : 0);
   const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
-  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0],
+  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["given-async", "true\nend\n", 0], ["parked", "4\nend\n", 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0],
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
   for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
     const ended = await start([file, kind], limited !== null).ended;
-    if (kind === "given") { // it says how the memory ended, and the defect is that of its result
+    if (kind.startsWith("given")) { // it says how the memory ended, and the defect is that of its result
       const left = /^(one|none) left\n/.exec(ended.out)?.[1];
-      console.log(`scarce given ${debug}: ${left} left`);
+      console.log(`scarce ${kind} ${debug}: ${left} left`);
       ended.out = left !== undefined && ended.err.includes("memory exhausted") ? ended.out.slice(left.length + 6) : `not tested: ${ended.out}`;
     }
     expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || !debug || isLeft(kind, ended.err)], [exit, out, true], ended.err);

@@ -5,10 +5,11 @@ import { Response, simulate, textResponse } from "std/http";
 import { memoryStats } from "std/memory";
 import { listen, NetFailed } from "std/net";
 import { Atomic, InvalidCores, scope, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
 
 const ROUNDS: usize = 300;
 
-function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed | InvalidCores | NetFailed uses thread.start, net.listen {
+function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed | InvalidCores | NetFailed uses thread.start, time.sleep, net.listen {
   const first = try alloc<u32>(5);
   const second = try alloc<u32>(7);
   switch (n) {
@@ -46,6 +47,24 @@ function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed |
       port.write(u32(listener.port()));
       try scope({ cores: [100_000] }, (ref _tasks) => { first[0] = u32(listener.port()) + second[1]; });
       return 2;
+    case 8: // `async` tasks, which are in the heap of who starts them, and one that waits meanwhile
+      return scope(async (ref tasks) => {
+        const other = tasks.spawn(async () => { await sleep(0); return u32(1); });
+        const t = tasks.spawn(async () => { await sleep(0); return first[0] + second[1]; });
+        return await t.join() + await other.join();
+      });
+    case 9: // what one returns
+      return scope(async (ref tasks) => {
+        const t = tasks.spawn(async () => { await sleep(0); first[0] = second[1]; return first; });
+        const back = await t.join();
+        return back[0] + 1;
+      });
+    case 10: // and nobody asks for it
+      return scope(async (ref tasks) => {
+        tasks.spawn(async () => { first[0] = 9; return first; });
+        tasks.spawn(async () => { await sleep(0); return second; });
+        return u32(1);
+      });
     default:
       return try scope((ref tasks) => {
         for (let i: u32 = 0; i < 20; i++) { // the places of those that went away are used again
@@ -59,10 +78,10 @@ function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed |
 }
 
 
-export function main(): void uses io.out, io.err, os.args, thread.start, memory.read, net.listen {
+export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep, memory.read, net.listen {
   const limit = parse<usize>(args()[0]) ?? 0;
   const port = new Atomic<u32>(0);
-  for (let kind: u32 = 0; kind < 8; kind++) {
+  for (let kind: u32 = 0; kind < 11; kind++) {
     let ended: u32 = 0;
     let good: u32 = 0;
     let lost: u64 = 0;

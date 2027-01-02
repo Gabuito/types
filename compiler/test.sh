@@ -75,6 +75,8 @@ start 5-tarefas threads.ts
 start 5-tarefas-coleta threads.ts --cases --collect
 start 5-esperas waiting.ts
 start 5-async async.ts --seed "$seed" --count 3000
+start 5-turnos turns.ts --seed "$seed" --count 20000
+start 5-turnos-coleta turns.ts --collect --seed "$((seed + 100))" --count 1000
 start 5-travas locks.ts --seed "$seed"
 start 5-conter contain.ts
 start 5-cancelar cancel.ts --seed "$seed"
@@ -167,6 +169,7 @@ start 8-std-wine std.ts --wine
 start 8-memoria-wine memory.ts --wine
 start 8-tarefas-wine threads.ts --cases --wine
 start 8-async-wine async.ts --seed "$((seed + 100))" --count 300 --wine
+start 8-turnos-wine turns.ts --seed "$((seed + 200))" --count 1500 --wine
 start 8-travas-wine locks.ts --real --seed "$seed" --wine
 start 8-cancelar-wine cancel.ts --wine --seed "$seed" --count 300
 start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 50 --wine

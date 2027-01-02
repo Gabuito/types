@@ -54,7 +54,7 @@ const isDetailed = process.env["DETAILS"] === "true";
 const hidden = "detalhes omitidos neste registro público";
 
 // The names of the cases that failed, which are already in the code of the test. What each one got is left out.
-const cases = (text: string) => text.split("\n").filter((line) => line.startsWith("FALHOU ")).slice(0, 10).map((line) => `${line.slice(7, 160)}; `).join("");
+const cases = (text: string) => text.split("\n").filter((line) => /^(FALHOU|FAILED) /.test(line)).slice(0, 10).map((line) => `${line.slice(7, 160)}; `).join("");
 
 function report(line: string): void {
   console.log(line);

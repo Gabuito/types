@@ -20,6 +20,7 @@ export const UNIT_AT: u64 = 0xc40; // D_UNIT and D_ACTIVE: see runtime/live.inc
 export const ACTIVE_AT: u64 = 0xc48;
 // In the state of a thread, before the address that Linux has in fs and that RT_THREAD gives on Windows.
 export const SITE_BEFORE: u64 = 32; // TH_SITE: where the program last called a function of std
+export const FIBER_BEFORE: u64 = 272; // TH_FIBER: the `async` task that runs, or 0
 export const THROWN_BEFORE: u64 = 24; // TH_THROWN: the fields of the error on its way to a catch
 
 // The constants of the runtime.
@@ -69,7 +70,8 @@ export const PART_TASK: u64 = 14;
 export const PART_STATS: u64 = 15;
 export const PART_LIVE: u64 = 16;
 export const PART_THREAD: u64 = 17;
-export const PARTS: u64 = 18;
+export const PART_ASYNC: u64 = 18;
+export const PARTS: u64 = 19;
 
 const ELF_HEADER: u64 = 0x1000;
 export const ELF_BASE: u64 = 0x401000; // address of the constants of the runtime

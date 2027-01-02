@@ -146,6 +146,10 @@ import {
   W_TIMEOUT,
   W_UPDATE,
   W_WRITE,
+  L_SCOPE_ASYNC,
+  L_SCOPE_ASYNC_NOTHING,
+  L_SPAWN_ASYNC,
+  L_SPAWN_ASYNC_NOTHING,
 } from "./defs.ty";
 import { checkGeneric, functionNamed, inInstance, keep, outerFunction } from "./generic.ty";
 import { countList, made, madeNumber, noteCall, noteNamed } from "./members.ty";
@@ -191,6 +195,7 @@ export const BORDER_SPAWN: u64 = 1; // another thread
 export const BORDER_REGION: u64 = 2; // the same thread, in another area
 export const BORDER_UPDATE: u64 = 3; // it can run more than once
 export const BORDER_SCOPE: u64 = 4; // the body of a scope, which is not one, but its tasks are of it
+export const BORDER_ASYNC: u64 = 6; // an `async` task, in the same thread
 export const BORDER_LOCK: u64 = 5; // what has a Mutex while it runs, in the area of that one
 
 const CROSSES: u64 = 0;
@@ -560,7 +565,7 @@ export function checkBorder(
       0,
     );
   }
-  if (border === BORDER_NONE) {
+  if (border === BORDER_NONE || (border === BORDER_ASYNC && !isLinear(type))) {
     return;
   }
   relate(ref m, symbol);
@@ -913,8 +918,24 @@ function borderOn(
       0,
     );
   }
+  if (given!.isAsync && border === BORDER_SPAWN) {
+    if (m.func !== null && !m.func!.isAsync) {
+      try rejectNode(
+        ref m,
+        302,
+        value,
+        "an `async` task runs in the thread of the `scope`, and has its turn when the body waits: write `async` before the body, and `await` in it, or give `spawn` a common function, for another thread",
+        0,
+        0,
+      );
+    }
+    given!.border = value.kind === E_LAMBDA ? BORDER_ASYNC : BORDER_NONE;
+    const entry: Border = { func: given!, at: value.at, border: BORDER_ASYNC, group: null, next: m.borders };
+    m.borders = entry;
+    return;
+  }
   if (given!.isAsync) {
-    try refuseAsync(ref m, value, border, what);
+    try refuseAsync(ref m, value, what);
   }
   if (
     value.kind === E_NAME
@@ -943,16 +964,13 @@ function borderOn(
 function refuseAsync(
   ref m: Compiler,
   value: Node,
-  border: u64,
   what: string,
 ): void throws Rejected {
   try rejectNode(
     ref m,
     302,
     value,
-    border === BORDER_SPAWN || border === BORDER_SCOPE
-      ? `this version does not have \`async\` tasks yet, so \`${what}\` only takes a common function, which can call an \`async\` one without \`await\``
-      : `\`${what}\` only takes a common function, which cannot wait`,
+    `\`${what}\` only takes a common function, which cannot wait`,
     0,
     0,
   );
@@ -1023,16 +1041,9 @@ export function checkThreadCall(
       : L_CHECK_NONE;
   }
   const value = body.first!;
-  const named = value.kind === E_NAME ? functionNamed(m, valueName(m, value)) : null;
-  if (named !== null && named.isAsync) {
-    try refuseAsync(ref m, value, BORDER_SCOPE, "scope");
-  }
   if (value.kind === E_LAMBDA) {
     const f = calleeOf(value)!;
     f.border = BORDER_SCOPE;
-    if (f.isAsync) {
-      try refuseAsync(ref m, value, BORDER_SCOPE, "scope");
-    }
     const tasks: u64 = ofThread(m, L_STATS).params!.type;
     if (f.params === null) {
       try addParameter(ref m, ref f, 0, tasks, true);
@@ -1041,13 +1052,17 @@ export function checkThreadCall(
     }
   }
   const result: u64 = try resultOf(ref m, ref value);
+  const isAsync: boolean = functionOf(m, value.type)!.isAsync;
   let given: Node | null = try link(ref m, n, options, body);
   const checker = try made(ref m, n, E_NAME, 0);
   checker.value = ofThread(m, check).name;
-  const last = try link(ref m, n, checker, try link(ref m, n, try takesOwn(ref m, n, value), null));
+  const alone = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN); // of a common body: the other functions say it
+  alone.value = 0;
+  const takes = try link(ref m, n, try takesOwn(ref m, n, value), isAsync || result === TY_VOID ? null : try link(ref m, n, alone, null));
+  const last = try link(ref m, n, checker, takes);
   if (result === TY_VOID) {
     body.next = last;
-    const type: u64 = try call(ref m, ref n, L_SCOPE_NOTHING, ref given, written, name, wanted);
+    const type: u64 = try call(ref m, ref n, isAsync ? L_SCOPE_ASYNC_NOTHING : L_SCOPE_NOTHING, ref given, written, name, wanted);
     return type;
   }
   const owned: u64 = ownedBy(value);
@@ -1055,7 +1070,7 @@ export function checkThreadCall(
   const found: u64 = try call(
     ref m,
     ref n,
-    word,
+    isAsync ? L_SCOPE_ASYNC : word,
     ref given,
     written,
     name,
@@ -1210,11 +1225,13 @@ function checkLock(
   object.first!.type = object.type;
   const repairs = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN);
   repairs.value = plain(m, name) === W_LOCK ? 0 : 1;
+  const hasTurn = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN);
+  hasTurn.value = n.awaits !== 0 ? 1 : 0;
   let all: Node | null = try link(
     ref m,
     n,
     object,
-    try link(ref m, n, value, try link(ref m, n, repairs, null)),
+    try link(ref m, n, value, try link(ref m, n, repairs, try link(ref m, n, hasTurn, null))),
   );
   const word: u64 = result === TY_VOID ? L_LOCK_NOTHING : L_LOCK;
   const found: u64 = try call(ref m, ref n, word, ref all, null, name, owned === 0 ? wanted : 0);
@@ -1413,7 +1430,7 @@ function released(ref m: Compiler, n: Node): Node throws Limit {
 // the task until there is a pack with it: see #spawn.
 export function giveAway(ref m: Compiler, ref n: Node): void throws Limit {
   try give(ref m, ref n);
-  if (m.func!.border !== BORDER_SPAWN) {
+  if (m.func!.border !== BORDER_SPAWN && m.func!.border !== BORDER_ASYNC) {
     const inside = blankNode();
     become(ref m, ref inside, ref n);
     const given = try released(ref m, inside);
@@ -1425,7 +1442,7 @@ export function giveAway(ref m: Compiler, ref n: Node): void throws Limit {
 export function returnsOwned(ref m: Compiler, value: Node, type: u64): boolean throws Rejected {
   const f = m.func!;
   if (
-    (f.border !== BORDER_SCOPE && f.border !== BORDER_SPAWN && f.border !== BORDER_LOCK)
+    (f.border !== BORDER_SCOPE && f.border !== BORDER_SPAWN && f.border !== BORDER_ASYNC && f.border !== BORDER_LOCK)
     || !isLinear(type)
     || (type & TY_MODE) !== TY_OWN
   ) {
@@ -1870,6 +1887,7 @@ export function checkThreadMethod(
       entry.func === given && (given.parent !== null || entry.place === f.at);
     entry.direct = entry.direct || (entry.holds && isGiven);
   }
+  const isAsync: boolean = given.isAsync;
   const owned: u64 = ownedBy(f);
   const last = result === TY_VOID ? null : try link(ref m, n, try dropper(ref m, n, owned), null);
   list!.next = last;
@@ -1877,7 +1895,7 @@ export function checkThreadMethod(
   const found: u64 = try call(
     ref m,
     ref n,
-    result === TY_VOID ? L_SPAWN_NOTHING : L_SPAWN,
+    result === TY_VOID ? (isAsync ? L_SPAWN_ASYNC_NOTHING : L_SPAWN_NOTHING) : isAsync ? L_SPAWN_ASYNC : L_SPAWN,
     ref all,
     null,
     name,
@@ -2061,6 +2079,9 @@ function checkThrown(ref m: Compiler, entry: Border): void throws Rejected {
       0,
       0,
     );
+  }
+  if (entry.border === BORDER_ASYNC) { // what it throws stays in the area
+    return;
   }
   for (const name of m.names) {
     const symbol = name.symbol;

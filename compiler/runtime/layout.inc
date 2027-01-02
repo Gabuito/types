@@ -21,7 +21,7 @@
 ; its heap, HP_... in heap.inc, from that address on. Linux: fs points there, unless it belongs to a C
 ; library, and then they are the thread variables of the executable, which end where fs points. The first
 ; word there is its own address.
-%define TH_SIZE      0x170
+%define TH_SIZE      0x180
 %define HP_SIZE      0x930
 %define HP_SHARES    216                ; in the heap: handles of what is shared, see thread.inc
 %define TH_HEAP      -8                 ; Linux: the address of the heap
@@ -46,7 +46,7 @@
 %define TH_OWNS      -240               ; what has an owner in the functions that #tryRun called, for #end to free:
 %define TH_OWNED     -248               ; how many there are, each with its address and the bytes of an element, or 0 for a
 %define TH_ROOM      -256               ; resource, and how many fit. One that is no longer there is 0
-%define TH_HERE      -368               ; for who stops the wait of this thread: see std/internal/stop.ty
+%define TH_HERE      -384               ; for who stops the wait of this thread: see std/internal/stop.ty
 %define TH_AT        (TH_HERE + 8)
 %define TH_CONTEXT   (TH_HERE + 24)     ; the task or body that runs here, or 0: its first word says if it was cancelled, and
                                         ; the second one is that of the body around it. The third is not 0 if a
@@ -58,14 +58,37 @@
 %define TH_TIME      (TH_HERE + 80)     ; two words, where the system writes the time: see steadyHere
 %define TH_OPEN      (TH_HERE + 96)     ; the last area that this thread opened and that nobody has yet, or 0: see HP_OUTER
 %define TH_PENDING   (TH_HERE + 104)    ; the pack that `share` is making a handle for, or 0
+%define TH_FIBER     (TH_HERE + 112)    ; the `async` task or body that runs here, F_... below, or 0. Each has a state, and the
+                                        ; heap of its thread
+%define TH_STAYS     (TH_HERE + 120)    ; not used
 
 ; --- what try_run has in the stack, at the address of TH_MARK ---
 %define MK_PREVIOUS  0                  ; the mark before this one, or 0
 %define MK_OWNED     8                  ; TH_OWNED then
 %define MK_HEAP      16
 %define MK_OPEN      24                 ; TH_OPEN then
-%define MK_SIZE      32                 ; and after it, the registers of who called,
+%define MK_FLOATS    32                 ; xmm6 to xmm15 of who called,
+%define MK_SIZE      192                ; and after it, its other registers,
 %define MK_RETURN    (MK_SIZE + 8*8)    ; and where to return to
+
+; --- an `async` task ---
+; At the end of its stack, after its state. The body of a `scope` that has them also has one, in other memory. What comes
+; after these fields is of std/internal/loop.ty, which has the same numbers.
+%define F_RSP        0                  ; where its stack is while another one runs,
+%define F_STATE      8
+%define F_END        16                 ; and where it ends, for the collector
+%define F_NEXT       24                 ; in the list of its heap
+%define F_PREVIOUS   32
+%define F_LIMIT      40                 ; its stack goes down to here, or 0 if the system says it
+%define F_BASE       48                 ; what the system gave for it,
+%define F_BYTES      56                 ; and its size, or 0
+%define F_LOOP       64
+%define F_TURNS      72                 ; waits that do not stop it, until the others have their turn
+%define F_LOW        80                 ; Windows: the last page of the stack that is in use
+%define F_TOP        88                 ; and where it starts
+%define F_SIZE       176
+%define L_PASS       0                  ; in the address at F_LOOP, a function that gives the others their turn
+%define L_INPUT      8                  ; and one that waits for the input
 
 ; --- data region ---
 %define OUTBUF_SIZE 0x10000
@@ -86,17 +109,17 @@
 ; The state of the first thread. A thread that the program opens gets its own from heap_new.
 field D_STATE,     0x000, TH_SIZE + HP_SIZE
 %define D_THREAD   (D_STATE + TH_SIZE)
-field D_LIVE,      0xaa0, 8            ; bytes of elements currently allocated
-field D_PEAK,      0xaa8, 8
-field D_COUNT,     0xab0, 8            ; calls to alloc
-field D_FAILAT,    0xab8, 8            ; allocation that must fail (0 = none)
-field D_HELD,      0xac0, 8            ; bytes that alloc and the heaps of all the threads have from the system
-field D_MOST,      0xac8, 8            ; and how many they can have, or 0 if nobody looked: see claim
-field D_REPAIRER,  0xad0, 8            ; the state of the thread that runs a `repair`, or 0: see claim
-field D_TLS,       0xad8, 8            ; Windows: place of TlsAlloc where each thread keeps the address
+field D_LIVE,      0xab0, 8            ; bytes of elements currently allocated
+field D_PEAK,      0xab8, 8
+field D_COUNT,     0xac0, 8            ; calls to alloc
+field D_FAILAT,    0xac8, 8            ; allocation that must fail (0 = none)
+field D_HELD,      0xad0, 8            ; bytes that alloc and the heaps of all the threads have from the system
+field D_MOST,      0xad8, 8            ; and how many they can have, or 0 if nobody looked: see claim
+field D_REPAIRER,  0xae0, 8            ; the state of the thread that runs a `repair`, or 0: see claim
+field D_TLS,       0xae8, 8            ; Windows: place of TlsAlloc where each thread keeps the address
                                        ; of its state. Linux: 1 = fs belongs to the C library
-field D_ARGS,      0xae0, 8            ; Linux: argc and argv; 0 = no arguments
-field D_OUTLEN,    0xae8, 8            ; bytes waiting in the output buffer
+field D_ARGS,      0xaf0, 8            ; Linux: argc and argv; 0 = no arguments
+field D_OUTLEN,    0xaf8, 8            ; bytes waiting in the output buffer
 field D_ENV,       0xb70, 8            ; Linux: environment
 field D_INBUF,     0xb78, 8            ; input read before it was asked for: a u8 array,
 field D_INPOS,     0xb80, 8            ; what was used of it,
@@ -120,6 +143,7 @@ field D_AREAS,     0xd00, 8            ; how many heaps there are, besides the f
 field D_CYCLE,     0xd08, 8            ; how many times a heap was made or collected, about: see HP_CYCLE
 field D_SERIAL,    0xd10, 8            ; how many packs have a number: see PK_SERIAL
 field D_CHUNKS,    0xd18, 8            ; what threads that ended left of their chunks: the address of the next one, and the end of this one
+field D_LOT,       0xd20, 8            ; where `async` tasks wait for a number to change, or 0 if there was none: see std/internal/loop.ty
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported
@@ -184,7 +208,8 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_STATS   15         ; for memoryStats
 %define PART_LIVE    16         ; for types run --watch; needs MEMORY
 %define PART_THREAD  17         ; threads, areas and what they share; needs TASK and COPY
-%define PARTS        18
+%define PART_ASYNC   18         ; several stacks in one thread; needs TASK
+%define PARTS        19
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0

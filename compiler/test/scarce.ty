@@ -132,14 +132,14 @@ function notes(): void uses io.out, io.err, memory.read {
 
 // Each value and its pack take two blocks of the same size. True if one of them was left at the end, and false if none was, as it
 // depends on the system.
-function fillPairs(held: Channel<own u8[]>): boolean throws ChannelClosed {
+async function fillPairs(held: Channel<own u8[]>): Promise<boolean> throws ChannelClosed {
   while (true) {
     let isOdd = false;
     try {
       const one = try alloc<u8>(100);
       isOdd = true;
       free(try alloc<u8>(100)); // for the pack of send
-      try held.send(one);
+      try await held.send(one);
     } catch (e) {
       switch (e.kind) {
         case "ChannelClosed": throw e;
@@ -151,24 +151,43 @@ function fillPairs(held: Channel<own u8[]>): boolean throws ChannelClosed {
 
 // What a task returns has an owner, and there is no room even for the small pack with its address: the last block of that size
 // is the value itself.
-function gives(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io.out, thread.start {
+function gives(isAsync: boolean): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io.out, thread.start {
   const held = new Channel<own u8[]>(2_000_000);
-  try scope({ containDefects: true }, (ref tasks) => {
-    try tasks.spawn(() => {
-      const large = try alloc<u8>(5000);
-      const few = new Channel<own u8[]>(1);
-      try few.send(try alloc<u8>(100));
-      takeAll(held);
-      if (try fillPairs(held)) { // one block is left
-        print("one left");
+  if (isAsync) {
+    try scope({ containDefects: true }, async (ref tasks) => {
+      tasks.spawn(async () => {
+        const large = try alloc<u8>(5000);
+        const few = new Channel<own u8[]>(1);
+        try await few.send(try alloc<u8>(100));
+        await takeAll(held);
+        if (try await fillPairs(held)) { // one block is left
+          print("one left");
+          return try alloc<u8>(100);
+        }
+        print("none left");
+        free(try await few.receive()); // two blocks, and the pack of this one takes one of them
+        try await held.send(large);
         return try alloc<u8>(100);
-      }
-      print("none left");
-      free(try few.receive()); // two blocks, and the pack of this one takes one of them
-      try held.send(large);
-      return try alloc<u8>(100);
+      });
     });
-  });
+  } else {
+    try scope({ containDefects: true }, (ref tasks) => {
+      try tasks.spawn(() => {
+        const large = try alloc<u8>(5000);
+        const few = new Channel<own u8[]>(1);
+        try few.send(try alloc<u8>(100));
+        takeAll(held);
+        if (try fillPairs(held)) { // one block is left
+          print("one left");
+          return try alloc<u8>(100);
+        }
+        print("none left");
+        free(try few.receive()); // two blocks, and the pack of this one takes one of them
+        try held.send(large);
+        return try alloc<u8>(100);
+      });
+    });
+  }
   held.close();
   let count: u64 = 0;
   try {
@@ -183,6 +202,70 @@ function gives(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io
     }
   }
   print(count > 10);
+}
+
+interface Link {
+  next: Link | null;
+  bytes: u8[]; // as small as what a wait could ask for
+}
+
+// A task asks for a little more and waits, until there is none, which a wait does not ask for. It ends, and the others go on.
+// The first round finds how much there is, for the others to wait only in the end of it. Until it ends, only it asks for memory.
+function parked(): void throws ThreadFailed | ChannelClosed uses io.out, thread.start, time.sleep {
+  let most: u32 = 0;
+  let waits: u32 = 0;
+  for (let round: u32 = 0; round < 40 && waits < 4; round++) {
+    const few = most > 200 ? most - 200 : 0;
+    const waited = new Atomic<u32>(0);
+    const count = new Atomic<u32>(0);
+    const isOver = new Atomic<boolean>(false);
+    try scope(async (ref tasks) => {
+      const go = new Channel<u32>(1);
+      for (let i: u32 = 0; i < 4; i++) {
+        tasks.spawn(async () => {
+          waited.update((n) => n + 1);
+          const n = try await go.receive();
+          await sleep(1);
+          waited.update((all) => all + n);
+        });
+      }
+      tasks.spawn(async () => {
+        try await scope({ containDefects: true }, async (ref inside) => {
+          inside.spawn(async () => { try await greedy(few, count); });
+        });
+        isOver.write(true);
+      });
+      while (!isOver.read()) {
+        await sleep(1);
+      }
+      for (let i: u32 = 0; i < 4; i++) {
+        try await go.send(25);
+      }
+    });
+    if (few > 0 && count.read() > few) {
+      waits++;
+    } else if (count.read() > 0) {
+      most = count.read();
+    }
+    if (waited.read() !== 104) {
+      print(`${waited.read()} waited`);
+    }
+  }
+  print(waits);
+}
+
+async function greedy(few: u32, count: Atomic<u32>): Promise<void> throws ChannelClosed uses time.sleep {
+  const held = new Channel<own u8[]>(2_000_000);
+  await takeAll(held);
+  const _isOdd = try await fillPairs(held);
+  let all: Link = { next: null, bytes: [] };
+  while (all.bytes.length < 17) {
+    all = { next: all, bytes: new Array<u8>(16).fill(0) };
+    count.update((n) => n + 1);
+    if (few > 0 && count.read() > few) {
+      await sleep(1);
+    }
+  }
 }
 
 // Each time, the area has no room for what it copies. Nothing of it stays
@@ -206,12 +289,12 @@ function areas(kind: u32): void throws ThreadFailed uses io.out, thread.start {
   print(size);
 }
 
-function takeAll(held: Channel<own u8[]>): void {
+async function takeAll(held: Channel<own u8[]>): Promise<void> {
   let size: usize = 1_000_000;
   while (size > 1000) {
     try {
       const one = try alloc<u8>(size);
-      try held.send(one);
+      try await held.send(one);
     } catch (e) {
       switch (e.kind) {
         case "OutOfMemory":
@@ -292,7 +375,9 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
       case "error": try results(true); break;
       case "queued": try queued(false); break;
       case "queued-own": try queued(true); break;
-      case "given": try gives(); break;
+      case "given": try gives(false); break;
+      case "given-async": try gives(true); break;
+      case "parked": try parked(); break;
       case "noted": notes(); break;
       case "region": try areas(0); break;
       case "mutex": try areas(1); break;

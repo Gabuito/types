@@ -1,8 +1,9 @@
 // The security tests of the HTTP milestone (docs/marco-http.md) that need a whole server:
 // slow connections, full memory, limits, files, smuggling behind proxies and endurance. The
 // cases of the RFCs are in compiler/test/http.ts, and the comparison with other readers, in differ.rs.
-// Usage: node http/safety.ts [--only GROUP,GROUP] [--seconds N] [--server FILE]
+// Usage: node http/safety.ts [--only GROUP,GROUP] [--seconds N] [--server FILE] [--async]
 // N is the length of the "duração" group, 3600 if omitted. Needs cargo, nginx and haproxy. Linux only.
+// With --async, the answers of the server are `async`, and the others go on in the middle of each one.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -37,7 +38,17 @@ function must(command: string, args: string[], cwd = root) {
 must("cargo", ["build", "--release", "--quiet", "--bin", "clients"], join(here, "tools"));
 const tools = join(here, "tools/target/release");
 const program = option("--server") ?? join(folder, "servidor");
-if (option("--server") === undefined) must(join(root, "build/linux-x64/types"), ["build", join(here, "servers/types/main.ty"), "-o", program]);
+if (option("--server") === undefined) {
+  const source = join(folder, "main.ty");
+  const changes = process.argv.includes("--async")
+    ? [["(request) => {\n", "async (request) => {\n      await sleep(1);\n"], ['import { listen }', 'import { sleep } from "std/time";\nimport { listen }'], ["io.out, io.err {", "io.out, io.err, time.sleep {"]] as const
+    : [];
+  writeFileSync(source, changes.reduce((text, [from, to]) => {
+    if (text.split(from).length !== 2) throw new Error(`main.ty changed: ${from}`);
+    return text.replace(from, to);
+  }, readFileSync(join(here, "servers/types/main.ty"), "utf8")));
+  must(join(root, "build/linux-x64/types"), ["build", source, "-o", program]);
+}
 
 type Server = { port: number; child: ChildProcess; ended: Promise<[number | null, string | null]>; stderr: () => string };
 const running: ChildProcess[] = [];

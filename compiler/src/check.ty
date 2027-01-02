@@ -4041,6 +4041,10 @@ function givesAsync(ref m: Compiler, ref n: Node): boolean throws Rejected | Lim
     const other = n.third!;
     return (try givesAsync(ref m, ref one)) || (try givesAsync(ref m, ref other));
   }
+  const symbol = n.kind === E_NAME ? find(m, n.value) : null;
+  if (symbol !== null && symbol.kind === SY_FUNCTION) { // it becomes a value of the type that is asked for
+    return symbol.func!.isAsync;
+  }
   const type: u64 = try checkExpression(ref m, ref n, 0);
   n.type = type;
   try keep(ref m, ref n);

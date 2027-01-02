@@ -78,7 +78,7 @@ start 5-async async.ts --seed "$seed" --count 3000
 start 5-turnos turns.ts --seed "$seed" --count 20000
 start 5-turnos-coleta turns.ts --collect --seed "$((seed + 100))" --count 1000
 start 5-travas locks.ts --seed "$seed"
-start 5-conter contain.ts
+start 5-conter contain.ts --seed "$seed" --count 200
 start 5-cancelar cancel.ts --seed "$seed"
 start 5-cancelar-coleta cancel.ts --collect --seed "$((seed + 100))" --count 1000
 start 5-opcoes scope.ts
@@ -99,6 +99,7 @@ start 5-depuradores walk.ts --seed "$seed"
 wait
 start 5-std-coleta std.ts --collect
 start 5-http-coleta http.ts --collect
+start 5-http-async http.ts --async
 start 5-rede-coleta net.ts --collect
 start 5-json-coleta json.ts --collect --seed "$seed" --count 3000
 start 5-structs-coleta structs.ts --collect --seed "$((seed + 100))" --count 4000 --layouts 5
@@ -160,6 +161,8 @@ wait
 # with twenty-five tests beside it.
 start 8-conter-wine contain.ts --wine
 start 8-http-wine http.ts --wine --count 3000
+wait
+start 8-http-async-wine http.ts --wine --async --count 1500
 wait
 start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine

@@ -11,7 +11,7 @@ export const compilerTests = [["programs"], ["host", "--partial"], ["fuzz", "--s
 export const groups: Record<string, string[][]> = {
   comparison: [],
   compiler: compilerTests,
-  system: [["std"], ["std", "--collect"], ["process"], ["net", "--collect"], ["http", "--collect"],
+  system: [["std"], ["std", "--collect"], ["process"], ["net", "--collect"], ["http", "--collect"], ["http", "--async", "--count", "1500"],
     ["json", "--collect", "--seed", "1", "--count", "1000"], ["overflow", "--seed", "1"], ["memory"],
     ["watch", "--seed", "1", "--count", "250", "--probe", "out/windows/watch.exe"],
     ["watch", "--collect", "--only", "sorteio", "--seed", "101", "--count", "60"], ["costs"], ["audit"], ["outside"], ["hash", "--probe", "out/windows/hash.exe"]],

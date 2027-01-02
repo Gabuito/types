@@ -500,7 +500,7 @@ export function main(): void uses io.out, io.err, fs.read {
 }
 ```
 
-`answer` cannot throw: each error becomes a response. It can take a second parameter, `server: ServerControl`. The options of `serve` are limits, all on by default. One request is answered at a time, and `Date`, `Content-Length` and `Connection` belong to the server. Use `header(name, value)` for a value that comes from outside.
+`answer` cannot throw. Its second parameter can be `server: ServerControl`. The options of `serve` are limits, on by default except `answerMemoryLimit`. One answer runs at a time, unless it is `async`. `Date`, `Content-Length` and `Connection` belong to the server. Use `header(name, value)` for a value from outside.
 
 `types guide std/fs` shows the signatures of one of them.
 

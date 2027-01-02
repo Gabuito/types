@@ -2,10 +2,11 @@
 // compiler/test/http-cases.ts: http/tools/src/bin/differ.rs. Shows how many times, and with which example, only one of the
 // two accepted, by reason. A difference without a known reason is a failure. Each input also goes through the whole server,
 // with the reads cut at any point, and the result has to be the same.
-// Usage: node http/differ.ts [--seed N] [--count N] [--jobs N]
+// Usage: node http/differ.ts [--seed N] [--count N] [--jobs N] [--async]
+// With --async, the result of the whole input is that of the server with `async` answers, and that of the cuts, of common ones.
 // N of --count is the total of inputs, 1,000,000 if omitted; the milestone asks for 100,000,000. Needs cargo. Linux only.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -13,7 +14,7 @@ import { PIECES, START } from "../compiler/test/http-cases.ts";
 import { cutProject } from "../compiler/test/http-cut.ts";
 
 const { values: options } = parseArgs({
-  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000000" }, jobs: { type: "string", default: String(availableParallelism()) } },
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000000" }, jobs: { type: "string", default: String(availableParallelism()) }, async: { type: "boolean", default: false } },
 });
 const here = import.meta.dirname;
 const folder = mkdtempSync(join(tmpdir(), "types-differ-"));
@@ -26,6 +27,18 @@ must("sh", ["vendor.sh"], join(here, "tools"));
 must("cargo", ["build", "--release", "--quiet", "--bin", "differ"], join(here, "tools"));
 const reader = join(folder, "reader");
 cutProject(join(folder, "project"), join(here, "tools/types/reader.ty"), "linux-x64");
+if (options.async) {
+  const file = join(folder, "project/main.ty");
+  const changes = [["Request, simulate, textResponse }", 'Request, textResponse }'], ['\nconst PIECE', '\nimport { Request as Given, simulate, textResponse as giveText } from "std/http";\nimport { sleep } from "std/time";\nconst PIECE'],
+    ["simulate(input, {}, (request) => {", "simulate(input, {}, async (request) => {\n        await sleep(0);"],
+    ["seen.push(`r${digest(request)} `);\n        return textResponse", "seen.push(`r${digestGiven(request)} `);\n        return giveText"], ["os.args {", "os.args, time.sleep {"]] as const;
+  const text = readFileSync(file, "utf8");
+  const digest = /function digest\(request: Request\)[^]*?\n}\n/.exec(text)![0].replace("digest(request: Request)", "digestGiven(request: Given)");
+  writeFileSync(file, `${changes.reduce((text, [from, to]) => {
+    if (text.split(from).length !== 2) throw new Error(`reader.ty changed: ${from}`);
+    return text.replace(from, to);
+  }, text)}\n${digest}`);
+}
 must(join(here, "../build/linux-x64/types"), ["build", "--internal", join(folder, "project/main.ty"), "-o", reader]);
 
 const size = (value: number) => {

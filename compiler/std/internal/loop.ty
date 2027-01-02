@@ -113,7 +113,7 @@ export function openLoop(): boolean {
     return false;
   }
   openLot();
-  const loop = #take(LOOP_SIZE);
+  const loop = #take(LOOP_SIZE + FIRST_ROOM * 8); // with the first times, because this can end here
   const passes: () => void = pass;
   const parks: (address: u64, value: u64, time: u64, socket: u64, what: u64) => void = park;
   const inputs: (isReady: u64) => void = restInput;
@@ -121,7 +121,7 @@ export function openLoop(): boolean {
   put(loop + L_INPUT, #place(inputs));
   put(loop + L_PARK, #place(parks));
   put(loop + L_LOOKS, LOOKS);
-  put(loop + L_TIMES, #take(FIRST_ROOM * 8)); // the body can wait before there is any task
+  put(loop + L_TIMES, loop + LOOP_SIZE); // the body can wait before there is any task
   put(loop + L_ROOM, FIRST_ROOM);
   const body = loop + L_BODY;
   put(body + F_LOOP, loop);
@@ -137,8 +137,14 @@ export function closeLoop(): void {
   if (word(loop + L_GATE) !== 0) {
     closeGate(word(loop + L_GATE));
   }
-  #give(word(loop + L_TIMES), word(loop + L_ROOM) * 8);
-  #give(loop, LOOP_SIZE);
+  giveTimes(loop);
+  #give(loop, LOOP_SIZE + FIRST_ROOM * 8);
+}
+
+function giveTimes(loop: u64): void {
+  if (word(loop + L_TIMES) !== loop + LOOP_SIZE) {
+    #give(word(loop + L_TIMES), word(loop + L_ROOM) * 8);
+  }
 }
 
 // A fiber that calls run, which ends with leaveFiber, once startFiber puts it with the others. Lack of memory if the system
@@ -153,7 +159,7 @@ export function openFiber<F extends Effect>(run: (fiber: u64) => void uses F, st
     for (let i: u64 = 0; i < word(loop + L_TIMED); i++) {
       put(times + i * 8, word(word(loop + L_TIMES) + i * 8));
     }
-    #give(word(loop + L_TIMES), room * 8);
+    giveTimes(loop);
     put(loop + L_TIMES, times);
     put(loop + L_ROOM, more);
   }

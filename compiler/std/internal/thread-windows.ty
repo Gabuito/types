@@ -1,5 +1,5 @@
 // What std/thread asks to Windows. thread-linux.ty has the same functions.
-import { addressOf, NOTHING, put32, word16, word32, word64, zeros } from "std/internal/bytes";
+import { addressOf, NOTHING, word16, word32, word64, zeros } from "std/internal/bytes";
 
 // Places in the list of src/image.ty.
 const JOB_INFORMATION: u64 = 54; // QueryInformationJobObject
@@ -17,14 +17,16 @@ const THIS_THREAD: u64 = 0xfffffffffffffffe;
 const FOREVER: u64 = 0xffffffff;
 const MOST_CORES: u32 = 64; // those of the group of processors where the process started
 
+const TIME: u64 = 80; // after #here: a word of this thread, as in stop-windows.ty. A wait cannot fail for lack of memory
+
 // This thread stops while the number of 32 bits at the address is still this one, or until that many nanoseconds passed.
 export function waitWhile(address: u64, value: u64, time: u64): void uses memory.raw {
-  const same = zeros(8);
-  put32(ref same, 0, value);
+  const same = #here() + TIME;
   const limit = time === NOTHING ? FOREVER : Math.min(time / 1_000_000 + 1, FOREVER - 1);
-  // The system reads a number that is there while somebody can wait for it, and an array that is alive.
+  // The system reads a number that is there while somebody can wait for it, and a field of this thread.
   raw {
-    #call(#imported(WAIT), address, addressOf(same), 4, limit, 0, 0);
+    ptr<u64>(same).write(value);
+    #call(#imported(WAIT), address, same, 4, limit, 0, 0);
   }
 }
 

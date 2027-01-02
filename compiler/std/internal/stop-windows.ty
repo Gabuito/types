@@ -26,7 +26,7 @@ const BELL: u64 = 16; // after #here: its number and 1 more
 const CONTEXT: u64 = 24;
 const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
 const NUMBER: u64 = 32; // of the thread, while it reads the input
-const TIME: u64 = 80; // two words for steadyHere
+const TIME: u64 = 80; // two words for steadyHere, and for what a bell had
 const AT_BELL: u64 = 1;
 const LOW: u64 = 0xffffffff;
 
@@ -117,10 +117,9 @@ export function wasStopped(bell: u64): boolean uses memory.raw {
     return false;
   }
   const isStopped = #publish(0);
-  const one = zeros(8);
   // Takes what it has, if it rang: it can have been for something before.
   raw {
-    #call(#imported(RECEIVE), bell, addressOf(one), 8, 0, 0, 0);
+    #call(#imported(RECEIVE), bell, #here() + TIME, 8, 0, 0, 0);
   }
   return isStopped;
 }

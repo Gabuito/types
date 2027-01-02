@@ -56,12 +56,14 @@ function send(socket: u64, place: u64): void uses memory.raw {
 
 // 0 if the system has no room for it.
 export function openGate(): u64 {
+  const gate = #take(GATE); // before the bell, which would stay open without them
+  const list = #take(FIRST_ROOM * (ENTRY + 8));
   const bell = makeBell();
   if (bell === 0) {
+    #give(list, FIRST_ROOM * (ENTRY + 8));
+    #give(gate, GATE);
     return 0;
   }
-  const gate = #take(GATE);
-  const list = #take(FIRST_ROOM * (ENTRY + 8));
   put(gate + G_BELL, bell - 1);
   put(gate + G_LIST, list);
   put(gate + G_COUNT, 1);

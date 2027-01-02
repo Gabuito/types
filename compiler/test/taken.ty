@@ -1,0 +1,123 @@
+// What a task or the body of a scope takes, when the memory ends at each step before it starts: who had it frees it, once.
+// Contain.ts runs it in the debug build with a small TYPES_HEAP_LIMIT, which is that of the heap of main, where all of this runs.
+// The argument is that limit. Each round leaves 16 bytes less than the one before for what comes after a large text.
+import { Response, simulate, textResponse } from "std/http";
+import { memoryStats } from "std/memory";
+import { listen, NetFailed } from "std/net";
+import { Atomic, InvalidCores, scope, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
+
+const ROUNDS: usize = 300;
+
+function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed | InvalidCores | NetFailed uses thread.start, time.sleep, net.listen {
+  const first = try alloc<u32>(5);
+  const second = try alloc<u32>(7);
+  switch (n) {
+    case 0:
+      scope((ref _tasks) => { first[0] = second[1]; });
+      return 1;
+    case 1:
+      return scope({ threads: 1 }, (ref _tasks) => first[0] + second[1] + 1);
+    case 2:
+      try scope({ cores: [100_000] }, (ref _tasks) => { first[0] = second[1]; });
+      return 2;
+    case 3:
+      return try scope((ref tasks) => {
+        const t = try tasks.spawn(() => first[0] + second[1] + 1);
+        return t.join();
+      });
+    case 4:
+      return try scope((ref tasks) => {
+        const t = try tasks.spawn(() => { first[0] = second[1]; return first; });
+        const back = t.join();
+        return back[0] + 1;
+      });
+    case 5: // a defect after the tasks had them: nobody frees them again
+      return try scope((ref tasks) => {
+        for (let i: u32 = 0; i < 3; i++) {
+          const mine = try alloc<u32>(3);
+          const t = try tasks.spawn(() => { mine[0] = 1; });
+          t.join();
+        }
+        const few: u32[] = [first[0], second[1]];
+        return few[n];
+      });
+    case 7: // a resource between two others
+      const listener = try listen({ port: 0 });
+      port.write(u32(listener.port()));
+      try scope({ cores: [100_000] }, (ref _tasks) => { first[0] = u32(listener.port()) + second[1]; });
+      return 2;
+    case 8: // `async` tasks, which are in the heap of who starts them, and one that waits meanwhile
+      return scope(async (ref tasks) => {
+        const other = tasks.spawn(async () => { await sleep(0); return u32(1); });
+        const t = tasks.spawn(async () => { await sleep(0); return first[0] + second[1]; });
+        return await t.join() + await other.join();
+      });
+    case 9: // what one returns
+      return scope(async (ref tasks) => {
+        const t = tasks.spawn(async () => { await sleep(0); first[0] = second[1]; return first; });
+        const back = await t.join();
+        return back[0] + 1;
+      });
+    case 10: // and nobody asks for it
+      return scope(async (ref tasks) => {
+        tasks.spawn(async () => { first[0] = 9; return first; });
+        tasks.spawn(async () => { await sleep(0); return second; });
+        return u32(1);
+      });
+    default:
+      return try scope((ref tasks) => {
+        for (let i: u32 = 0; i < 20; i++) { // the places of those that went away are used again
+          const mine = try alloc<u32>(3);
+          try tasks.spawn(() => { mine[0] = 1; });
+        }
+        first[0] = second[1];
+        return first[0] + 1;
+      });
+  }
+}
+
+
+export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep, memory.read, net.listen {
+  const limit = parse<usize>(args()[0]) ?? 0;
+  const port = new Atomic<u32>(0);
+  for (let kind: u32 = 0; kind < 11; kind++) {
+    let ended: u32 = 0;
+    let good: u32 = 0;
+    let lost: u64 = 0;
+    for (let round: usize = 0; round < ROUNDS; round++) {
+      const before = memoryStats().ownBytes;
+      const text = simulate("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", { containDefects: true }, (_request): Response => {
+        const large = "x".repeat(limit - 5_000 + round * 16);
+        try {
+          return textResponse(200, `${try one(kind, port)} ${large.length}`);
+        } catch (error) {
+          switch (error.kind) {
+            case "OutOfMemory":
+            case "ThreadFailed":
+            case "InvalidCores":
+            case "NetFailed":
+              return textResponse(200, "refused");
+          }
+        }
+      });
+      if (text.startsWith("HTTP/1.1 200")) {
+        good++;
+      } else {
+        ended++;
+      }
+      lost += memoryStats().ownBytes - before;
+      if (port.read() !== 0) { // it is closed, so there is room for another one
+        try {
+          const _same = try listen({ port: u16(port.read()) });
+        } catch (error) {
+          switch (error.kind) {
+            case "NetFailed": lost++;
+          }
+        }
+        port.write(0);
+      }
+    }
+    print(`${kind} ${good} ${ended} ${lost}`);
+  }
+}

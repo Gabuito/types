@@ -749,8 +749,24 @@ function answerTo<F extends Effect>(ref t: Talk, server: ServerControl, context:
   }
   t.status = why === WAS_EXHAUSTED ? 503 : 500;
   writeError(`  in the answer to ${t.method} ${oneLine(t.path)}\n`);
+  tidy();
   return null;
 }
+
+// A defect leaves all that the answer made, so half of what makes a thread collect by itself is enough here. With more
+// alive, each collection takes longer, and whoever sends requests that end in defects must not ask for more of them.
+function tidy(): void {
+  const alive = #memory(0);
+  if (alive < OFTEN && #memory(1) - alive >= OFTEN / 2 && #tryRun(collectNow) === ENDED) {
+    recover(); // no memory for a collection that nobody asked for
+  }
+}
+
+function collectNow(): void {
+  #settle();
+}
+
+const OFTEN: u64 = 0x400000; // MIN_TRIGGER, in runtime/heap.inc
 
 function newContext(contains: boolean): u64 {
   return contains ? #take(CONTEXT_SIZE) : 0;

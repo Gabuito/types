@@ -1,4 +1,5 @@
 // The clock and dates. A moment is how many milliseconds passed since 1970, in UTC.
+import { steadyHere } from "std/internal/stop";
 import { pause, steady, today } from "std/internal/system";
 import { isInside, restHere } from "std/internal/waits";
 
@@ -20,7 +21,7 @@ export function elapsed(): u64 uses time.read {
 export function sleep(ms: u32): void uses time.sleep {
   #waits();
   if (isInside()) {
-    restHere(steady() + u64(ms) * 1_000_000);
+    restHere(steadyHere() + u64(ms) * 1_000_000);
     #waits();
   } else {
     pause(ms);

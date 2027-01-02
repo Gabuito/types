@@ -2422,6 +2422,25 @@ print(all.length);
 ---
 3
 4
+=== ok a copy of the Task of an async task, made before and after it ends
+import { sleep } from "std/time";
+***
+scope(async (ref tasks) => {
+  const t = tasks.spawn(async () => { await sleep(1); return ["a", "b"]; });
+  const before = { ...t };
+  const first = await before.join();
+  const after = { ...t };
+  first.push("c");
+  print((await t.join()).length);
+  print((await after.join()).join(","));
+  const nothing = tasks.spawn(async () => { await sleep(1); });
+  const same = { ...nothing };
+  await nothing.join();
+  await same.join();
+});
+---
+3
+a,b,c
 === ok an error ends the async siblings, and no catch of them runs
 import { sleep } from "std/time";
 class Bad extends Error { readonly n: u32; }
@@ -2675,3 +2694,45 @@ print(said(simulate(input, {}, input === "" ? waits : async (request) => await w
 common /a
 async /a
 async /a
+=== ok a repair with await, and one without, of two locks, among tasks and with other threads
+import { sleep } from "std/time";
+function fixes(m: Mutex<u32[]>): () => void { return () => { m.repair((ref all) => { all[0] = all[0] + 1; }); }; }
+***
+  const m = new Mutex<u32[]>([0]);
+  const other = new Mutex<u32[]>([0]);
+  const same = fixes(other);
+    try scope(async (ref tasks) => {
+      for (let k: u32 = 0; k < 2; k++) {
+        try tasks.spawn(() => { for (let i: u32 = 0; i < 4000; i++) { m.lock((ref all) => { for (let j: u32 = 0; j < 50; j++) { all[0] = all[0] + 1; } }); } });
+        tasks.spawn(async () => { for (let i: u32 = 0; i < 500; i++) { await m.repair((ref all) => { all[0] = all[0] + 1; }); if (i % 50 === 0) { await sleep(0); } } });
+        tasks.spawn(async () => { for (let i: u32 = 0; i < 500; i++) { same(); await other.repair((ref all) => { all[0] = all[0] + 1; }); await sleep(0); } });
+      }
+    });
+print(m.lock((ref all) => copy all)[0] + other.lock((ref all) => copy all)[0]);
+---
+403000
+=== ok the stack of one async task ends several times, and something contains each one
+import { simulate, textResponse } from "std/http";
+import { sleep } from "std/time";
+function deep(n: u32): u32 { return n === 0 ? 0 : 1 + deep(n - 1) + deep(0); }
+***
+scope(async (ref tasks) => {
+  for (let k: u32 = 0; k < 2; k++) {
+    tasks.spawn(async () => {
+      for (let i: u32 = 0; i < 4; i++) {
+        const said = await simulate("GET / HTTP/1.1\r\nHost: a\r\n\r\n", { containDefects: true }, (request) => textResponse(200, `${deep(100_000_000)}`));
+        print(said.slice(9, 12));
+        await sleep(0);
+      }
+    });
+  }
+});
+---
+500
+500
+500
+500
+500
+500
+500
+500

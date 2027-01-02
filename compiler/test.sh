@@ -148,6 +148,8 @@ start 5-palavras words.ts
 wait
 start 5-trocas watch.ts --seed "$seed" --speed
 wait
+start 5-defeitos defects.ts --count 200000
+wait
 start 5-trocas-coleta watch.ts --only sorteio --collect --seed "$((seed + 100))" --count 250
 wait
 start 6-programas-wine programs.ts --wine

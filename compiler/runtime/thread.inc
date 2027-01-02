@@ -54,102 +54,6 @@
 %define ALERT_SIZE   0x10000            ; Linux: below the stack of each thread, as D_ALERT,
 %define GUARD_SIZE   0x10000            ; and this, that nobody can touch
 
-; ---------------------------------------------------------------- entries
-
-%macro INNER_ENTRY 1
-        align   ENTRY_SIZE, db 0xcc
-        jmp     near %1
-%endmacro
-        INNER_ENTRY share_ranges        ; these are for the other parts: see SHARED
-        INNER_ENTRY share_mark
-        INNER_ENTRY share_sweep
-        INNER_ENTRY cross_stopped
-        INNER_ENTRY cross_here
-        INNER_ENTRY hold_output
-        INNER_ENTRY end_alone
-        INNER_ENTRY hold_input
-        INNER_ENTRY is_writer
-        ENTRY   area_enter              ; and these, for std/thread.ty, in the order of defs.ty
-        ENTRY   area_leave
-        ENTRY   pack
-        ENTRY   unpack
-        ENTRY   drop
-        ENTRY   share
-        ENTRY   thread_open
-        ENTRY   thread_close
-        ENTRY   take
-        ENTRY   give
-        ENTRY   swap
-        ENTRY   exchange
-        ENTRY   count
-        ENTRY   thrown_fields
-        ENTRY   throw_fields
-        ENTRY   let_output
-        ENTRY   try_run
-        ENTRY   thrower
-        ENTRY   result
-        ENTRY   cross_here
-        ENTRY   area_change
-        ENTRY   area_keep
-        ENTRY   own_note
-        ENTRY   own_forget
-        ENTRY   end_here
-        INNER_ENTRY let_go              ; entry 34
-        INNER_ENTRY own_add
-        INNER_ENTRY own_forget
-        INNER_ENTRY publish
-        INNER_ENTRY stop_here
-        INNER_ENTRY input_begin
-        INNER_ENTRY input_end
-        align   ENTRY_SIZE, db 0xcc
-
-; ---------------------------------------------------------------- memory of nobody
-
-; block_take: rax = bytes. Returns rax = memory with zeros that any thread can give back with block_give, or 0.
-block_take:
-        push    rbx                     ; as alloc has it there
-        mov     r8, -1
-        jmp     alloc.sized
-
-; block_give: rax = what block_take returned, rcx = the same bytes
-block_give:
-        mov     r8, rax
-        mov     rax, rcx
-        jmp     free.sized
-
-; #take(bytes): u64
-take:   call    block_take
-        test    rax, rax
-        jz      exhausted
-        ret
-
-; #give(address, bytes): void
-give:   mov     rcx, rax
-        mov     rax, [rsp+8]
-        jmp     block_give
-
-; ---------------------------------------------------------------- one word that several threads change
-
-; #swap(address, value): u64, what was there
-swap:   mov     rcx, [rsp+8]
-        xchg    rax, [rcx]
-        ret
-
-; #exchange(address, from, to): boolean, if it had the first value, and now has the second
-exchange:
-        mov     rcx, [rsp+8]
-        mov     rdx, rax
-        mov     rax, [rsp+16]
-        lock cmpxchg [rcx], rdx
-        sete    al
-        movzx   eax, al
-        ret
-
-; #count(address, more): u64, what was there before adding this
-count:  mov     rcx, [rsp+8]
-        lock xadd [rcx], rax
-        ret
-
 ; ---------------------------------------------------------------- a set of addresses, each with another
 
 %define SET_ENTRIES  0                  ; address and what it leads to, in the order in which they came
@@ -243,7 +147,7 @@ set_grow:
         and     rax, -4096
         call    os_pages
         test    rax, rax
-        jz      exhausted
+        jz      set_lost
         mov     rbx, rax
         mov     rsi, [r12+SET_ENTRIES]
         mov     rdi, rbx
@@ -292,6 +196,13 @@ set_pages_end:                          ; rax = the pages, or 0, rdx = capacity
         and     rdx, -4096
         jmp     os_unpages
 .r:     ret
+
+; set_lost: there is no memory to go on, and the task may be all that ends
+set_lost:
+        mov     rbp, [CALLER]           ; as ENDING does
+        and     rsp, -16
+        call    set_end
+        jmp     exhausted
 
 ; ---------------------------------------------------------------- copies from one area to another
 
@@ -354,7 +265,7 @@ size_of:
 %assign CR_SIZE      ((CR_SET + SET_SIZE + 15) / 16 * 16 + 8)
 cross_here:
         xor     edx, edx
-cross:
+cross:  call    stack_room
         push    rbp
         push    rbx
         push    rsi
@@ -448,7 +359,7 @@ cross:
 .sized: mov     rax, rbp
         call    block_take
         test    rax, rax
-        jz      exhausted
+        jz      set_lost
         mov     [rsp+CR_PACK], rax
         mov     qword [rax+PK_COUNT], 1
         mov     [rax+PK_SIZE], rbp
@@ -637,11 +548,16 @@ cross:
 cross_stopped:
         add     rsp, 8
         mov     qword [rbx+HP_COPYING], 0
-        cmp     qword [rsp+CR_AGAIN], 0
-        jne     exhausted
-        mov     qword [rsp+CR_AGAIN], 1
-        mov     qword [rbx+HP_STRESS], 0
         lea     r12, [rsp+CR_SET]
+        cmp     qword [rsp+CR_AGAIN], 0
+        je      .again
+        mov     rax, [rsp+CR_STRESS]
+        mov     [rbx+HP_STRESS], rax
+        mov     rax, [rsp+CR_TRIGGER]
+        mov     [rbx+HP_TRIGGER], rax
+        jmp     set_lost
+.again: mov     qword [rsp+CR_AGAIN], 1
+        mov     qword [rbx+HP_STRESS], 0
         call    gc_give.all
         mov     rax, [rsp+CR_STRESS]    ; .heap keeps it again
         mov     [rbx+HP_STRESS], rax
@@ -853,8 +769,13 @@ area_free:
 ; #share(pack, root): any, a handle that has the count of who gives it
 share:
         push    rax                     ; what it leads to is outside of the heap
+        THREAD  r10
+        mov     rax, [rsp+16]
+        mov     [r10+TH_PENDING], rax   ; there can be no memory, and nobody else has it
         mov     eax, SH_SIZE
         call    gc_alloc
+        THREAD  r10
+        mov     qword [r10+TH_PENDING], 0
         HEAP    r11, .far, .got
         mov     rcx, [rsp+16]
         mov     [rax+SH_PACK], rcx
@@ -941,7 +862,9 @@ share_ranges:
         and     rax, -4096
         call    os_pages
         test    rax, rax
-        jz      exhausted
+        jnz     .room
+        mov     [rbx+HP_RANGED], rax
+        jmp     set_lost
 .room:  mov     [rbx+HP_RANGES], rax
         mov     rdi, rax
         mov     rsi, [r12+SET_ENTRIES]
@@ -1071,6 +994,7 @@ share_mark:
         mov     rsi, rsp
         call    err_z
         mov     ebx, EXIT_DEFECT
+        mov     byte [D(D_THREADED)], 0 ; nothing contains this
         and     rsp, -16
         call    quit
 .end:   ret
@@ -1119,16 +1043,6 @@ share_sweep:
 
 ; ---------------------------------------------------------------- areas
 
-; set_heap: rbx = heap that this thread uses from here on. Changes r10.
-set_heap:
-%if WINDOWS
-        THREAD  r10
-        mov     [r10], rbx
-%else
-        mov     [fs:TH_HEAP], rbx
-%endif
-        ret
-
 ; #enter(kind): u64. What this thread makes from here on goes to a new area: OF_MUTEX, or 0. Returns the one before it.
 area_enter:
         push    rbx
@@ -1146,7 +1060,12 @@ area_enter:
         or      edx, OTHER_BITS
         call    heap_open
         test    rax, rax
-        jz      exhausted
+        jnz     .opened
+        mov     rax, rbx
+        mov     edx, (HP_SIZE + 4095) & -4096
+        call    os_unpages
+        jmp     exhausted
+.opened:
         mov     qword [rbx+HP_FOREIGN], 1
         mov     rax, [rsi+HP_STRESS]
         mov     [rbx+HP_STRESS], rax
@@ -1154,6 +1073,10 @@ area_enter:
         mov     [rbx+HP_LIMIT], rax
         mov     rax, [rsi+HP_CAREFUL]
         mov     [rbx+HP_CAREFUL], rax
+        THREAD  r10
+        mov     rax, [r10+TH_OPEN]
+        mov     [rbx+HP_OUTER], rax
+        mov     [r10+TH_OPEN], rbx
         call    set_heap
         mov     rax, rsi
         pop     rsi
@@ -1188,7 +1111,8 @@ area_change:
         HEAP_FAR r11, .far, .got
 
 ; #keep(object): u64. It stays in the area where this thread is as long as the area does. With null, the one that stays is
-; still that one, or a duplicate if area_settle had to make it. Returns what is in its first field.
+; still that one, or a duplicate if area_settle had to make it. Returns what is in its first field. The first time, the area
+; is of a `Mutex` from here on, and nothing until then can ask for memory.
 area_keep:
         HEAP    r11, .far, .got
         test    rax, rax
@@ -1199,6 +1123,9 @@ area_keep:
         pop     rbx
         ret
 .set:   mov     [r11+HP_KEPT], rax
+        THREAD  r10
+        mov     rcx, [r11+HP_OUTER]
+        mov     [r10+TH_OPEN], rcx
         mov     rax, [rax]
         ret
         HEAP_FAR r11, .far, .got
@@ -1262,7 +1189,7 @@ area_leave:
         mov     rax, rsi
         call    pack
         mov     r13, rax
-        mov     rbx, r12
+        call    .had
         call    heap_close
         mov     rax, [r13+PK_ROOT]
         jmp     .handle
@@ -1285,7 +1212,7 @@ area_leave:
         mov     eax, PK_RAW + 16
         call    take
         mov     r13, rax
-        mov     rbx, r12
+        call    .had
         call    area_freeze
         mov     rax, rsi
 .handle:
@@ -1304,11 +1231,39 @@ area_leave:
         xor     edx, edx
         call    cross
         mov     rsi, rax
-        mov     rbx, r12
+        call    .had
         call    heap_close
         mov     rax, rsi
         jmp     .r
+.had:   mov     rbx, r12                ; nothing can fail from here on, so it is not one of those
+        THREAD  r10
+        mov     rax, [rbx+HP_OUTER]
+        mov     [r10+TH_OPEN], rax
+        ret
         HEAP_FAR r12, .far, .got
+
+; close_open: rax = an area that this thread had opened, or 0. Those that it opened after that, and that nobody has, go away,
+; and so does a pack without its handle: what made them ended.
+close_open:
+        push    rbx
+        push    rsi
+        mov     rsi, rax
+.next:  THREAD  r10
+        mov     rbx, [r10+TH_OPEN]
+        cmp     rbx, rsi
+        je      .pack
+        mov     rax, [rbx+HP_OUTER]
+        mov     [r10+TH_OPEN], rax
+        call    heap_close
+        jmp     .next
+.pack:  mov     rax, [r10+TH_PENDING]
+        test    rax, rax
+        jz      .r
+        mov     qword [r10+TH_PENDING], 0
+        call    drop
+.r:     pop     rsi
+        pop     rbx
+        ret
 
 ; area_freeze: what the heap rbx has becomes of the pack r13, without a copy
 area_freeze:
@@ -1550,6 +1505,9 @@ thread_main:
         mov     dword [rsp+40], STACK_LEFT
         lea     rcx, [rsp+40]
         SYSTEM  StackGuarantee
+        mov     rax, [gs:0x1478]
+        mov     rcx, [r12+TR_STATE]
+        mov     [rcx+TH_GUARD], rax
 %else
         sub     rsp, 56
         mov     rax, [r12+TR_STACK]
@@ -1598,7 +1556,18 @@ thread_main:
 ; lists_close: the blocks that the thread with the state rbx has for alloc become of all
 lists_close:
         push    rsi
-        mov     ecx, 15                 ; what is left of the chunk, in the largest pieces that fit
+        mov     r8, [rbx+TH_CHUNK]      ; what is left of the chunk, for the next thread that needs one
+        mov     rdx, [rbx+TH_CHUNKEND]
+        lea     rax, [r8+2*SMALL_MAX]
+        cmp     rax, rdx
+        ja      .split
+        mov     [r8+8], rdx
+        mov     [rbx+TH_CHUNK], rdx
+        mov     rax, [D(D_CHUNKS)]
+.put:   mov     [r8], rax
+        lock cmpxchg [D(D_CHUNKS)], r8
+        jne     .put
+.split: mov     ecx, 15                 ; or, if it is little, in the largest pieces that fit
 .size:  mov     eax, 1
         shl     rax, cl
         add     rax, [rbx+TH_CHUNK]
@@ -1672,487 +1641,4 @@ thread_close:
         pop     rsi
         pop     rbx
         pop     rbp
-        ret
-
-; #fields(): any, the object of the error that a function given to std threw
-thrown_fields:
-        THREAD  r10
-        mov     rax, [r10+TH_THROWN]
-        ret
-
-; #tryRun(run): u64, the number of the error that this function without parameters threw, or 0, or ENDED if #end stopped it.
-; What it returned is for #result, which comes right after. What is in the stack meanwhile is where #end comes back to.
-%define MK_PREVIOUS  0                  ; the mark before this one, or 0
-%define MK_OWNED     8                  ; TH_OWNED then
-%define MK_HEAP      16
-%define MK_SIZE      32                 ; and after it, the registers of who called
-%define ENDED        0xffffffff
-try_run:
-        push    rbp
-        push    rbx
-        push    rsi
-        push    rdi
-        push    r12
-        push    r13
-        push    r14
-        push    r15
-        sub     rsp, MK_SIZE
-        mov     r11, rax
-        HEAP    rbx, .far, .got
-        mov     [rsp+MK_HEAP], rbx
-        THREAD  r10
-        mov     rax, [r10+TH_OWNED]
-        mov     [rsp+MK_OWNED], rax
-        mov     rax, [r10+TH_MARK]
-        mov     [rsp+MK_PREVIOUS], rax
-        mov     [r10+TH_MARK], rsp
-        mov     r10, r11
-        lea     rcx, [blob]
-        add     rcx, [r10]
-        call    rcx
-.back:  THREAD  r10
-        mov     [r10+TH_RESULT], rax
-        mov     rax, [rsp+MK_PREVIOUS]
-        mov     [r10+TH_MARK], rax
-        mov     esi, edx
-        test    rax, rax
-        jnz     .kept
-        mov     rax, [r10+TH_OWNS]      ; what is still there is of who called
-        test    rax, rax
-        jz      .kept
-        mov     rcx, [r10+TH_ROOM]
-        shl     rcx, 4
-        xor     edx, edx
-        mov     [r10+TH_OWNS], rdx
-        mov     [r10+TH_OWNED], rdx
-        mov     [r10+TH_ROOM], rdx
-        call    block_give
-.kept:  mov     eax, esi
-        mov     rcx, [C(C_FIELDS)]
-        bt      rcx, rax
-        jc      .r
-        THREAD  r10                     ; this one has no fields, so those there are of an older one
-        mov     qword [r10+TH_THROWN], 0
-.r:     add     rsp, MK_SIZE
-        pop     r15
-        pop     r14
-        pop     r13
-        pop     r12
-        pop     rdi
-        pop     rsi
-        pop     rbx
-        pop     rbp
-        ret
-        HEAP_FAR rbx, .far, .got
-; From the mark on, nothing of what the functions after it had in the stack is needed: what has an owner there is freed here.
-.ended: THREAD  r10
-        xor     eax, eax
-        cmp     [D(D_READER)], r10
-        jne     .write
-        mov     [D(D_READER)], rax
-.write: cmp     [D(D_WRITER)], r10
-        jne     .free
-        mov     [D(D_WRITER)], rax
-.free:  mov     rbx, [rsp+MK_HEAP]
-        call    set_heap
-.own:   THREAD  r10
-        mov     rdx, [r10+TH_OWNED]
-        cmp     rdx, [rsp+MK_OWNED]
-        jbe     .all
-        dec     rdx
-        mov     [r10+TH_OWNED], rdx
-        shl     rdx, 4
-        add     rdx, [r10+TH_OWNS]
-        mov     rax, [rdx]
-        mov     rcx, [rdx+8]
-        test    rax, rax
-        jz      .own
-        test    rcx, rcx
-        jz      .close
-        call    free.now
-        jmp     .own
-.close: call    close_resource
-        jmp     .own
-.all:   mov     edx, ENDED
-        xor     eax, eax
-        jmp     .back
-
-; #end(): never returns. What the last #tryRun called ends here, without an error and without passing by any catch.
-end_here:
-        THREAD  r10
-        mov     rsp, [r10+TH_MARK]
-        lea     rax, [rsp]              ; not as an entry does: see frames.ty
-        mov     [CALLER], rax
-        jmp     try_run.ended
-
-; stop_here: does that if the task or body that runs here, or one around it, was cancelled
-stop_here:
-        THREAD  r10
-        call    is_stopped
-        jnz     end_here
-        ret
-
-; is_stopped: eax = 1 and no zero flag if so, and the opposite if not. r10 = the state of this thread. Changes rcx.
-is_stopped:
-        xor     eax, eax
-        mov     rcx, [r10+TH_CONTEXT]
-.next:  test    rcx, rcx
-        jz      .r
-        cmp     [rcx], rax
-        jne     .yes
-        mov     rcx, [rcx+8]
-        jmp     .next
-.yes:   inc     eax
-.r:     ret
-
-; publish: r8 = what this thread waits for, or 0. Returns what is_stopped does.
-%define AT_BELL      1                  ; what wakes it: its bell, of which TH_BELL has the number and 1 more,
-%define AT_INPUT     2                  ; or, on Windows, CancelSynchronousIo. Another number is the address of an event
-%define TH_BELL      (TH_HERE + 16)
-publish:
-        THREAD  r10
-        xchg    [r10+TH_AT], r8
-        jmp     is_stopped
-
-; input_begin: before this thread reads from the input, which can take for ever, and input_end, after it. Each ends what
-; runs here if it was cancelled.
-input_begin:
-        THREAD  r10
-%if WINDOWS
-        mov     eax, [gs:0x48]          ; the number of this thread, for interrupt
-        mov     [r10+TH_HERE+32], rax
-        mov     r8d, AT_INPUT
-        call    publish
-        jnz     input_end
-        ret
-%else
-        push    rbx
-        push    rsi
-        push    rdi
-        push    r12
-        sub     rsp, 40
-        mov     r12, -1                 ; how many milliseconds to wait, and then to look again
-        call    gc_loose                ; if nothing comes for a second, it is time to collect
-        test    eax, eax
-        jz      .tied
-        mov     r12d, 1000
-.tied:  THREAD  r10
-        mov     rax, [r10+TH_BELL]
-        test    rax, rax
-        jnz     .has
-        xor     edi, edi
-        mov     esi, 0x80800            ; EFD_NONBLOCK and EFD_CLOEXEC
-        mov     eax, 290                ; eventfd2
-        syscall
-        test    rax, rax
-        js      .alone
-        inc     rax
-        THREAD  r10
-        mov     [r10+TH_BELL], rax
-.has:   lea     ebx, [rax-1]
-.again: xor     r8d, r8d
-        cmp     ebx, -1
-        setne   r8b                     ; AT_BELL, or nothing if there is no bell to ring
-        call    publish
-        jnz     .stop
-        mov     qword [rsp], 0          ; the input, for what there is to read, POLLIN
-        mov     dword [rsp+4], 1
-        mov     [rsp+8], ebx
-        mov     dword [rsp+12], 1
-        mov     rdi, rsp
-        mov     esi, 2
-        mov     rdx, r12
-        mov     eax, 7                  ; poll
-        syscall
-        xor     r8d, r8d
-        mov     rsi, rax
-        call    publish
-        jnz     .stop
-        cmp     rsi, -4                 ; EINTR
-        je      .again
-        test    rsi, rsi
-        js      .none
-        jz      .late
-        cmp     word [rsp+6], 0
-        jne     .none
-        mov     edi, ebx                ; what rang was for something before
-        lea     rsi, [rsp+16]
-        mov     edx, 8
-        xor     eax, eax                ; read
-        syscall
-        jmp     .again
-.alone: mov     ebx, -1                 ; the system refused the bell, and does not look at this number
-        mov     r12d, 100
-        jmp     .again
-.late:  cmp     r12d, 1000
-        jne     .again
-        mov     r12, -1
-        call    gc_settle
-        jmp     .again
-.none:  add     rsp, 40
-        pop     r12
-        pop     rdi
-        pop     rsi
-        pop     rbx
-        ret
-.stop:  jmp     input_end
-%endif
-
-input_end:
-        xor     r8d, r8d
-        call    publish
-        jnz     end_here
-        ret
-
-; ---------------------------------------------------------------- what has an owner
-
-; #own(value, bytes): any. Who called has it from here on: bytes of an element of an array, or 0 for a resource
-own_note:
-        mov     r8, rax
-        mov     rax, [rsp+8]
-        THREAD  r10
-        cmp     qword [r10+TH_MARK], 0
-        je      .r
-        call    own_add
-        jc      exhausted
-.r:     ret
-
-; own_add: rax = what #end has to free, r8 = bytes of an element, or 0 for a resource. Preserves rax. The carry is set if
-; there is no memory for that.
-own_add:
-        THREAD  r10
-        mov     rcx, [r10+TH_OWNED]
-        cmp     rcx, [r10+TH_ROOM]
-        jae     .grow
-.put:   shl     rcx, 4
-        add     rcx, [r10+TH_OWNS]
-        mov     [rcx], rax
-        mov     [rcx+8], r8
-        inc     qword [r10+TH_OWNED]    ; no carry after the add
-        clc
-        ret
-.grow:  push    rax
-        push    r8
-        push    rsi
-        push    rdi
-        lea     rsi, [rcx*2+16]
-        mov     rax, rsi
-        shl     rax, 4
-        call    block_take
-        test    rax, rax
-        stc
-        jz      .no
-        THREAD  r10
-        mov     rdi, rax
-        xchg    rsi, [r10+TH_ROOM]
-        mov     r8, [r10+TH_OWNS]
-        mov     [r10+TH_OWNS], rax
-        mov     rcx, rsi
-        mov     rsi, r8
-        add     rcx, rcx
-        push    rcx
-        rep     movsq
-        pop     rcx
-        shl     rcx, 3
-        jz      .moved
-        mov     rax, r8
-        call    block_give
-.moved: clc
-.no:    pop     rdi
-        pop     rsi
-        pop     r8
-        pop     rax
-        jc      .r
-        THREAD  r10
-        mov     rcx, [r10+TH_OWNED]
-        jmp     .put
-.r:     ret
-
-; #disown(value): any, and own_forget: rax = what has another owner from here on, or none. Preserves rax. They come and go
-; almost always as in a stack, so this one is close to the end.
-own_forget:
-        THREAD  r10
-        mov     r8, [r10+TH_MARK]
-        test    r8, r8
-        jz      .r
-        mov     rdx, [r10+TH_OWNED]
-        mov     rcx, rdx
-        shl     rcx, 4
-        add     rcx, [r10+TH_OWNS]
-.next:  sub     rdx, 1
-        jb      .r                      ; it came from before all of this
-        sub     rcx, 16
-        cmp     [rcx], rax
-        jne     .next
-        mov     qword [rcx], 0
-        mov     rdx, [r10+TH_OWNED]
-        mov     r8, [r8+MK_OWNED]
-        mov     rcx, rdx
-        shl     rcx, 4
-        add     rcx, [r10+TH_OWNS]
-.last:  cmp     rdx, r8
-        jbe     .set
-        sub     rcx, 16
-        cmp     qword [rcx], 0
-        jne     .set
-        dec     rdx
-        jmp     .last
-.set:   mov     [r10+TH_OWNED], rdx
-.r:     ret
-
-; #result(): any
-result:
-        THREAD  r10
-        mov     rax, [r10+TH_RESULT]
-        ret
-
-; #thrower(error): any, a function without parameters or result that throws the error with this number
-thrower:
-        push    rax
-        mov     eax, 32
-        call    gc_alloc
-        lea     rcx, [.throw]
-        lea     rdx, [blob]
-        sub     rcx, rdx
-        mov     [rax], rcx
-        mov     qword [rax+OBJ_KIND], KIND_LEAF
-        pop     qword [rax+16]
-        ret
-.throw: mov     edx, [r10+16]
-        ret
-
-; #throwFields(object): void, and the opposite
-throw_fields:
-        THREAD  r10
-        mov     [r10+TH_THROWN], rax
-        ret
-
-; ---------------------------------------------------------------- what only one thread at a time can use
-
-; hold: r8 = the word of a lock. This thread waits for it, unless it has it already. Changes rax, rcx, rdx and r9 to r11
-hold:
-        THREAD  r10
-        cmp     [r8], r10
-        je      .r
-        push    rsi
-        push    rdi
-        xor     esi, esi                ; how many times it tried
-.try:   xor     eax, eax
-        lock cmpxchg [r8], r10
-        je      .got
-        inc     esi
-        pause
-        cmp     esi, 200
-        jb      .try
-        push    r8
-        push    r10
-        call    rest
-        pop     r10
-        pop     r8
-        lea     rax, [D(D_READER)]      ; who reads can take for ever, and who writes does not
-        cmp     r8, rax
-        jne     .try
-        call    is_stopped
-        jz      .try
-        jmp     end_here
-.got:   pop     rdi
-        pop     rsi
-.r:     ret
-
-; rest: about a tenth of a millisecond on Linux, and one or two on Windows
-rest:
-        push    rbp
-        mov     rbp, rsp
-        push    rsi
-        push    rdi
-        sub     rsp, 48
-        and     rsp, -16
-%if WINDOWS
-        mov     ecx, 1
-        SYSTEM  Sleep
-%else
-        mov     qword [rsp], 0          ; struct timespec
-        mov     qword [rsp+8], 50000
-        mov     rdi, rsp
-        xor     esi, esi
-        mov     eax, 35                 ; nanosleep
-        syscall
-%endif
-        lea     rsp, [rbp-16]
-        pop     rdi
-        pop     rsi
-        pop     rbp
-        ret
-
-; hold_output: from here on, nobody else writes to the output, until #letOutput
-hold_output:
-        lea     r8, [D(D_WRITER)]
-        jmp     hold
-
-; hold_input: rax = 1 to hold it, or 0 to let it go
-hold_input:
-        lea     r8, [D(D_READER)]
-        test    eax, eax
-        jnz     hold
-        mov     qword [r8], 0
-        ret
-
-; is_writer: eax = 1 if this thread holds the output
-is_writer:
-        THREAD  r10
-        xor     eax, eax
-        cmp     [D(D_WRITER)], r10
-        sete    al
-        ret
-
-; #letOutput(): void
-let_output:
-        THREAD  r10
-        cmp     [D(D_WRITER)], r10
-        jne     .r
-        mov     qword [D(D_WRITER)], 0
-.r:     ret
-
-; end_alone: this thread is ending the process. If another one is doing it, this one stops here for ever. What another
-; one is writing has a tenth of a second to end, or a little more. Preserves every register.
-end_alone:
-        push    rax
-        push    rcx
-        push    rdx
-        push    rsi
-        push    r8
-        push    r9
-        push    r10
-        push    r11
-        THREAD  r10
-        xor     eax, eax
-        lock cmpxchg [D(D_ENDING)], r10
-        je      .first
-        cmp     rax, r10                ; it failed again, while it was telling why
-        je      .r
-        cmp     [D(D_WRITER)], r10
-        jne     .stop
-        mov     qword [D(D_WRITER)], 0
-.stop:  call    rest
-        jmp     .stop
-.first: mov     esi, 1000
-.wait:  xor     eax, eax
-        lock cmpxchg [D(D_WRITER)], r10
-        je      .r
-        cmp     rax, r10
-        je      .r
-        push    r10
-        call    rest
-        pop     r10
-        dec     esi
-        jnz     .wait
-        mov     [D(D_WRITER)], r10
-.r:     pop     r11
-        pop     r10
-        pop     r9
-        pop     r8
-        pop     rsi
-        pop     rdx
-        pop     rcx
-        pop     rax
         ret

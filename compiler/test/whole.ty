@@ -1,0 +1,132 @@
+// Each operation of an array, a Map or a Set happened or did not, wherever the stack or the memory ends in it. A task repeats
+// an operation in a Mutex, and says before each one which it is. Then the content has to be that of before or of after it.
+// Arguments: "stack" or "memory", the number of the first round, and how many.
+import { Atomic, Channel, Mutex, scope, ThreadFailed } from "std/thread";
+
+interface Box { list: u64[]; texts: string[]; map: Map<u64, string>; set: Set<string>; }
+const KINDS: u32 = 12;
+const FIRST: u64 = 40;
+const RETURNED: u64 = 1_000_000_000_000; // the task came to its end, which none does; without a value of its own, which would take memory
+
+function scrambled(n: u64, i: u64): u64 { return (i * 7919 + n * 31) % 1009 * 64 + i; }
+
+// What comes before the operation n, when that depends only on n
+function prepare(kind: u32, n: u64, ref box: Box): void {
+  if (kind === 3 || kind === 4) { for (let i: u64 = 0; i < FIRST; i++) { box.list[i] = scrambled(n, i); } }
+  if (kind === 5) { for (let i: u64 = 0; i < FIRST; i++) { box.texts[i] = `${scrambled(n, i)}`; } }
+}
+
+function operate(kind: u32, n: u64, ref box: Box): void {
+  switch (kind) {
+    case 0: box.list.push(n); break;
+    case 1: box.list.splice(1, 1); break;
+    case 2: box.texts.push(`t${n}`); break;
+    case 3: box.list.sort(); break;
+    case 4: box.list.sort((a, b) => b > a ? 1 : b < a ? -1 : 0); break;
+    case 5: box.texts.sort(); break;
+    case 6: box.map.set(n, `m${n}`); break;
+    case 7: box.map.delete(n); break;
+    case 8: box.set.add(`s${n}`); break;
+    case 9: box.set.delete(`s${n}`); break;
+    case 10: box.list.shift(); break;
+    default: box.list.reverse(); break;
+  }
+}
+
+function fresh(kind: u32): Box {
+  const box: Box = { list: [], texts: [], map: new Map<u64, string>(), set: new Set<string>() };
+  const size: u64 = kind === 10 || kind === 1 ? 3000 : FIRST;
+  for (let i: u64 = 0; i < size; i++) { box.list.push(i); box.texts.push(`${i}`); }
+  if (kind === 7) { for (let i: u64 = 0; i < 3000; i++) { box.map.set(i, `m${i}`); } }
+  if (kind === 9) { for (let i: u64 = 0; i < 3000; i++) { box.set.add(`s${i}`); } }
+  return box;
+}
+
+function textOf(box: Box): string {
+  const keys: string[] = [];
+  for (const key of box.map.keys()) { keys.push(`${key}=${box.map.get(key) ?? "none"}`); }
+  const all: string[] = [];
+  for (const value of box.set.values()) { all.push(value); }
+  return `${box.list.map((n) => `${n}`).join(" ")}|${box.texts.join(" ")}|${keys.join(" ")}|${box.map.size}|${all.join(" ")}|${box.set.size}`;
+}
+
+// The content after the operations before n
+function expected(kind: u32, n: u64): string {
+  let box = fresh(kind);
+  for (let i: u64 = 0; i < n; i++) { prepare(kind, i, ref box); operate(kind, i, ref box); }
+  return textOf(box);
+}
+
+// The frames of these have other sizes, so the stack ends at another place of the operation.
+function down(kind: u32, n: u64, at: Atomic<u64>, ref box: Box): u64 {
+  at.write(n * 2);
+  prepare(kind, n, ref box);
+  at.write(n * 2 + 1);
+  operate(kind, n, ref box);
+  return down(kind, n + 1, at, ref box) + n;
+}
+function small(left: u64, kind: u32, at: Atomic<u64>, ref box: Box): u64 { return left === 0 ? down(kind, 0, at, ref box) : small(left - 1, kind, at, ref box) + 1; }
+function wide(left: u64, wider: u64, kind: u32, at: Atomic<u64>, ref box: Box): u64 {
+  const a = left * 3; const b = wider * 5;
+  return (left === 0 ? small(wider, kind, at, ref box) : wide(left - 1, wider, kind, at, ref box)) + a + b;
+}
+
+function takeAll(held: Channel<own u8[]>, last: usize): void {
+  let size: usize = 1_000_000;
+  while (size > last) {
+    try { const one = try alloc<u8>(size); try held.send(one); } catch (e) { switch (e.kind) { case "OutOfMemory": size /= 2; break; case "ChannelClosed": break; } }
+  }
+}
+
+export function main(): void uses io.out, os.args, thread.start {
+  const given = args();
+  const isMemory = given[0] === "memory";
+  const first = parse<u64>(given[1]) ?? 0;
+  const rounds = parse<u64>(given[2]) ?? 0;
+  let ended: u64 = 0;
+  let wrong: u64 = 0;
+  let before: u64 = 0;
+  let unlocked: u64 = 0; // it ended before the lock
+  let preparing: u64 = 0; // or in what comes before an operation
+  let other: u64 = 0; // and nothing else is expected
+  for (let round = first; round < first + rounds; round++) {
+    const kind = u32(round % u64(KINDS));
+    const step = round / u64(KINDS);
+    const at = new Atomic<u64>(0);
+    const m = new Mutex<Box>(copy fresh(kind));
+    const held = new Channel<own u8[]>(100_000);
+    try {
+      try scope({ containDefects: true, stackSize: 65_536 }, (ref tasks) => {
+        try tasks.spawn(() => {
+          if (isMemory) { takeAll(held, usize(1000 + step * 3000)); }
+          m.lock((ref box) => {
+            if (isMemory) {
+              const keep: string[] = [];
+              for (let n: u64 = 0; ; n++) { at.write(n * 2); prepare(kind, n, ref box); at.write(n * 2 + 1); operate(kind, n, ref box); keep.push(`${n} and something more`); }
+            }
+            wide(step % 7, step / 7 % 11, kind, at, ref box);
+          });
+          at.write(RETURNED);
+        });
+      });
+    } catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+    held.close();
+    try { while (true) { free(try held.receive()); } } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+    const failed = at.read() !== RETURNED;
+    if (!failed || !m.isBroken() || at.read() % 2 === 0) {
+      if (failed && m.isBroken()) { preparing++; } else if (failed && at.read() === 0) { unlocked++; } else { other++; }
+      continue;
+    }
+    ended++;
+    const found = m.repair((ref box) => textOf(box));
+    const n = at.read() / 2;
+    const old = expected(kind, n);
+    if (found === old) { before++; } else {
+      let box = fresh(kind);
+      for (let i: u64 = 0; i < n; i++) { prepare(kind, i, ref box); operate(kind, i, ref box); }
+      prepare(kind, n, ref box);
+      if (found === textOf(box)) { before++; } else if (found !== expected(kind, n + 1)) { wrong++; print(`round ${round}, kind ${kind}, operation ${n}: ${found.length}\n${found.slice(0, 300)}\n${old.slice(0, 300)}`); }
+    }
+  }
+  print(`${ended} ended, ${before} before the operation, ${wrong} wrong; not counted: ${unlocked} before the lock, ${preparing} preparing, ${other} other`);
+}

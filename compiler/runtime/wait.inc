@@ -69,7 +69,7 @@ wait_publish:
         xor     eax, eax
         cmp     [r10+TH_CONTEXT], rax
         je      wait_check.r
-        SHARED  37                      ; publish
+        SHARED  38                      ; publish
         ret
 
 ; #waits(): void. If that is so, what the last #tryRun called ends here.

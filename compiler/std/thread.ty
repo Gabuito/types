@@ -2,9 +2,10 @@
 // runtime/thread.inc. What goes from one to another is copied to a pack, which is outside of all of them, or is in one
 // already. The compiler checks what a function that runs in another thread uses: see src/thread.ty.
 import { IDLE, NOTHING } from "std/internal/bytes";
-import { closeBell, interrupt, isInside, ring } from "std/internal/stop";
-import { steady } from "std/internal/system";
+import { contextHere, ENDED, enterContext, leaveContext, passOn, put, recover, word } from "std/internal/contains";
+import { closeBell, interrupt, isInside, ring, steadyHere } from "std/internal/stop";
 import { coreLimit, coresAround, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile, wake } from "std/internal/thread";
+import { FREE, HOLDS, letGo, M_BROKEN, PACK_VALUE, unlock } from "std/internal/waits";
 
 // The system did not give another thread.
 export class ThreadFailed extends Error {}
@@ -23,14 +24,11 @@ export class TimedOut extends Error {}
 // The channel is closed, and nothing is left in it.
 export class ChannelClosed extends Error {}
 
-// What #tryRun returns when #end stopped what it called: nothing of it is left, and no catch ran.
-const ENDED: u64 = 0xffffffff;
-
 // What a thread is running can be cancelled: a task, or the body of a scope. It ends at its next #waits(), or at the one
-// that it is in, which who cancels wakes. Each of them has two words: if it was cancelled, and the one around it, in the
-// same thread, or 0. The thread has the address of the last one, and says where it waits: see std/internal/stop.ty.
-const CONTEXT: u64 = 24; // after #here
-const AT: u64 = 8;
+// that it is in, which who cancels wakes. The thread says where it waits: see std/internal/stop.ty.
+const AT: u64 = 8; // after #here
+const PENDING: u64 = 104; // a pack that goes away if what comes next ends
+const PASSED: u64 = 80; // for what comes next, before anybody looks at the time: see steadyHere
 const AT_BELL: u64 = 1;
 const AT_INPUT: u64 = 2;
 
@@ -38,16 +36,6 @@ const AT_INPUT: u64 = 2;
 // that can wait.
 export function isCancelled(): boolean {
   return #publish(0);
-}
-
-function enterContext(context: u64): void {
-  const here = #here();
-  put(context + 8, word(here + CONTEXT));
-  put(here + CONTEXT, context);
-}
-
-function leaveContext(context: u64): void {
-  put(#here() + CONTEXT, word(context + 8));
 }
 
 // The thread with these fields looks again at whether it was cancelled, if it is waiting. It cannot end before this returns.
@@ -94,7 +82,9 @@ export function region<T, E extends Error, F extends Effect>(build: () => T thro
   const run: () => #Held<T> throws E uses F = () => ({ value: try build() });
   const pack = #seal(run);
   const outer = #enter(0);
+  put(#here() + PENDING, pack);
   const inside: () => #Held<T> throws E uses F = #unseal(pack); // what it uses from outside is copied to the new area
+  put(#here() + PENDING, 0);
   #drop(pack);
   const failed = #tryRun(inside);
   if (failed === ENDED) {
@@ -197,7 +187,6 @@ const PACK_START: u64 = 24;
 const PACK_END: u64 = 32;
 const PACK_SIZE: u64 = 48;
 const PACK_ROOT: u64 = 56;
-const PACK_VALUE: u64 = 64;
 const CELL: u64 = 72; // bytes of one that only has a number
 
 // new Atomic<T>(value)
@@ -255,7 +244,7 @@ const AREA_LEADS: u64 = 0x108; // see HP_LEADS, in runtime/heap.inc
 const WEIGHT: u64 = 0x10000; // about what an area takes, for a thread that makes many to collect
 
 // The first word is its lock.
-const M_BROKEN: u64 = 8; // 1 = a defect ended who had the lock
+// M_BROKEN = 8: 1 = a defect ended who had the lock
 const M_PACK: u64 = 16; // what is not in an area: a pack with the value
 const M_AREA: u64 = 24; // the area, or 0
 const M_VALUE: u64 = 32; // what f receives: the object, or the address of the struct or array. 0 = a place for a reference
@@ -280,8 +269,8 @@ export function #newMutex<T>(value: T): Mutex<T> {
   const held: #Held<T> = { value };
   const outer = #enter(OF_MUTEX);
   const mine: #Held<T> = #cross(held);
-  #keep(mine);
   const place = control(MUTEX, WEIGHT);
+  #keep(mine); // the area is of the Mutex from here on, and until then it goes away if memory is missing
   put(place + M_VALUE, #place(mine.value));
   put(place + M_AREA, #change(outer));
   return #given(shareControl(place));
@@ -313,6 +302,7 @@ export function #newMutexOwned<T>(value: T, size: u64): Mutex<T> {
   put(pack + PACK_KIND, FREES | size << 8);
   put(place + M_PACK, pack);
   put(place + M_VALUE, word(word(pack + PACK_ROOT)));
+  #release(value);
   return #given(shareControl(place));
 }
 
@@ -320,11 +310,14 @@ export function #newMutexOwned<T>(value: T, size: u64): Mutex<T> {
 export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => R throws E uses F, repairs: boolean): R throws E uses F {
   #waits();
   const place = mutex.#place;
+  if (repairs) {
+    #reserve(1); // one at a time, and before the line of the lock
+  }
   #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
   lock(place);
+  put(#here() + HOLDS, place); // from here on, recover lets it go if there is a defect
   if (!repairs && word(place + M_BROKEN) !== 0) {
-    unlock(place);
-    #drop(place - PACK_VALUE);
+    letGo(place);
     #misuse(12);
   }
   const area = word(place + M_AREA);
@@ -335,7 +328,7 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     const outer = #change(area);
     const inside: (value: u64) => R throws E uses F = #cross(f); // what it uses from outside is copied
     const run: () => #Held<R> throws E uses F = () => ({ value: try inside(value) });
-    failed = #tryRun(run);
+    failed = runHolding(run);
     const made: u64 = failed === 0 ? #result() : #fields();
     #change(outer);
     back = #cross(made); // nobody else touches the area yet
@@ -347,25 +340,34 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
     }
   } else if (value !== 0) {
     const run: () => #Held<R> throws E uses F = () => ({ value: try f(value) });
-    failed = #tryRun(run);
+    failed = runHolding(run);
     back = failed === 0 ? #result() : #given(#fields());
   } else {
     const pack = word(place + M_PACK);
     const cell: #Result = #unseal(pack);
     const before = word(#place(cell));
     const run: () => #Held<R> throws E uses F = () => ({ value: try f(#place(cell)) });
-    failed = #tryRun(run);
+    failed = runHolding(run);
     back = failed === 0 ? #result() : #given(#fields());
     if (word(#place(cell)) !== before) {
       put(place + M_PACK, #seal(cell));
       #drop(pack);
     }
   }
-  if (repairs && failed === 0) {
-    put(place + M_BROKEN, 0);
+  if (repairs) {
+    if (area !== 0) { // after a defect, nothing was collected. What f took of the reserve also goes back if it threw
+      const outer = #change(area);
+      #collect();
+      #change(outer);
+    }
+    if (failed === 0) {
+      put(place + M_BROKEN, 0);
+    }
   }
-  unlock(place);
-  #drop(place - PACK_VALUE);
+  letGo(place);
+  if (repairs) {
+    #reserve(0);
+  }
   if (failed !== 0) {
     const again: () => R throws E uses F = #thrower(failed);
     #throwFields(back); // nothing comes between this and the error, because a collection would not see it
@@ -373,6 +375,15 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
   }
   const held: #Held<R> = #given(back);
   return held.value;
+}
+
+// As #tryRun. A defect also ends who has the lock, and the first that can undo something lets the lock go: see recover.
+function runHolding<R extends Nullable, E extends Error, F extends Effect>(run: () => #Held<R> throws E uses F): u64 uses F {
+  const failed = #tryRun(run);
+  if (failed === ENDED) {
+    #end();
+  }
+  return failed;
 }
 
 export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean): void throws E uses F {
@@ -439,10 +450,10 @@ const STOPPED: u64 = 3; // who called was cancelled, and its next #waits() ends 
 // wait, or 0 before that: who does not wait does not look at the clock.
 function restUntil(place: u64, event: u64, waiting: u64, ref start: u64, time: u64, ref isLoose: boolean): boolean {
   if (start === 0) {
-    start = steady();
+    start = steadyHere();
     isLoose = #isLoose();
   }
-  const spent = time === NOTHING ? 0 : steady() - start;
+  const spent = time === NOTHING ? 0 : steadyHere() - start;
   if (spent > time) {
     return false;
   }
@@ -465,7 +476,6 @@ function pushPack(place: u64, pack: u64, time: u64): u64 {
   let start: u64 = 0;
   let isLoose: boolean = false;
   let result = DONE;
-  put(pack + PACK_KIND, word(place + C_KIND));
   let isStopped = #publish(0);
   lock(place);
   while (!isStopped && word(place + C_CLOSED) === 0 && word(place + C_LENGTH) >= word(place + C_CAPACITY)) {
@@ -557,10 +567,24 @@ function placeOf<T>(channel: Channel<T>): u64 {
   return channel.#place;
 }
 
+// A value with an owner is of this thread until the pack, which frees it from there on, is ready: the memory for the pack can
+// be missing.
+function sealOwned<T>(channel: Channel<T>, value: T): u64 {
+  #publish(0); // see #closeChannel
+  const held: #Held<T> = { value };
+  const pack = #seal(held);
+  const kind = word(channel.#place + C_KIND);
+  put(pack + PACK_KIND, kind);
+  if (kind !== 0) {
+    #release(value);
+  }
+  return pack;
+}
+
 // channel.send(value)
 export function #send<T>(channel: Channel<T>, value: T): void throws ChannelClosed {
-  const held: #Held<T> = { value }; // the pack frees a value with an owner, so nothing ends this before it is there
-  const result = pushPack(placeOf(channel), #seal(held), NOTHING);
+  const pack = sealOwned(channel, value);
+  const result = pushPack(placeOf(channel), pack, NOTHING);
   if (result === STOPPED) {
     #waits();
   }
@@ -572,8 +596,8 @@ export function #send<T>(channel: Channel<T>, value: T): void throws ChannelClos
 // channel.send(value, { timeout })
 export function #sendWithin<T>(channel: Channel<T>, value: T, timeout: u32): void throws ChannelClosed | TimedOut {
   const time = patience(timeout);
-  const held: #Held<T> = { value };
-  const result = pushPack(placeOf(channel), #seal(held), time);
+  const pack = sealOwned(channel, value);
+  const result = pushPack(placeOf(channel), pack, time);
   if (result === STOPPED) {
     #waits();
   }
@@ -589,7 +613,9 @@ function openPack<T>(pack: u64): T throws ChannelClosed {
   if (pack === CLOSED) {
     throw new ChannelClosed();
   }
+  put(#here() + PENDING, pack);
   const held: #Held<T> = #unseal(pack);
+  put(#here() + PENDING, 0);
   put(pack + PACK_KIND, 0); // what it has is of who receives it now
   #drop(pack);
   return held.value;
@@ -613,6 +639,7 @@ export function #receiveWithin<T>(channel: Channel<T>, timeout: u32): T throws C
 
 // channel.close()
 export function #closeChannel<T>(channel: Channel<T>): void {
+  #publish(0); // the stack cannot end while this has a lock
   const place = placeOf(channel);
   lock(place);
   put(place + C_CLOSED, 1);
@@ -624,22 +651,6 @@ export function #closeChannel<T>(channel: Channel<T>): void {
 
 // ---------------------------------------------------------------- memory that several threads use
 
-// All of these numbers have 8 bytes, at addresses that #take gave.
-function word(address: u64): u64 uses memory.raw {
-  // Who calls has not given it back yet.
-  raw {
-    return ptr<u64>(address).read();
-  }
-}
-
-function put(address: u64, value: u64): void uses memory.raw {
-  // Who calls has not given it back yet.
-  raw {
-    ptr<u64>(address).write(value);
-  }
-}
-
-const FREE: u64 = 0; // a lock
 const TAKEN: u64 = 1;
 const WANTED: u64 = 2; // and somebody waits for it
 const TRIES: u64 = 100;
@@ -652,12 +663,6 @@ function lock(address: u64): void {
   }
   while (#swap(address, WANTED) !== FREE) {
     waitWhile(address, WANTED, NOTHING);
-  }
-}
-
-function unlock(address: u64): void {
-  if (#swap(address, FREE) === WANTED) {
-    wake(address, false);
   }
 }
 
@@ -680,9 +685,11 @@ const G_PRIORITY: u64 = 120; // 0 = that of who opened it, 1 = low, 2 = high
 const G_ERROR: u64 = 128; // the number of the first error, or 0,
 const G_FIELDS: u64 = 136; // and a pack with its fields, or 0
 const G_CLOSED: u64 = 144; // 1 = there will be no other task
-const G_CONTEXT: u64 = 152; // two words: the body is cancelled, and what is around it
-const G_OWNER: u64 = 168; // #here of who opened it
-const GROUP: u64 = 176;
+const G_CONTEXT: u64 = 152; // three words, of the body
+const G_OWNER: u64 = 176; // #here of who opened it
+const G_CONTAINS: u64 = 184; // 1 = a defect ends only the task,
+const G_BROKEN: u64 = 192; // and not 0 = one ends the scope, and what is around it, up to what contains it
+const GROUP: u64 = 200;
 
 const T_GROUP: u64 = 0;
 const T_WORK: u64 = 8; // a pack with the function
@@ -691,19 +698,22 @@ const T_RESULT: u64 = 24; // a pack with what it returned
 const T_QUEUE: u64 = 32; // the next one that waits
 const T_NEXT: u64 = 40; // the next one of all
 const T_DROP: u64 = 48; // a pack with the function that frees the result that nobody took, or 0
-const T_CONTEXT: u64 = 56; // two words: it is cancelled, and 0
-const T_HERE: u64 = 72; // #here of the thread that runs it, or 0
-const T_ASKED: u64 = 80; // 1 = the program cancelled it, so nobody can join it
-const TASK: u64 = 88;
+const T_CONTEXT: u64 = 56; // three words, the second one 0
+const T_HERE: u64 = 80; // #here of the thread that runs it, or 0
+const T_ASKED: u64 = 88; // 1 = the program cancelled it, so nobody can join it
+const T_TAKES: u64 = 96; // 1 = what has an owner is in its work
+const TASK: u64 = 104;
 
 const RUNNING: u64 = 1; // before that, 0
 const FINISHED: u64 = 2;
-const LOST: u64 = 3; // it threw, was cancelled or never started
+const LOST: u64 = 3; // it threw, was cancelled, had a defect or never started
 const GIVEN: u64 = 4; // it ended, and the result, which has an owner, was given
 
 const W_GROUP: u64 = 40; // before it is what #open uses
 const W_NEXT: u64 = 48;
-const WORKER: u64 = 56;
+const W_CONTEXT: u64 = 56; // five words: what is around its tasks, for what it does between them
+const W_READY: u64 = 96; // 1 = it has what the options ask
+const WORKER: u64 = 104;
 
 // Who has the lock waits for the number at group + event to change. If it can be cancelled, this can also return sooner.
 function rest(group: u64, event: u64, time: u64, listens: boolean): void {
@@ -729,15 +739,21 @@ function rest(group: u64, event: u64, time: u64, listens: boolean): void {
 // The same, for a wait that can be long: isLoose says if there is memory to give back after a second of it. Then it is
 // done instead, and who waits looks again at what it waits for.
 function restLong(group: u64, event: u64, start: u64, time: u64, listens: boolean, ref isLoose: boolean): void {
-  const spent = isLoose ? steady() - start : 0;
+  const spent = isLoose ? steadyHere() - start : 0;
   if (isLoose && spent >= IDLE * 1_000_000) {
     unlock(group);
-    #settle();
+    if (#tryRun(settle) === ENDED) { // no memory for the collection, which nobody asked for
+      recover();
+    }
     lock(group);
     isLoose = false;
     return;
   }
   rest(group, event, isLoose ? Math.min(time, IDLE * 1_000_000 - spent) : time, listens);
+}
+
+function settle(): void {
+  #settle();
 }
 
 function tell(group: u64, event: u64): void {
@@ -762,8 +778,8 @@ function endTask(task: u64, state: u64): void {
 // What each thread of a scope does: one task after the other.
 function serveTasks(record: u64): void {
   const group = word(record + W_GROUP);
-  prepare(group);
-  let start = steady();
+  enterContext(record + W_CONTEXT, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
+  let start = steadyHere();
   let isLoose = #isLoose();
   lock(group);
   while (true) {
@@ -776,15 +792,15 @@ function serveTasks(record: u64): void {
       if (word(task + T_CONTEXT) === 0) {
         put(task + T_HERE, #here());
         unlock(group);
-        enterContext(task + T_CONTEXT);
+        enterContext(task + T_CONTEXT, word(task + T_CONTEXT + 16));
         runTask(task);
         leaveContext(task + T_CONTEXT);
       } else {
         unlock(group);
-        dropWork(word(task + T_WORK));
+        dropWork(word(task + T_WORK), word(task + T_TAKES) !== 0);
         endTask(task, LOST);
       }
-      start = steady();
+      start = steadyHere();
       isLoose = #isLoose();
       lock(group);
     } else if (word(group + G_CLOSED) !== 0) {
@@ -796,6 +812,7 @@ function serveTasks(record: u64): void {
     }
   }
   unlock(group);
+  leaveContext(record + W_CONTEXT);
   closeBell();
 }
 
@@ -830,11 +847,48 @@ function prepare(group: u64): void {
   }
 }
 
+// Memory can be missing for what it uses, for what it does, and for what it returns or throws.
 function runTask(task: u64): void {
-  const work = word(task + T_WORK);
-  const run: (task: u64) => void = #unseal(work);
-  #drop(work);
-  run(task);
+  if (#tryRun(runHere) === ENDED) {
+    if (word(task + T_WORK) !== 0) {
+      #drop(word(task + T_WORK));
+    }
+    endStopped(task);
+  }
+}
+
+// The task that starts in this thread. The first one also does what the options ask of the thread.
+function runHere(): void {
+  const task = contextHere() - T_CONTEXT;
+  const worker = word(contextHere() + 8) - W_CONTEXT;
+  if (word(worker + W_READY) === 0) {
+    prepare(word(task + T_GROUP));
+    put(worker + W_READY, 1);
+  }
+  const work: (task: u64) => void = #unseal(word(task + T_WORK));
+  #drop(word(task + T_WORK));
+  put(task + T_WORK, 0);
+  work(task);
+}
+
+// The task was cancelled, or had a defect.
+function endStopped(task: u64): void {
+  const group = word(task + T_GROUP);
+  const why = recover();
+  if (why !== 0 && word(group + G_CONTAINS) === 0) { // the scope ends too: what contains it is around it
+    lock(group);
+    put(group + G_BROKEN, why);
+    stopAll(group);
+    unlock(group);
+  }
+  endTask(task, LOST);
+}
+
+// Who has the lock of the scope cancels its body and its tasks.
+function stopAll(group: u64): void {
+  #swap(group + G_CONTEXT, u64(1));
+  awaken(word(group + G_OWNER));
+  stopTasks(group);
 }
 
 // The error with this number is the one that the scope throws, if it is the first, and then all of its tasks and its body
@@ -845,9 +899,7 @@ function fail(group: u64, error: u64, fields: u64): boolean {
   if (isFirst) {
     put(group + G_ERROR, error);
     put(group + G_FIELDS, fields);
-    #swap(group + G_CONTEXT, u64(1));
-    awaken(word(group + G_OWNER));
-    stopTasks(group);
+    stopAll(group);
   }
   unlock(group);
   if (!isFirst && fields !== 0) {
@@ -866,6 +918,7 @@ export interface ScopeOptions {
   readonly stackSize?: usize; // bytes of each thread: 1 MiB
   readonly cores?: readonly u32[]; // where they run: the cores of the process
   readonly priority?: Priority; // "normal", that of who opens the scope
+  readonly containDefects?: boolean; // a defect in a task ends only the task, and not the process: false
 }
 
 // The tasks of a scope. Tasks<E> is the type of a parameter that receives them and can spawn a task that throws E. What
@@ -920,23 +973,26 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     const held: #Held<u32[]> = { value: [...cores] };
     put(group + G_CORES, #seal(held));
   }
+  put(group + G_CONTAINS, options.containDefects === true ? 1 : 0);
   put(group + G_PRIORITY, options.priority === "low" ? 1 : options.priority === "high" ? 2 : 0);
   const tasks: Tasks = { #group: group };
   const run: () => #Held<R> throws E uses F = () => ({ value: try body(ref tasks) });
   put(group + G_OWNER, #here());
-  enterContext(group + G_CONTEXT);
+  enterContext(group + G_CONTEXT, 0);
   const failed = #tryRun(run);
   const held: #Held<R> = #result();
   const mine = #fields();
   leaveContext(group + G_CONTEXT);
   const isFirst = failed !== 0 && failed !== ENDED && fail(group, failed, 0);
+  let why = failed === ENDED ? recover() : 0;
   if (failed === ENDED) {
     lock(group);
     stopTasks(group);
     unlock(group);
   }
-  finish(group);
-  const isStopped = #publish(0); // what is around
+  const late = finish(group);
+  why = why !== 0 ? why : word(group + G_BROKEN) !== 0 ? word(group + G_BROKEN) : late;
+  const isStopped = #publish(0) || why !== 0; // what is around
   const error = word(group + G_ERROR);
   const pack = word(group + G_FIELDS);
   #give(group, GROUP);
@@ -947,6 +1003,7 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     if (pack !== 0) {
       #drop(pack);
     }
+    passOn(why);
     #end();
   }
   if (error !== 0) {
@@ -954,7 +1011,9 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     if (isFirst) {
       #throwFields(mine);
     } else if (pack !== 0) {
+      put(#here() + PENDING, pack);
       const fields = #unseal(pack);
+      put(#here() + PENDING, 0);
       #drop(pack);
       #throwFields(fields);
     }
@@ -999,9 +1058,10 @@ export function #checkBoth(options: ScopeOptions): void throws InvalidCores | Pe
 
 export function #checkNone(options: ScopeOptions): void {}
 
-// Waits for the tasks, and ends the threads.
-function finish(group: u64): void {
-  const start = steady();
+// Waits for the tasks, and ends the threads. Nothing ends this before all of them ended: it asks for memory only to free a
+// result that nobody took, and returns what recover says if there was none.
+function finish(group: u64): u64 {
+  const start = steadyHere();
   let isLoose = #isLoose();
   lock(group);
   let listens: boolean = true;
@@ -1022,12 +1082,15 @@ function finish(group: u64): void {
     #give(worker, WORKER);
     worker = next;
   }
+  let why: u64 = 0;
   let task = word(group + G_TASKS);
   while (task !== 0) {
     if (word(task + T_DROP) !== 0) {
       if (word(task + T_STATE) === FINISHED) {
-        const free: (task: u64) => void = #unseal(word(task + T_DROP));
-        free(task);
+        put(#here() + PASSED, task);
+        if (#tryRun(freeResult) === ENDED) {
+          why = recover();
+        }
       }
       #drop(word(task + T_DROP));
     }
@@ -1040,6 +1103,34 @@ function finish(group: u64): void {
   }
   if (word(group + G_CORES) !== 0) {
     #drop(word(group + G_CORES));
+  }
+  return why;
+}
+
+// Of the task that finish says
+function freeResult(): void {
+  const task = word(#here() + PASSED);
+  const free: (task: u64) => void = #unseal(word(task + T_DROP));
+  free(task);
+}
+
+// What a new task needs
+interface Places {
+  task: u64;
+  worker: u64;
+  made: #Result | null; // the Task<T>. With T here, each T would be one more type of the program
+}
+
+// There was no memory for all of it.
+function forget(task: u64, worker: u64): void {
+  if (worker !== 0) {
+    #give(worker, WORKER);
+  }
+  if (task !== 0) {
+    if (word(task + T_DROP) !== 0) {
+      #drop(word(task + T_DROP));
+    }
+    #give(task, TASK);
   }
 }
 
@@ -1056,13 +1147,16 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
       }
       return;
     }
+    if (takes) {
+      #tryRun(givesNone); // see #begin
+    }
     const failed = #tryRun(run);
     if (failed === 0) {
       const held: #Held<T> = #result();
       put(task + T_RESULT, #seal(held));
       endTask(task, FINISHED);
     } else if (failed === ENDED) {
-      endTask(task, LOST);
+      #end(); // runTask goes on
     } else {
       const fields = #fields();
       fail(word(task + T_GROUP), failed, fields === 0 ? 0 : #seal(fields));
@@ -1073,8 +1167,28 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     const held: #Held<T> = #unseal(word(task + T_RESULT));
     drop!(held.value);
   };
-  const task = try start(tasks.#group, #seal(work), drop === null ? 0 : #seal(free));
-  return { #task: task, #held: null };
+  #publish(0); // see #closeChannel
+  const places: Places = { task: 0, worker: 0, made: null };
+  const prepares: () => void = () => {
+    const task = #take(TASK);
+    const mine: Places = #given(places);
+    mine.task = task;
+    mine.worker = #take(WORKER);
+    const made: Task<T> = { #task: task, #held: null };
+    mine.made = #given(made);
+    if (drop !== null) {
+      put(task + T_DROP, #seal(free));
+    }
+    put(task + T_TAKES, takes ? 1 : 0);
+    put(task + T_WORK, #seal(work)); // the last that asks for memory: what f takes is of the task from here on
+  };
+  if (#tryRun(prepares) === ENDED) {
+    forget(places.task, places.worker);
+    work(0);
+    #end();
+  }
+  try start(tasks.#group, places.task, places.worker);
+  return #given(places.made!);
 }
 
 export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => void throws E uses F, takes: boolean): Task<u8> throws ThreadFailed uses thread.start, F {
@@ -1098,34 +1212,48 @@ export function #begin(): void {
   }
 }
 
-// The task with this work never runs.
-function dropWork(work: u64): void {
+// The task with this work never runs. Only what has an owner asks for it to be opened, and there can be no memory for that.
+function dropWork(work: u64, takes: boolean): void {
+  if (takes) {
+    put(#here() + PASSED, work);
+    #tryRun(dropOpened);
+    recover(); // nothing of it is of who comes next
+  } else {
+    #drop(work);
+  }
+}
+
+// Of the work that dropWork says
+function dropOpened(): void {
+  const work = word(#here() + PASSED);
+  put(#here() + PENDING, work);
   const run: (task: u64) => void = #unseal(work);
+  put(#here() + PENDING, 0);
   #drop(work);
   run(0);
 }
 
-// Puts a task in the list, and opens a thread for it if none is free.
-function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
-  const task = #take(TASK);
+// Puts a task in the list, and opens a thread for it if none is free. Worker is for that thread, or goes away.
+function start(group: u64, task: u64, worker: u64): void throws ThreadFailed {
   put(task + T_GROUP, group);
-  put(task + T_WORK, work);
-  put(task + T_DROP, drop);
+  let hasWorker: boolean = false;
   lock(group);
   const threads = word(group + G_THREADS);
   const limit = word(group + G_LIMIT);
   if (word(group + G_WAITING) >= word(group + G_IDLE) && (limit === 0 || threads < limit)) {
-    const worker = #take(WORKER);
+    hasWorker = true;
     put(worker + W_GROUP, group);
     const serve: (record: u64) => void = serveTasks;
     if (!#open(serve, word(group + G_STACK), worker)) {
       unlock(group);
       #give(worker, WORKER);
-      #give(task, TASK);
-      if (drop !== 0) {
-        #drop(drop);
+      const work = word(task + T_WORK);
+      if (word(task + T_DROP) !== 0) {
+        #drop(word(task + T_DROP));
       }
-      dropWork(work);
+      const takes = word(task + T_TAKES) !== 0;
+      #give(task, TASK);
+      dropWork(work, takes);
       throw new ThreadFailed();
     }
     put(worker + W_NEXT, word(group + G_WORKERS));
@@ -1140,13 +1268,16 @@ function start(group: u64, work: u64, drop: u64): u64 throws ThreadFailed {
   put(group + G_LAST, task);
   put(group + G_WAITING, word(group + G_WAITING) + 1);
   put(task + T_CONTEXT, word(group + G_CONTEXT)); // the body was already cancelled, and did not see it yet
+  put(task + T_CONTEXT + 16, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
   put(task + T_NEXT, word(group + G_TASKS));
   put(group + G_TASKS, task);
   if (word(group + G_IDLE) !== 0) {
     tell(group, G_QUEUED);
   }
   unlock(group);
-  return task;
+  if (!hasWorker) {
+    #give(worker, WORKER);
+  }
 }
 
 // task.join()
@@ -1234,11 +1365,11 @@ function waitUntil(task: u64, timeout: u32): void throws TimedOut {
 // False if so many nanoseconds passed before.
 function waitFor(task: u64, time: u64): boolean {
   const group = word(task + T_GROUP);
-  const start = steady();
+  const start = steadyHere();
   let isLoose = #isLoose();
   lock(group);
   while (word(task + T_STATE) < FINISHED) {
-    const spent = time === NOTHING ? 0 : steady() - start;
+    const spent = time === NOTHING ? 0 : steadyHere() - start;
     if (spent > time) {
       unlock(group);
       return false;
@@ -1259,6 +1390,7 @@ function waitFor(task: u64, time: u64): boolean {
 
 // task.cancel()
 export function #cancelTask<T extends Nullable>(task: Task<T>): void {
+  #publish(0); // see #closeChannel
   const record = task.#task;
   const group = word(record + T_GROUP);
   lock(group);
@@ -1269,6 +1401,7 @@ export function #cancelTask<T extends Nullable>(task: Task<T>): void {
 
 // tasks.cancel()
 export function #cancelTasks(tasks: Tasks): void {
+  #publish(0); // see #closeChannel
   const group = tasks.#group;
   lock(group);
   for (let task = word(group + G_TASKS); task !== 0; task = word(task + T_NEXT)) {
@@ -1280,16 +1413,15 @@ export function #cancelTasks(tasks: Tasks): void {
 
 // tasks.stats()
 export function #stats(tasks: Tasks): TaskStats {
+  #publish(0); // see #closeChannel
   const group = tasks.#group;
   lock(group);
-  const stats: TaskStats = {
-    threads: u32(word(group + G_THREADS)),
-    running: u32(word(group + G_RUNNING)),
-    waiting: u32(word(group + G_WAITING)),
-    finished: u32(word(group + G_FINISHED)),
-  };
-  unlock(group);
-  return stats;
+  const threads = word(group + G_THREADS);
+  const running = word(group + G_RUNNING);
+  const waiting = word(group + G_WAITING);
+  const finished = word(group + G_FINISHED);
+  unlock(group); // before asking for memory, which can be missing
+  return { threads: u32(threads), running: u32(running), waiting: u32(waiting), finished: u32(finished) };
 }
 
 // ---------------------------------------------------------------- the machine

@@ -12,6 +12,8 @@ import {
 } from "std/internal/net";
 import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
+import { CONTAINS, CONTEXT_SIZE, ENDED, enterContext, leaveContext, passOn, put, recover, RELIEF, RELIEVED, WAS_EXHAUSTED, word } from "std/internal/contains";
+import { steadyHere } from "std/internal/stop";
 import { runThen } from "std/internal/waits";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
@@ -52,6 +54,7 @@ export interface ServeOptions {
   readonly idleTimeout?: u32; // 30,000
   readonly writeTimeout?: u32; // 30,000, and one second more for every 16 KiB
   readonly stopTimeout?: u32; // 10,000
+  readonly containDefects?: boolean; // a defect in an answer ends only it, with 500, or 503 if memory is missing: true, and false in simulate
 }
 
 // What answer can ask to the server that called it: stop ends serve after the answers under way.
@@ -155,7 +158,7 @@ interface Talk {
   left: u64; // bytes of the body or of the chunk
   body: string; // with room for more than what came
   filled: usize;
-  status: u16; // only of an answer that sendRequest reads
+  status: u16; // of an answer that sendRequest reads, or what goes in the place of one that had a defect
 }
 
 function newTalk(peer: string): Talk {
@@ -672,7 +675,10 @@ interface Parcel {
 const SMALL: usize = 16384; // up to here, it is better to copy a body than to send it by itself
 
 // The bytes of the response to the request that was just taken from t.
-function written(t: Talk, response: Response, limits: Limits, date: string): Parcel uses io.err {
+function written(t: Talk, response: Response | null, limits: Limits, date: string): Parcel uses io.err {
+  if (response === null) {
+    return { head: refusal(t.status, date, !t.stays, t.isHead), body: "" };
+  }
   const wrong = wrongWith(response, limits);
   if (wrong !== null) {
     writeError(`types: the response to ${t.method} ${oneLine(t.path)} cannot be sent: ${wrong}\n`);
@@ -700,8 +706,42 @@ function written(t: Talk, response: Response, limits: Limits, date: string): Par
 
 const GO_AHEAD: string = "HTTP/1.1 100 Continue\r\n\r\n";
 
+// Calls answer with the request that is whole. Null if a defect ended it, and then t has the status to send. Without a
+// context, it ends also what is around.
+function answerTo<F extends Effect>(ref t: Talk, server: ServerControl, context: u64, answer: (request: Request, server: ServerControl) => Response uses F): Response | null uses io.err, F {
+  const request = takeRequest(ref t);
+  if (context === 0) {
+    return answer(request, server);
+  }
+  const run: () => Response uses F = () => answer(request, server);
+  enterContext(context, CONTAINS);
+  const failed = #tryRun(run);
+  leaveContext(context);
+  if (failed !== ENDED) {
+    return #result();
+  }
+  const why = recover();
+  if (why === 0) { // it was cancelled
+    #end();
+  }
+  t.status = why === WAS_EXHAUSTED ? 503 : 500;
+  writeError(`  in the answer to ${t.method} ${oneLine(t.path)}\n`);
+  return null;
+}
+
+function newContext(contains: boolean): u64 {
+  return contains ? #take(CONTEXT_SIZE) : 0;
+}
+
+function giveContext(context: u64): void {
+  if (context !== 0) {
+    #give(context, CONTEXT_SIZE);
+  }
+}
+
 // What serve sends to a client that sends these bytes and no more. No time passes and there is no
-// network: the peer is 127.0.0.1:0, and the date is always the first of 1970.
+// network: the peer is 127.0.0.1:0, and the date is always the first of 1970. A defect in answer ends the process, as one
+// in a test does, unless options say containDefects: true.
 export function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): string uses io.err, F {
   #waits();
   const limits = limitsOf(options);
@@ -716,26 +756,30 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
   };
   talk.held = input;
   talk.end = input.length;
-  let isLast: boolean = false; // talk.stays changes before the body of the last one is here
-  while (!isLast) {
-    const what = advance(ref talk, limits);
-    if (what === MORE) {
-      break;
+  const context = newContext(options.containDefects === true);
+  const all: () => void uses io.err, F = () => {
+    let isLast: boolean = false; // talk.stays changes before the body of the last one is here
+    while (!isLast) {
+      const what = advance(ref talk, limits);
+      if (what === MORE) {
+        break;
+      }
+      if (what === GO_ON) {
+        parts.push(GO_AHEAD);
+      } else if (what === WHOLE) {
+        const response = answerTo(ref talk, server, context, answer);
+        talk.stays = talk.stays && !stops;
+        const parcel = written(talk, response, limits, date);
+        parts.push(parcel.head);
+        parts.push(parcel.body);
+        isLast = !talk.stays;
+      } else {
+        parts.push(refusal(what, date, true, false));
+        break;
+      }
     }
-    if (what === GO_ON) {
-      parts.push(GO_AHEAD);
-    } else if (what === WHOLE) {
-      const response = answer(takeRequest(ref talk), server);
-      talk.stays = talk.stays && !stops;
-      const parcel = written(talk, response, limits, date);
-      parts.push(parcel.head);
-      parts.push(parcel.body);
-      isLast = !talk.stays;
-    } else {
-      parts.push(refusal(what, date, true, false));
-      break;
-    }
-  }
+  };
+  runThen(all, () => giveContext(context));
   return parts.join("");
 }
 
@@ -748,6 +792,10 @@ const FAREWELL: u64 = 2_000_000_000; // how long to wait for the client to close
 const MOST_IN_A_ROW: u32 = 16; // requests of one client while others wait
 const MOST_CALLS: u32 = 64; // new clients while others wait
 const RETRY: u64 = 100_000_000; // after no client could be accepted
+const LONGEST_SHORT: u64 = 10_000_000_000; // without memory and without an answer
+const MORE_ROOM: u64 = 0x100000; // an area grows by this
+const NEEDED: u64 = 32; // in a context, after RELIEF: how many bytes there are none of
+const DIGITS: readonly string[] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const COARSE: u64 = 50_000_000; // a deadline can be this late, so that finding those that passed costs little
 
 type Stage = "reading" | "sending" | "leaving" | "closed";
@@ -757,7 +805,7 @@ type Part = "idle" | "head" | "body" | "none"; // what the deadline of who is re
 interface Client {
   readonly id: u64; // its place in clients
   readonly socket: u64;
-  readonly network: string; // who shares its part of the memory
+  readonly network: Network;
   talk: Talk;
   stage: Stage;
   part: Part;
@@ -774,6 +822,12 @@ interface Client {
   since: u64; // when it began to hold some
 }
 
+// Who shares a part of the memory.
+interface Network {
+  readonly name: string;
+  holds: u64;
+}
+
 // The whole server. Its clock stops while answer runs.
 interface Hall {
   readonly limits: Limits;
@@ -782,9 +836,13 @@ interface Hall {
   readonly address: string;
   readonly scratch: string; // what was just read, of whoever it is, and one more byte: a slice of a whole text is not a copy
   clients: (Client | null)[]; // the first place is for the listener
-  free: u64[];
+  free: u64; // a place in clients that nobody has, and in next, the one after it, or 0
+  next: u64[];
   count: u32;
-  queue: Client[];
+  networks: Map<string, Network>; // those of clients, and some others
+  ones: Client[]; // those of this round,
+  at: usize; // from here on
+  queue: Client[]; // and of the next one
   held: u64;
   now: u64;
   lost: u64; // the time that answer took
@@ -796,6 +854,16 @@ interface Hall {
   stopAt: u64;
   second: i64;
   date: string;
+  doing: Client | null; // who the server is at, and closes if there is no memory to go on
+  coming: u64; // or the socket of who is not in clients yet, or NOTHING, and the place for it
+  place: u64;
+  blank: Talk; // of who was closed for its memory
+  isShort: boolean; // some of those are still in clients
+  late: u64; // what they held, which held still counts
+  shut: u64; // how many were closed for lack of memory since this was last told
+  tellAt: u64;
+  shortAt: u64; // the first time, since an answer last ended or closing some was enough
+  isEased: boolean; // closing some may have been enough
 }
 
 // Answers the requests that come to this listener, one at a time, until someone stops it: answer,
@@ -805,25 +873,27 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
   const limits = limitsOf(options);
   const inside = #inside(listener);
   const hall = try openHall(inside.handle, inside.address, limits);
+  const contexts: u64[] = [0, 0]; // of an answer, and of what is outside of them
   const wanted: boolean[] = [false];
   const server: ServerControl = {
     stop: () => {
       wanted[0] = true;
     },
   };
-  const all: () => void throws NetFailed uses io.err, net.listen, F = () => {
+  const rounds: () => void throws NetFailed uses io.err, net.listen, F = () => {
     let goes: boolean = true;
     while (goes) {
-      const ones = nextOnes(ref hall);
-      #waits(); // it can be that what serves was cancelled meanwhile
-      for (const client of ones) {
+      while (hall.at < hall.ones.length) {
+        const client = hall.ones[hall.at];
+        hall.at++;
+        hall.doing = client;
         let count: u32 = 0;
         while (step(ref hall, ref client)) {
-          const request = takeRequest(ref client.talk);
           const before = steady();
-          const response = answer(request, server);
+          const response = answerTo(ref client.talk, server, contexts[0], answer);
           hall.lost += steady() - before;
           hall.stops = hall.stops || wanted[0];
+          hall.shortAt = response === null ? hall.shortAt : NOTHING;
           reply(ref hall, ref client, response);
           count++;
           if (count === MOST_IN_A_ROW) {
@@ -831,11 +901,52 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
             break;
           }
         }
+        hall.doing = null;
       }
       goes = try welcome(ref hall);
+      if (goes) {
+        nextOnes(ref hall);
+        #waits(); // it can be that what serves was cancelled meanwhile
+      }
+    }
+  };
+  const relief: Relief = { run: () => makeMemory(ref hall, contexts[1]) };
+  const all: () => void throws NetFailed uses io.err, net.listen, F = () => {
+    if (options.containDefects === false) {
+      try rounds();
+      return;
+    }
+    contexts[0] = #take(CONTEXT_SIZE);
+    contexts[1] = #take(CONTEXT_SIZE);
+    while (true) {
+      put(contexts[1] + RELIEF, word(#place(relief)));
+      enterContext(contexts[1], RELIEVED);
+      const failed = #tryRun(rounds);
+      const fields = #fields();
+      leaveContext(contexts[1]);
+      const why = failed === ENDED ? recover() : 0;
+      const goes = why === WAS_EXHAUSTED && goOn(ref hall);
+      if (goes) {
+        continue;
+      }
+      tellShut(ref hall);
+      if (failed === 0) {
+        return;
+      }
+      if (failed !== ENDED) {
+        const again: () => void throws NetFailed uses io.err, net.listen, F = #thrower(failed);
+        #throwFields(fields); // nothing comes between this and the error, because a collection would not see it
+        try again();
+      }
+      if (why === WAS_EXHAUSTED) {
+        #exhausted();
+      }
+      passOn(why);
+      #end();
     }
   };
   try runThen(all, () => {
+    clearShut(ref hall);
     for (const client of hall.clients) { // some are left if it throws or is cancelled: they are not values with an owner
       if (client !== null && client.stage !== "closed") {
         closeSocket(client.socket);
@@ -843,7 +954,14 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
     }
     closePoller(ref hall.poller);
     inside.handle = hall.door; // it is closed
+    giveContext(contexts[0]);
+    giveContext(contexts[1]);
   });
+}
+
+// What the runtime calls before it says that there is no memory, in RELIEF of a context: true if it can try again.
+interface Relief {
+  readonly run: () => boolean;
 }
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {
@@ -859,59 +977,73 @@ function openHall(door: u64, address: string, limits: Limits): Hall throws NetFa
   }
   hangBell(ref poller);
   return {
-    limits, poller, door, address, scratch: #text(READ_AT_ONCE + 1), clients: [null], free: [], count: 0, queue: [], held: 0, now: steady(), lost: 0,
+    limits, poller, door, address, scratch: #text(READ_AT_ONCE + 1), clients: [null], free: 0, next: [0], count: 0,
+    networks: new Map(), ones: [], at: 0, queue: [], held: 0, now: steady(), lost: 0,
     checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, stopAt: NOTHING, second: -1, date: "",
+    doing: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING, isEased: false,
   };
 }
 
-// Those with something to do, after waiting for it, and after ending those that took too long.
-function nextOnes(ref h: Hall): Client[] {
+// Finds those with something to do, after waiting for it, and after ending those that took too long. If memory is missing
+// anywhere here, it can start again: the system says once more what was not read yet.
+function nextOnes(ref h: Hall): void uses io.err {
   #flush();
-  const until = Math.min(h.checkAt, Math.min(h.retryAt, h.stopAt));
+  clearShut(ref h);
+  if (h.isEased) { // what needed the memory got it
+    h.isEased = false;
+    h.shortAt = NOTHING;
+  }
+  if (h.now >= h.tellAt) {
+    tellShut(ref h);
+  }
+  const until = Math.min(Math.min(h.checkAt, h.shut > 0 ? h.tellAt : NOTHING), Math.min(h.retryAt, h.stopAt));
   const now = steady() - h.lost;
   const ms: u64 = h.queue.length > 0 || until <= now ? 0 : until === NOTHING ? NOTHING : (until - now + 999_999) / 1_000_000;
   const count = waitAny(ref h.poller, ms);
   h.now = steady() - h.lost;
   const time = today();
   if (time / 1000 !== h.second) {
+    h.date = dateOf(u64(Math.max(time / 1000, 0)));
     h.second = time / 1000;
-    h.date = dateOf(u64(Math.max(h.second, 0)));
   }
   h.stops = h.stops || hasRung(h.poller);
-  const ones = h.queue;
-  h.queue = [];
-  for (const one of ones) {
-    one.isQueued = false;
-  }
   for (let i: usize = 0; i < count; i++) {
     const id = numberAt(h.poller, i);
     const one = h.clients[usize(id)];
     if (one !== null) {
       one.mayRead = true;
-      ones.push(one);
+      enqueue(ref h, ref one);
     } else if (id === 0) {
       h.calls = true;
     }
   }
+  const none: Client[] = [];
+  h.ones = h.queue;
+  h.at = 0;
+  h.queue = none;
+  for (const one of h.ones) {
+    one.isQueued = false;
+  }
   if (h.now >= h.checkAt) {
-    h.checkAt = NOTHING;
+    let next = NOTHING;
     for (const one of h.clients) {
       if (one !== null && one.deadline <= h.now) {
+        h.doing = one;
         expire(ref h, ref one);
+        h.doing = null;
       }
       if (one !== null && one.stage !== "closed") {
-        h.checkAt = Math.min(h.checkAt, one.deadline);
+        next = Math.min(next, one.deadline);
       }
     }
-    h.checkAt = Math.max(h.checkAt, h.now + COARSE);
+    h.checkAt = Math.max(next, h.now + COARSE);
   }
-  return ones;
 }
 
 function enqueue(ref h: Hall, ref c: Client): void {
   if (!c.isQueued) {
-    c.isQueued = true;
     h.queue.push(c);
+    c.isQueued = true;
   }
 }
 
@@ -935,15 +1067,16 @@ function welcome(ref h: Hall): boolean throws NetFailed {
     return goodbye(ref h);
   }
   if (h.isPaused && h.now >= h.retryAt && h.count < h.limits.connections) {
+    watch(ref h.poller, h.door, 0, TO_READ, 0);
     h.isPaused = false;
     h.retryAt = NOTHING;
-    watch(ref h.poller, h.door, 0, TO_READ, 0);
   }
   for (let i: u32 = 0; h.calls && !h.isPaused && i < MOST_CALLS; i++) {
     if (h.count === h.limits.connections) {
       pauseCalls(ref h, NOTHING);
       break;
     }
+    clearShut(ref h);
     const place = zeros(28);
     const socket = takeConnection(h.door, ref place);
     if (isFailure(socket, NOT_YET)) {
@@ -960,29 +1093,66 @@ function welcome(ref h: Hall): boolean throws NetFailed {
 }
 
 function pauseCalls(ref h: Hall, until: u64): void {
+  watch(ref h.poller, h.door, 0, 0, TO_READ);
   h.isPaused = true;
   h.retryAt = until;
-  watch(ref h.poller, h.door, 0, 0, TO_READ);
 }
 
 function enter(ref h: Hall, socket: u64, place: readonly u8[]): void {
-  const id = h.free.pop() ?? u64(h.clients.length);
+  h.coming = socket; // until it is in clients
+  h.place = h.free;
+  h.free = h.next[usize(h.place)];
+  if (h.place === 0) {
+    const last = h.clients.length;
+    if (h.next.length === last) {
+      h.next.push(0);
+    }
+    h.clients.push(null);
+    h.place = u64(last);
+  }
+  const id = h.place;
+  const client: Client = {
+    id, socket, network: networkAt(ref h, networkOf(place)), talk: newTalk(shown(place)), stage: "reading", part: "none", watched: TO_READ,
+    mayRead: false, isQueued: false, head: "", body: "", sent: 0, isLast: false, began: h.now, deadline: NOTHING, holds: 0, since: 0,
+  };
   if (failed(watch(ref h.poller, socket, id, TO_READ, 0))) {
-    closeSocket(socket);
-    h.free.push(id);
+    dropComing(ref h);
     return;
   }
-  const client: Client = {
-    id, socket, network: networkOf(place), talk: newTalk(shown(place)), stage: "reading", part: "none", watched: TO_READ, mayRead: false,
-    isQueued: false, head: "", body: "", sent: 0, isLast: false, began: h.now, deadline: NOTHING, holds: 0, since: 0,
-  };
-  if (usize(id) === h.clients.length) {
-    h.clients.push(client);
-  } else {
-    h.clients[usize(id)] = client;
-  }
+  h.coming = NOTHING;
+  h.clients[usize(id)] = client;
   h.count++;
+  h.doing = client;
   awaitMore(ref h, ref client);
+  h.doing = null;
+}
+
+function dropComing(ref h: Hall): void {
+  closeSocket(h.coming);
+  h.coming = NOTHING;
+  if (h.place !== 0) {
+    h.next[usize(h.place)] = h.free;
+    h.free = h.place;
+  }
+}
+
+function networkAt(ref h: Hall, name: string): Network {
+  const found = h.networks.get(name);
+  if (found !== null) {
+    return found;
+  }
+  if (h.networks.size > usize(h.count) * 2 + 64) { // most of them have nobody now
+    const all = new Map<string, Network>();
+    for (const one of h.clients) {
+      if (one !== null) {
+        all.set(one.network.name, one.network);
+      }
+    }
+    h.networks = all;
+  }
+  const network: Network = { name, holds: 0 };
+  h.networks.set(name, network);
+  return network;
 }
 
 // The address, or the first 64 bits of one of IPv6: a network has them all.
@@ -1016,17 +1186,26 @@ function goodbye(ref h: Hall): boolean {
   return h.count > 0;
 }
 
+// Nothing here asks for memory.
 function leave(ref h: Hall, ref c: Client): void {
   if (c.stage === "closed") {
     return;
   }
   c.stage = "closed";
+  hold(ref h, ref c, 0);
+  closeSocketOf(ref h, ref c);
+  freePlace(ref h, ref c);
+}
+
+function closeSocketOf(ref h: Hall, ref c: Client): void {
   forget(ref h.poller, c.id);
   closeSocket(c.socket);
-  h.held -= c.holds;
-  c.holds = 0;
+}
+
+function freePlace(ref h: Hall, ref c: Client): void {
   h.clients[usize(c.id)] = null;
-  h.free.push(c.id);
+  h.next[usize(c.id)] = h.free;
+  h.free = c.id;
   h.count--;
   if (h.isPaused) {
     h.retryAt = h.now;
@@ -1167,56 +1346,151 @@ function awaitMore(ref h: Hall, ref c: Client): void {
 function settle(ref h: Hall, ref c: Client): boolean {
   const t = c.talk;
   const target = t.path.length + t.query.length + (t.authority ?? "").length;
-  const holds = u64(t.held.length + target + t.used + t.headers.length * 64 + t.body.length + c.head.length + c.body.length);
-  h.held = h.held - c.holds + holds;
   if (c.holds === 0) {
     c.since = h.now;
   }
-  c.holds = holds;
+  hold(ref h, ref c, u64(t.held.length + target + t.used + t.headers.length * 64 + t.body.length + c.head.length + c.body.length));
   return h.held <= u64(h.limits.memory) || makeRoom(ref h, ref c);
+}
+
+function hold(ref h: Hall, ref c: Client, holds: u64): void {
+  h.held = h.held - c.holds + holds;
+  const network = c.network;
+  network.holds = network.holds - c.holds + holds;
+  c.holds = holds;
 }
 
 // Closes connections of the network that holds the most, starting with the one that holds much for
 // long. False if that network has only this client, which is who asked for more.
 function makeRoom(ref h: Hall, ref c: Client): boolean {
-  const sums = new Map<string, u64>();
-  for (const one of h.clients) {
-    if (one !== null && one.holds > 0) {
-      sums.set(one.network, (sums.get(one.network) ?? 0) + one.holds);
-    }
-  }
   while (h.held > u64(h.limits.memory)) {
-    let network = "";
-    let most: u64 = 0;
-    for (const [name, sum] of sums) {
-      if (sum > most) {
-        network = name;
-        most = sum;
-      }
-    }
-    let chosen: Client | null = null;
-    let weight: f64 = -1.0;
-    for (const one of h.clients) {
-      if (one !== null && one.network === network && one.id !== c.id && one.holds > 0) {
-        const its = f64(one.holds) * f64(h.now - one.since);
-        if (its > weight) {
-          chosen = one;
-          weight = its;
-        }
-      }
-    }
+    const chosen = heaviest(h, c.id);
     if (chosen === null) {
       return false;
     }
-    sums.set(network, most - chosen.holds);
     leave(ref h, ref chosen);
   }
   return true;
 }
 
+// Who makeRoom closes next, which is not the client with this number. It asks for no memory.
+function heaviest(h: Hall, except: u64): Client | null {
+  let network: Network | null = null;
+  for (const one of h.clients) {
+    if (one !== null && one.network.holds > (network === null ? 0 : network.holds)) {
+      network = one.network;
+    }
+  }
+  let chosen: Client | null = null;
+  let weight: f64 = -1.0;
+  for (const one of h.clients) {
+    if (one !== null && one.network === network && one.id !== except && one.holds > 0) {
+      const its = f64(one.holds) * f64(h.now - one.since);
+      if (its > weight) {
+        chosen = one;
+        weight = its;
+      }
+    }
+  }
+  return chosen;
+}
+
+// There is no memory for something that is not an answer, which can be anywhere in what serve does. So this does not ask
+// for any, and only changes what is of other clients, and what nobody else looks at: clearShut does the rest. True if it
+// closed some, as makeRoom does.
+function makeMemory(ref h: Hall, context: u64): boolean {
+  const wanted = Math.min(word(context + NEEDED), h.held) * 2 + MORE_ROOM;
+  const doing = h.doing;
+  let freed: u64 = 0;
+  while (freed < wanted) {
+    const one = heaviest(h, doing === null ? 0 : doing.id);
+    if (one === null) {
+      break;
+    }
+    const network = one.network;
+    freed += one.holds;
+    network.holds -= one.holds;
+    h.late += one.holds;
+    one.holds = 0;
+    one.stage = "closed";
+    one.talk = h.blank;
+    one.head = "";
+    one.body = "";
+    h.isShort = true;
+    h.shut++;
+    endSending(one.socket);
+  }
+  if (freed === 0) {
+    return false;
+  }
+  const isLong = isTooLong(ref h);
+  h.isEased = freed >= word(context + NEEDED);
+  return h.isEased || !isLong;
+}
+
+// Those that makeMemory ended go out of clients. Nothing here asks for memory.
+function clearShut(ref h: Hall): void {
+  if (!h.isShort) {
+    return;
+  }
+  h.isShort = false;
+  h.held -= h.late;
+  h.late = 0;
+  for (const one of h.clients) {
+    if (one !== null && one.stage === "closed") {
+      closeSocketOf(ref h, ref one);
+      freePlace(ref h, ref one);
+    }
+  }
+}
+
+// What the server was doing ended for lack of memory. Who it was for is closed, and the server goes on, if this returns true.
+function goOn(ref h: Hall): boolean {
+  h.isEased = false;
+  clearShut(ref h);
+  if (h.coming !== NOTHING) {
+    dropComing(ref h);
+    h.shut++;
+  }
+  const doing = h.doing;
+  if (doing !== null) {
+    leave(ref h, ref doing);
+    h.doing = null;
+    h.shut++;
+  }
+  return !isTooLong(ref h);
+}
+
+// Memory was missing. True if it also was some time ago, and no answer ended since then: nothing will change.
+function isTooLong(ref h: Hall): boolean {
+  const now = steadyHere();
+  if (h.shortAt === NOTHING) {
+    h.shortAt = now;
+  }
+  return now - h.shortAt >= LONGEST_SHORT;
+}
+
+// Says how many clients were closed for lack of memory, without asking for any.
+function tellShut(ref h: Hall): void uses io.err {
+  if (h.shut > 0) {
+    writeError("types: no memory in serve: connections closed: ");
+    tellNumber(h.shut);
+    writeError("\n");
+    h.shut = 0;
+    h.tellAt = h.now + SECOND;
+  }
+}
+
+function tellNumber(value: u64): void uses io.err {
+  if (value >= 10) {
+    tellNumber(value / 10);
+  }
+  writeError(DIGITS[usize(value % 10)]);
+}
+
 // ---------------------------------------------------------------- sending
 
-function reply(ref h: Hall, ref c: Client, response: Response): void uses io.err {
+function reply(ref h: Hall, ref c: Client, response: Response | null): void uses io.err {
   const t = c.talk;
   t.stays = t.stays && !h.stops;
   c.isLast = !t.stays;
@@ -1244,8 +1518,7 @@ function refuse(ref h: Hall, ref c: Client, status: u16, isHead: boolean): void 
   c.talk = newTalk(c.talk.peer);
   c.isLast = true;
   prepare(ref h, ref c, { head: refusal(status, h.date, true, isHead), body: "" });
-  h.held -= c.holds;
-  c.holds = 0;
+  hold(ref h, ref c, 0);
 }
 
 // False if there is something left, or if the connection ended.
@@ -1272,15 +1545,13 @@ function sendRest(ref h: Hall, ref c: Client): boolean {
   c.body = "";
   if (!c.isLast) {
     c.stage = "reading";
-    h.held -= c.holds; // awaitMore counts what is left
-    c.holds = 0;
+    hold(ref h, ref c, 0); // awaitMore counts what is left
     return true;
   }
   // Closing now would throw away what the client did not read yet, if it is still sending.
   endSending(c.socket);
   c.talk = newTalk("");
-  h.held -= c.holds;
-  c.holds = 0;
+  hold(ref h, ref c, 0);
   c.stage = "leaving";
   look(ref h, ref c, TO_READ);
   setDeadline(ref h, ref c, h.now + FAREWELL);

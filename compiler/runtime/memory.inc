@@ -89,6 +89,7 @@ os_unpages:
         ret
 
 %define LOOK_FROM   0x400000            ; what a program can have before anybody looks for a limit
+%define RESERVE     0x400000            ; below the limit, only for `repair`
 %define NO_LIMIT    0x3fffffffffffffff
 %define LEAST_LIMIT LOOK_FROM
 %if WINDOWS
@@ -116,7 +117,15 @@ claim:
         call    find_limit
         cmp     [D(D_MOST)], rcx
         jae     .r
-        lock sub [D(D_HELD)], rax
+        push    r10
+        THREAD  r10
+        cmp     [D(D_REPAIRER)], r10
+        pop     r10
+        jne     .no
+        sub     rcx, RESERVE
+        cmp     [D(D_MOST)], rcx
+        jae     .r
+.no:    lock sub [D(D_HELD)], rax
         stc
 .r:     pop     rcx
         ret
@@ -125,7 +134,7 @@ claim:
         ret
 
 ; find_limit: D_MOST = the limit of the container, minus some room for what is not counted here: stacks, the
-; program and what the system keeps for it. Changes no register. It is called again when that is not
+; program and what the system keeps for it, and minus RESERVE. Changes no register. It is called again when that is not
 ; enough, because the limit can change.
 find_limit:
         push    rbp
@@ -248,7 +257,7 @@ find_limit:
         mov     rax, rbx
         shr     rax, 4
         sub     rbx, rax
-        sub     rbx, 0x200000
+        sub     rbx, 0x200000 + RESERVE
         mov     eax, LEAST_LIMIT
         cmp     rbx, rax
         cmovl   rbx, rax
@@ -360,17 +369,56 @@ alloc:                                  ; rax = how many, rcx = the size of each
 .shared:
         cmp     byte [D(D_THREADED)], 0
         je      .carve
-        lea     rdx, [D(D_COMMON)]      ; all that are there, so nobody else has them
-        xchg    rax, [rdx+rcx*8]
+        lea     r10, [D(D_COMMON)]
+        lea     r10, [r10+rcx*8]
+        xchg    rax, [r10]              ; all that are there, so nobody else has them
         test    rax, rax
-        jnz     .got
+        jz      .carve
+        push    rsi                     ; 16 KB stay, and the others go back: a thread that kept them all would
+        push    rdi                     ; make each of the others ask for new ones
+        mov     rsi, rax
+        mov     edi, 0x4000
+.keep:  sub     edi, r11d
+        jle     .rest
+        mov     rdx, [rsi]
+        test    rdx, rdx
+        jz      .kept
+        mov     rsi, rdx
+        jmp     .keep
+.rest:  mov     rdi, [rsi]
+        test    rdi, rdi
+        jz      .kept
+        mov     qword [rsi], 0
+        mov     rsi, rax
+        call    common_back
+        mov     rax, rsi
+.kept:  pop     rdi
+        pop     rsi
+        jmp     .got
 .carve: mov     rax, [rbx+TH_CHUNK]
         lea     rdx, [rax+r11]
         cmp     rdx, [rbx+TH_CHUNKEND]
         ja      .chunk
         mov     [rbx+TH_CHUNK], rdx
         jmp     .done
-.chunk: push    r8
+.chunk: lea     r10, [D(D_CHUNKS)]      ; what is left of the chunk of a thread that ended
+        xor     eax, eax
+        xchg    rax, [r10]
+        test    rax, rax
+        jz      .fresh
+        mov     rdx, [rax+8]
+        mov     [rbx+TH_CHUNK], rax
+        mov     [rbx+TH_CHUNKEND], rdx
+        push    rdi
+        mov     rdi, [rax]
+        mov     qword [rax], 0
+        mov     qword [rax+8], 0
+        test    rdi, rdi
+        jz      .one
+        call    common_back
+.one:   pop     rdi
+        jmp     .carve
+.fresh: push    r8
         push    r9
         push    r11
         mov     eax, CHUNK
@@ -431,13 +479,33 @@ alloc:                                  ; rax = how many, rcx = the size of each
         test    rax, rax
         jz      .end
         mov     r8, [rsp]
-        SHARED  35
+        SHARED  36
         jnc     .end
         mov     rcx, [rsp]
         call    free.now
         xor     eax, eax
 .end:   pop     rcx
         ret
+
+; common_back: puts the list rdi, not 0, back where r10 points to: each block starts with the address of the next.
+; Whoever takes from such a list takes all of it, so no address is there twice. Changes rax, rdx and rdi.
+common_back:
+        xor     eax, eax
+        lock cmpxchg [r10], rdi
+        je      .r
+        xor     eax, eax                ; what was freed meanwhile goes in front
+        xchg    rax, [r10]
+        test    rax, rax
+        jz      common_back
+        mov     rdx, rax
+.last:  cmp     qword [rdx], 0
+        je      .join
+        mov     rdx, [rdx]
+        jmp     .last
+.join:  mov     [rdx], rdi
+        mov     rdi, rax
+        jmp     common_back
+.r:     ret
 
 ; own_pages: like os_pages, for alloc. If there is no room, what the heap of this thread does not use any
 ; more goes back to the system first.
@@ -481,7 +549,7 @@ free:
         cmp     qword [r10+TH_MARK], 0
         je      .now
         push    rcx
-        SHARED  36
+        SHARED  37
         pop     rcx
 .now:   mov     r8, rax
         mov     rax, [r8+OBJ_LEN]

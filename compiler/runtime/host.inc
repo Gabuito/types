@@ -76,6 +76,7 @@ write_error:
         push    rsi
         push    rdi
         push    rax
+        call    hold_writer             ; not in the middle of the message of a defect in another thread
         call    flush                   ; keep the order in which the program wrote
         pop     rax
         mov     rdx, [rax+OBJ_LEN]
@@ -84,7 +85,7 @@ write_error:
         call    os_write
         pop     rdi
         pop     rsi
-        ret
+        jmp     let_writer
 
 %if WINDOWS
 
@@ -455,7 +456,7 @@ launch:
         cmp     eax, 0x102              ; WAIT_TIMEOUT
         jne     .ended
         xor     r8d, r8d
-        SHARED  37                      ; publish
+        SHARED  38                      ; publish
         jz      .wait
         mov     rcx, r13                ; the task that runs it was cancelled: the program ends with its job
         SYSTEM  CloseHandle

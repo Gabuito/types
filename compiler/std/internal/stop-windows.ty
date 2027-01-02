@@ -4,6 +4,8 @@ import { addressOf, NOTHING, put32, zeros } from "std/internal/bytes";
 
 // Places in the list of src/image.ty.
 const CLOSE: u64 = 6; // CloseHandle
+const GET_TICKS: u64 = 36; // QueryPerformanceCounter
+const GET_TICK_RATE: u64 = 37; // QueryPerformanceFrequency
 const START: u64 = 61; // WSAStartup
 const SOCKET: u64 = 62; // WSASocketW
 const CLOSE_SOCKET: u64 = 63;
@@ -16,10 +18,15 @@ const SET_MODE: u64 = 74; // ioctlsocket
 const OPEN_THREAD: u64 = 90;
 const STOP_READING: u64 = 91; // CancelSynchronousIo
 
+const PROTECT: u64 = 92; // VirtualProtect
+
+const GUARD: u64 = 72; // after #here: at the start and after a stack overflow, the last address of the stack, or 0
+const KEPT: u64 = 0x11000; // for who tells it, and a page more: see STACK_LEFT in runtime/layout.inc
 const BELL: u64 = 16; // after #here: its number and 1 more
 const CONTEXT: u64 = 24;
 const EVENT: u64 = 40; // a number that changes to wake a thread that waits only for the time
 const NUMBER: u64 = 32; // of the thread, while it reads the input
+const TIME: u64 = 80; // two words for steadyHere
 const AT_BELL: u64 = 1;
 const LOW: u64 = 0xffffffff;
 
@@ -32,6 +39,18 @@ function field(at: u64): u64 uses memory.raw {
   raw {
     return ptr<u64>(#here() + at).read();
   }
+}
+
+// Nanoseconds since some moment, as steady in system-windows.ty. This one asks for no memory, so it can come where nothing may fail.
+export function steadyHere(): u64 uses memory.raw {
+  // The system writes in two fields of this thread.
+  raw {
+    #call(#imported(GET_TICKS), #here() + TIME, 0, 0, 0, 0, 0);
+    #call(#imported(GET_TICK_RATE), #here() + TIME + 8, 0, 0, 0, 0, 0);
+  }
+  const whole = field(TIME);
+  const second = field(TIME + 8);
+  return whole / second * 1_000_000_000 + whole % second * 1_000_000_000 / second;
 }
 
 export function isInside(): boolean {
@@ -106,11 +125,10 @@ export function wasStopped(bell: u64): boolean uses memory.raw {
 }
 
 export function ring(here: u64): void uses memory.raw {
-  const one = zeros(8);
-  // That thread does not end while this runs.
+  // That thread does not end while this runs. Any byte rings it: this asks for no memory.
   raw {
     const bell: u64 = ptr<u64>(here + BELL).read();
-    #call(#imported(SEND), bell - 1, addressOf(one), 1, 0, 0, 0);
+    #call(#imported(SEND), bell - 1, here + BELL, 1, 0, 0, 0);
   }
 }
 
@@ -136,4 +154,17 @@ export function interrupt(here: u64): boolean uses memory.raw {
     }
   }
   return true;
+}
+
+// After a stack overflow, the system no longer has the page that says when the stack ends. This puts it there again. At the
+// start, Wine has it, but without the room that the runtime asked for, and Windows, which has it, refuses this.
+export function guardStack(): void uses memory.raw {
+  const last = field(GUARD);
+  if (last !== 0) {
+    // Nothing is there now, and the system writes the old mode in a field that nobody uses meanwhile.
+    raw {
+      #call(#imported(PROTECT), last + 0x1000, KEPT, 0x104, #here() + GUARD, 0, 0); // PAGE_READWRITE and PAGE_GUARD
+      ptr<u64>(#here() + GUARD).write(0);
+    }
+  }
 }

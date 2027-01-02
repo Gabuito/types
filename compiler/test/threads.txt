@@ -1713,6 +1713,45 @@ function once(): void throws OutOfMemory {
 print(leftOver());
 ---
 false
+=== D0012 lock after a defect in another one
+***
+const m = new Mutex<u32[]>([1]);
+try scope({ containDefects: true }, (ref tasks) => { try tasks.spawn(() => { m.lock((ref all) => { const none: u32[] = []; all.push(2); all.push(none[0]); }); }); });
+print(m.isBroken());
+m.lock((ref all) => { print("never"); });
+---
+true
+=== D0001 a task in a scope without the option ends the process
+***
+try scope((ref tasks) => { try tasks.spawn(() => { const none: u32[] = []; print(none[0]); }); });
+=== D0001 the body of the scope is not contained
+***
+scope({ containDefects: true }, (ref tasks) => { const none: u32[] = []; print(none[0]); });
+=== D0008 join of a task that ended by a defect
+***
+try scope({ containDefects: true }, (ref tasks) => { const t = try tasks.spawn(() => { const none: u32[] = []; return none[0]; }); print(t.join()); });
+=== ok an error in lock breaks nothing, and repair takes the mark out only if it ends normally
+class Bad extends Error { readonly n: u32; }
+function put(m: Mutex<u32[]>, n: u32): void throws Bad { try m.lock((ref all) => { all.push(n); if (n === 0) { throw new Bad({ n }); } }); }
+function mend(m: Mutex<u32[]>, n: u32): void throws Bad { try m.repair((ref all) => { print(m.isBroken()); if (n === 0) { throw new Bad({ n }); } all.splice(0, all.length); }); }
+function half(m: Mutex<u32[]>): void throws ThreadFailed uses thread.start {
+  try scope({ containDefects: true }, (ref tasks) => { try tasks.spawn(() => { m.repair((ref all) => { const none: u32[] = []; all.push(9); all.push(none[0]); }); }); });
+}
+***
+const m = new Mutex<u32[]>([1]);
+try { try put(m, 0); } catch (e) { switch (e.kind) { case "Bad": print(`bad ${m.isBroken()}`); break; } }
+try half(m);
+print(m.isBroken());
+try { try mend(m, 0); } catch (e) { switch (e.kind) { case "Bad": print(`bad ${m.isBroken()}`); break; } }
+try { try mend(m, 1); } catch (e) { switch (e.kind) { case "Bad": break; } }
+print(`${m.isBroken()} ${m.lock((ref all) => all.length)}`);
+---
+bad false
+true
+true
+bad true
+true
+false 0
 === D0008 join of a cancelled task that had already ended
 ***
 try scope((ref tasks) => { const t = try tasks.spawn(() => u32(1)); print(t.join()); t.cancel(); print(t.join()); });

@@ -56,7 +56,7 @@ read_now:
         jz      .winerr
         mov     eax, [rsp+40]
 %else
-        IN_TASK 39                      ; input_begin
+        IN_TASK 40                      ; input_begin
         xor     edi, edi
         mov     rsi, r12
         mov     rdx, r13
@@ -159,7 +159,7 @@ read_some:
         lea     rsi, [rdi+OBJ_DATA]
         mov     rdx, [rdi]
 .l:     push    rdx
-        IN_TASK 39
+        IN_TASK 40
         pop     rdx
         xor     edi, edi
         xor     eax, eax
@@ -183,14 +183,14 @@ wait_input:
         mov     [rbp+24], rdx
         mov     [rbp+32], r8
         mov     [rbp+40], r9
-        IN_TASK 39
+        IN_TASK 40
         mov     rcx, [rbp+16]
         mov     rdx, [rbp+24]
         mov     r8, [rbp+32]
         mov     r9, [rbp+40]
         mov     qword [rsp+32], 0
         SYSTEM  ReadFile
-        IN_TASK 40                      ; input_end
+        IN_TASK 41                      ; input_end
         test    eax, eax
         leave
         ret

@@ -50,8 +50,8 @@ consts:
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
         dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
         dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
-        dd      part_files - blob, part_run - blob, part_stats - blob, part_live - blob
-        dd      part_thread - blob
+        dd      part_files - blob, part_run - blob, part_task - blob, part_stats - blob
+        dd      part_live - blob, part_thread - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -79,7 +79,7 @@ part_base:
         jmp     near %1
 %endmacro
 
-; Entry %1 of thread.inc, from a part that a program can have without that one. Changes rcx and rdx before it.
+; Entry %1 of task.inc, from a part that a program can have without that one. Changes rcx and rdx before it.
 %macro SHARED 1
         mov     rcx, [C(C_SHARE)]
         lea     rdx, [blob + ENTRY_SIZE*%1]
@@ -87,7 +87,7 @@ part_base:
         call    rcx
 %endmacro
 
-; Entry %1 of thread.inc, if this thread runs a task or the body of a scope. Changes what a call does, but rax.
+; Entry %1 of task.inc, if this thread runs a task or the body of a scope. Changes what a call does, but rax.
 %macro IN_TASK 1
         THREAD  r10
         cmp     qword [r10+TH_CONTEXT], 0
@@ -97,7 +97,7 @@ part_base:
         pop     rax
 %%no:
 %endmacro
-%define STOP_HERE    IN_TASK 38         ; stop_here: if it was cancelled, it ends
+%define STOP_HERE    IN_TASK 39         ; stop_here: if it was cancelled, it ends
 
 ; The state of this thread, to a register: any on Linux, and r10 on Windows, where it changes only that one.
 ; A single field on Linux can also be reached as [fs:TH_...].
@@ -276,6 +276,8 @@ run:
         mov     dword [rsp+40], STACK_LEFT ; without this, Windows ends the program with no message
         lea     rcx, [rsp+40]           ; when what is left is less than it needs to call on_exception
         SYSTEM  StackGuarantee
+        mov     rax, [gs:0x1478]
+        mov     [D(D_THREAD+TH_GUARD)], rax
         add     rsp, 48
 %endif
         cmp     qword [C(C_DEBUG)], 0
@@ -310,12 +312,12 @@ run:
         call    flush
         cmp     qword [C(C_DEBUG)], 0
         je      .quit
-        cmp     qword [C(C_SHARE)], 0
-        je      .count
         mov     r12d, ebx
         lea     rbx, [D(D_THREAD)]      ; the heap of the first thread
-        SHARED  34                      ; let_go, for what is `own` in a Mutex or a Channel
-        mov     ebx, r12d
+        cmp     qword [rbx+HP_SHARES], 0
+        je      .alone
+        SHARED  35                      ; let_go, for what is `own` in a Mutex or a Channel
+.alone: mov     ebx, r12d
 .count: lea     rsi, [s_live]
         call    err_z
         mov     rax, [D(D_LIVE)]
@@ -335,6 +337,12 @@ run:
         ud2
 
 quit:   ; ebx = exit code. Rsp is a multiple of 16 in who calls it
+        cmp     byte [D(D_THREADED)], 0
+        je      .now
+        sub     rsp, 8
+        SHARED  42                      ; stay, which does not return if only a task ends
+        add     rsp, 8
+.now:
 %if WINDOWS
         sub     rsp, 40
         mov     ecx, ebx
@@ -758,6 +766,8 @@ u64_digits:
 %include "stop.inc"
         PART    host
 %include "host.inc"
+        PART    task
+%include "task.inc"
         PART    stats
 %include "stats.inc"
 %include "live.inc"

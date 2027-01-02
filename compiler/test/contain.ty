@@ -1,0 +1,236 @@
+// Defects, overflows and missing memory that do not end the process: what contain.ts asks for, by the first argument.
+import { Response, serve, textResponse } from "std/http";
+import { listen, NetFailed } from "std/net";
+import { Atomic, Channel, Mutex, region, scope, Shared, ThreadFailed } from "std/thread";
+import { collectMemory, memoryStats } from "std/memory";
+
+interface Row { n: u64; text: string; }
+
+function deep(n: u64, ref all: u64[]): u64 { all[n % 4] = n; return deep(n + 1, ref all) + all[(n + 1) % 4]; }
+interface Box { n: u64; all: Map<u64, string>; }
+
+function fall(kind: u32, m: Mutex<Box>, zero: u64, out: Atomic<u64>): void throws ThreadFailed | OutOfMemory uses thread.start {
+  const mine = try alloc<u64>(10);
+  mine[0] = zero;
+  const some: u64[] = [1, 2, 3, 4];
+  if (kind === 0) { tell(some[zero + 9], out); }
+  if (kind === 1) { tell(deep(0, ref some), out); }
+  if (kind === 2) { m.lock((ref box) => { box.n++; tell(box.n / zero, out); }); }
+  if (kind === 3) { m.lock((ref box) => { box.n++; const a: u64[] = [1, 2, 3, 4]; tell(deep(0, ref a), out); }); }
+  if (kind === 4) {
+    try scope((ref tasks) => {
+      try tasks.spawn(() => { const other = try alloc<u64>(7); other[0] = 1; const x: u64[] = [1]; tell(x[zero + 1], out); });
+      const t = try tasks.spawn(() => u64(5));
+      while (true) { tell(t.join(), out); }
+    });
+  }
+  if (kind === 5) { const s = region(() => { const x: u64[] = [1]; return [x[zero + 2]]; }); tell(s.read()[0], out); }
+  if (kind === 6) { try scope((ref tasks) => { const other = try alloc<u64>(7); other[0] = 1; tell(some[zero + 9], out); }); }
+  if (kind === 7) { m.lock((ref box) => { region(() => { const x: u64[] = [1]; return [x[zero + 2]]; }); }); }
+  out.update((n) => n + 1_000_000);
+}
+function tell(n: u64, out: Atomic<u64>): void { out.update((x) => x + n * 0 + 1); }
+
+function kinds(): void uses io.out, thread.start {
+  const out = new Atomic<u64>(0);
+  for (let round: u32 = 0; round < 3; round++) {
+    for (let k: u32 = 0; k < 8; k++) {
+      const kind = k;
+      const m = new Mutex<Box>({ n: 0, all: new Map<u64, string>() });
+      const before = out.read();
+      try {
+        try scope({ containDefects: true }, (ref tasks) => {
+          try tasks.spawn(() => { try fall(kind, m, 0, out); });
+          try tasks.spawn(() => { out.update((n) => n + 1000); });
+        });
+      } catch (e) { switch (e.kind) { case "ThreadFailed": case "OutOfMemory": print("failed"); break; } }
+      print(`${kind} ${out.read() - before >= 1000} ${out.read() - before < 1_000_000} ${m.isBroken()}`);
+      if (m.isBroken()) {
+        m.repair((ref box) => { if (m.isBroken()) { box.n = 0; } });
+        print(`${m.isBroken()} ${m.lock((ref box) => box.n)}`);
+      }
+    }
+  }
+}
+
+
+function exhaust(kind: u32, m: Mutex<Map<u64, Row>>, l: Mutex<string[]>, out: Atomic<u64>): void throws OutOfMemory | ThreadFailed uses thread.start {
+  const mine = try alloc<u64>(1000);
+  mine[0] = 1;
+  let n: u64 = 1;
+  if (kind === 0) { const all: Row[] = []; while (n !== 0) { all.push({ n, text: `t${n}` }); n++; } }
+  if (kind === 1) { m.lock((ref all) => { let n: u64 = 1; while (n !== 0) { all.set(n, { n, text: `t${n}` }); n++; } }); }
+  if (kind === 2) { let t = "abc"; while (t.length > 0) { t = t + t; } }
+  if (kind === 3) { region(() => { const all: string[] = []; let n: u64 = 1; while (n !== 0) { all.push(`x${n}`); n++; } return all; }); }
+  if (kind === 4) { l.lock((ref all) => { const t = "abcdefgh".repeat(100_000); while (all.length < 1_000_000) { all.push(`${t}${all.length}`); } }); }
+  if (kind === 5) { const all = l.lock((ref all) => { for (let i: u64 = 0; i < 36; i++) { all.push("x".repeat(1_000_000)); } return copy all; }); out.update((x) => x + 1); }
+  if (kind === 8) { // no memory for what goes into the area
+    const big: string[] = [];
+    for (let i: u64 = 0; i < 20; i++) { big.push("x".repeat(1_000_000)); }
+    l.lock((ref all) => { for (const text of copy big) { all.push(text); } });
+  }
+  if (kind === 6) { const keep: Shared<string[]>[] = []; while (n !== 0) { const s = region(() => ["a".repeat(500_000)]); keep.push(s); n++; } }
+  if (kind === 7) {
+    const c = new Channel<string>(1_000_000);
+    while (n !== 0) { try { try c.send("a".repeat(100_000)); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } } n++; }
+  }
+  out.update((n) => n + 1_000_000);
+}
+
+function memories(): void uses io.out, thread.start, memory.read, memory.collect {
+  const out = new Atomic<u64>(0);
+  for (let round: u32 = 0; round < 3; round++) {
+    for (let k: u32 = 0; k < 9; k++) {
+      const kind = k;
+      const m = new Mutex<Map<u64, Row>>(new Map());
+      const l = new Mutex<string[]>([]);
+      const before = out.read();
+      try {
+        try scope({ containDefects: true }, (ref tasks) => {
+          try tasks.spawn(() => { try exhaust(kind, m, l, out); });
+        });
+      } catch (e) { switch (e.kind) { case "ThreadFailed": case "OutOfMemory": print("failed"); break; } }
+      print(`${kind} ${out.read() - before} ${m.isBroken()} ${l.isBroken()}`);
+      if (m.isBroken()) { m.repair((ref all) => { all.clear(); }); print(`${m.isBroken()} ${m.lock((ref all) => all.size)}`); }
+      if (l.isBroken()) { l.repair((ref all) => { all.splice(0, all.length); }); print(`${l.isBroken()} ${l.lock((ref all) => all.length)}`); }
+      collectMemory();
+      print(memoryStats().ownBytes < 4_000_000);
+      const then = memoryStats().processBytes;
+      const grew = l.lock((ref all) => { // the area still collects by itself, also after a copy out of it that had no memory
+        for (let i: u64 = 0; i < 400; i++) { all.push("x".repeat(100_000)); all.pop(); }
+        return memoryStats().processBytes;
+      });
+      print(grew < then + 16_000_000);
+    }
+  }
+}
+
+function fill(m: Mutex<Map<u64, Row>>): void throws ThreadFailed uses thread.start {
+  try scope({ containDefects: true }, (ref tasks) => {
+    try tasks.spawn(() => { m.lock((ref all) => { let n: u64 = 1; while (n !== 0) { all.set(n, { n, text: `t${n}` }); n++; } }); });
+  });
+}
+function take(held: Channel<own u8[]>): void { // all the memory that there is
+  let size: usize = 1_000_000;
+  while (size > 1000) {
+    try { const one = try alloc<u8>(size); try held.send(one); } catch (e) { switch (e.kind) { case "OutOfMemory": size /= 2; break; case "ChannelClosed": break; } }
+  }
+}
+function go(kind: u32): void throws ThreadFailed uses io.out, thread.start {
+  const held = new Channel<own u8[]>(100_000);
+  if (kind < 4) {
+    const m = new Mutex<Map<u64, Row>>(new Map());
+    try fill(m);
+    try scope({ containDefects: true }, (ref tasks) => {
+      try tasks.spawn(() => {
+        take(held);
+        if (kind === 0) { m.repair((ref all) => { all.clear(); }); }
+        if (kind === 1) { m.repair((ref all) => { for (let i: u64 = 0; i < 1000; i++) { all.delete(i); } }); }
+        if (kind === 2) { m.repair((ref all) => { for (let i: u64 = 0; i < 100_000; i++) { all.delete(i); } for (let i: u64 = 0; i < 1000; i++) { all.set(i, { n: i, text: `u${i}` }); } }); }
+        if (kind === 3) { const size = m.repair((ref all) => { all.clear(); return all.size; }); print(size); }
+      });
+    });
+    print(`${kind} ${!m.isBroken()}`);
+  } else {
+    const m = new Mutex<Shared<string[]>[]>([]);
+    const count: u32 = kind === 4 ? 50_000 : 100_000;
+    try scope({ containDefects: true }, (ref tasks) => {
+      try tasks.spawn(() => { m.lock((ref all) => { for (let i: u32 = 0; i < count; i++) { all.push(region(() => [`s${i}`])); } const none: u32[] = []; print(none[0]); }); });
+    });
+    try scope({ containDefects: true }, (ref tasks) => {
+      try tasks.spawn(() => { take(held); m.repair((ref all) => { all.splice(0, 10); }); });
+    });
+    print(`${kind} ${!m.isBroken()}`);
+  }
+}
+
+// ---------------------------------------------------------------- answers
+
+interface Grain { next: Grain | null; }
+interface Kept { first: Grain | null; }
+
+function answer(path: string, ref kept: Kept): Response uses io.out {
+  const none: u64[] = [];
+  let n: u64 = 1;
+  const some: u64[] = [1, 2, 3, 4];
+  switch (path) {
+    case "/index": return textResponse(200, `${none[usize(path.length)]}`);
+    case "/deep": return textResponse(200, `${deep(0, ref some)}`);
+    case "/memory": const all: string[] = []; while (n !== 0) { all.push("x".repeat(1000)); n++; } break;
+    case "/dust": while (n !== 0) { kept.first = { next: kept.first }; n++; } break;
+    default: break;
+  }
+  return textResponse(200, "ok");
+}
+
+function server(contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, memory.read {
+  let kept: Kept = { first: null };
+  const large = new Mutex<string[]>([]);
+  const listener = try listen({ port: 0 });
+  print(`port ${listener.port()}`);
+  try serve(listener, { containDefects: contains }, (request, control) => {
+    if (request.path === "/stop") { control.stop(); }
+    if (request.path === "/fill") {
+      large.lock((ref all) => { for (let i: u64 = 0; i < 30; i++) { all.push("x".repeat(1_000_000)); } });
+    }
+    if (request.path === "/out") { return textResponse(200, `${large.lock((ref all) => copy all).length}`); }
+    if (request.path === "/repair") { large.repair((ref all) => { all.splice(0, all.length); }); }
+    if (request.path === "/churn") {
+      let last = "";
+      for (let i: u64 = 0; i < 400; i++) { last = "x".repeat(100_000); }
+      return textResponse(200, last.length === 100_000 ? `${memoryStats().processBytes}` : "");
+    }
+    return answer(request.path, ref kept);
+  });
+  print("stopped");
+}
+
+// Four threads that answer, and a lock between them that the answers break and repair.
+function servers(): void throws NetFailed | ThreadFailed
+  uses io.out, io.err, net.listen, thread.start, memory.read {
+  const broken = new Mutex<u64[]>([1, 2, 3]);
+  try scope((ref tasks) => {
+    for (let i: u32 = 0; i < 4; i++) {
+      const listener = try listen({ port: 0 });
+      print(`port ${listener.port()}`);
+      try tasks.spawn(() => {
+        const some: u64[] = [1, 2, 3, 4];
+        try serve(listener, {}, (request, control) => {
+          switch (request.path) {
+            case "/stop": control.stop(); break;
+            case "/now": return textResponse(200, `${memoryStats().processBytes}`);
+            case "/deep":
+              let own: u64[] = [...some];
+              return textResponse(200, `${deep(0, ref own)}`);
+            case "/lock":
+              if (broken.isBroken()) {
+                broken.repair((ref all) => { all.splice(3, all.length); });
+              }
+              const size = broken.lock((ref all) => {
+                all.push(4);
+                return all[all.length];
+              });
+              return textResponse(200, `${size}`);
+            default: return textResponse(200, `${some[request.path.length]}`);
+          }
+          return textResponse(200, "ok");
+        });
+      });
+    }
+  });
+  print("stopped");
+}
+
+export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, memory.read, memory.collect {
+  const a = args();
+  try {
+    switch (a[0]) {
+      case "kinds": kinds(); break;
+      case "memories": memories(); break;
+      case "repair": try go(parse<u32>(a[1]) ?? 0); break;
+      case "servers": try servers(); break;
+      case "serve": try server(a[1] === "true"); break;
+      default: break;
+    }
+  } catch (e) { switch (e.kind) { case "ThreadFailed": case "NetFailed": print(e.kind); break; } }
+}

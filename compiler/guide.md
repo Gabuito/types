@@ -433,7 +433,7 @@ export function main(): 0 | 1 uses io.out {
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
-- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: they are to collect at a known moment, such as after loading a large file, and to measure.
+- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: these measure, or are for after a large file.
 - `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`, for threads. No two threads reach a value that one can change: the compiler refuses what a task captures or returns if it does not cross.
 
 ```ts
@@ -459,11 +459,11 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
 }
 ```
 
-  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. Read a `Shared` before it. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`.
+  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`. With `scope({ containDefects: true }, ...)`, a defect ends only its task; a `Mutex` it held needs `repair`.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.
-- `std/http`: `serve simulate matchPath queryValues findHeader header textResponse jsonResponse fileResponse sendRequest`.
+- `std/http`: `serve simulate matchPath queryValues findHeader header textResponse jsonResponse fileResponse sendRequest`. A defect in an answer is a 500.
 
 ```ts
 import { fileResponse, matchPath, Request, Response, serve, simulate, textResponse } from "std/http";
@@ -550,9 +550,9 @@ export function main(): 0 | 1 uses io.out {
 
 ## Defects and exit codes
 
-A defect is a mistake of the program. It cannot be caught and prints its place: `defect D0001 index_out_of_bounds at main.ty:12:5`. `D0002` is integer overflow, `D0003` division by zero, `D0004` a conversion that does not fit, `D0005` a bad shift, `D0006` `x!` with null, `D0007` stack overflow, `D0008` wrong use of the library, `D0009` a failed `assert`, `D0010` an array that grew while a method such as `map` or `sort` went through it: use `for...of`, or add after it.
+A defect is a mistake of the program: it has no `catch`, and prints its place: `defect D0001 index_out_of_bounds at main.ty:12:5`. `D0002` is integer overflow, `D0003` division by zero, `D0004` a conversion that does not fit, `D0005` a bad shift, `D0006` `x!` with null, `D0007` stack overflow, `D0008` wrong use of the library, `D0009` a failed `assert`, `D0010` an array that grew during a method such as `map` or `sort`: use `for...of`, or add after it.
 
-After `D0001`, the line `  index 5, length 3` has the wrong index. The next ones say who called, from the last call to the first, as in `  called by total at main.ty:30:9`: the function where the call is written, and its place. With more than 32 lines, the ones in the middle are only counted. They also follow `memory exhausted`.
+After `D0001`, the line `  index 5, length 3` has the wrong index. The next ones say who called, the last call first, as in `  called by total at main.ty:30:9`: the function where the call is written, and its place. They also follow `memory exhausted`.
 
 Exit codes: 0 to 99 from `main`; 101 defect; 103 `types run` with a program that does not compile; 105 out of memory; 106 the output could not be written.
 

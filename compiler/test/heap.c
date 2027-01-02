@@ -25,7 +25,7 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts reads from layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, PLAN_PARTS, PART_THREAD, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT and JOB_IMPORT.
+// heap.ts reads from layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, PLAN_PARTS, PART_TASK, CONST_SIZE, TH_SIZE, TLS_FIELD, HELD_FIELD, IAT, TLS_IMPORT and JOB_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD, D_HELD = CONST_SIZE + HELD_FIELD };
 enum { NEW_OBJECT = 1, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = MANAGED_CODE + 2 };
 enum { AREA_ENTER = 9, AREA_LEAVE = 10 }; // in the part with the threads
@@ -208,7 +208,7 @@ static void checkLarge(unsigned char *region, u64 stackEnd) {
   enter(TEXT_NEW, 8, 0, 0); // on Linux, the first blocks only come with the first use
   const u64 before = *(u64 *)(region + D_HELD);
   unsigned char *all = entries;
-  entries = text + *(uint32_t *)(region + PLAN_PARTS + PART_THREAD * 4);
+  entries = text + *(uint32_t *)(region + PLAN_PARTS + PART_TASK * 4);
   u64 area = enter(AREA_ENTER, 0, 0, 0);
   unsigned char *leaveArea = entries + AREA_LEAVE * ENTRY_SIZE;
   entries = all;

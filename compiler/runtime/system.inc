@@ -280,7 +280,7 @@ close_resource:
         je      .now
         push    rax
         push    rcx
-        SHARED  36                      ; own_forget
+        SHARED  37                      ; own_forget
         pop     rcx
         pop     rax
 .now:   push    rbp

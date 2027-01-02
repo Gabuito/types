@@ -57,13 +57,15 @@ start 4-quem-chamou-estragado called.ts --broken --count 300
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
 start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
 wait
+# Alone, as it gives run 75 ms after its time limit: with thirty tests beside it, the system alone can take twice that.
+start 5-processos process.ts
+wait
 start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
 start 5-colecoes-coleta collections.ts --seed "$((seed + 100))" --thousands 200 --collect
 start 5-hash hash.ts
 start 5-std std.ts
 start 5-json json.ts --seed "$seed"
-start 5-processos process.ts
 start 5-rede net.ts
 start 5-http http.ts
 start 5-presas inside.ts
@@ -73,6 +75,7 @@ start 5-tarefas threads.ts
 start 5-tarefas-coleta threads.ts --cases --collect
 start 5-esperas waiting.ts
 start 5-travas locks.ts --seed "$seed"
+start 5-conter contain.ts
 start 5-cancelar cancel.ts --seed "$seed"
 start 5-cancelar-coleta cancel.ts --collect --seed "$((seed + 100))" --count 1000
 start 5-opcoes scope.ts
@@ -148,6 +151,8 @@ start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 7-structs-wine structs.ts --wine --seed "$((seed + 1000))" --count 400 --layouts 80
 start 8-sistema-wine host.ts --wine
 wait
+start 8-processos-wine process.ts --wine
+wait
 start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
@@ -155,8 +160,8 @@ start 8-memoria-wine memory.ts --wine
 start 8-tarefas-wine threads.ts --cases --wine
 start 8-travas-wine locks.ts --real --seed "$seed" --wine
 start 8-cancelar-wine cancel.ts --wine --seed "$seed" --count 300
+start 8-conter-wine contain.ts --wine
 start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 50 --wine
-start 8-processos-wine process.ts --wine
 start 8-rede-wine net.ts --wine
 start 8-http-wine http.ts --wine --count 3000
 start 8-presas-wine inside.ts --wine --count 3000

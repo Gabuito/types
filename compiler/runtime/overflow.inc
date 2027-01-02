@@ -15,10 +15,19 @@ on_exception:
         sub     rsp, 32
         cmp     qword [r10+TH_FAULTED], 0 ; the system looks for who handles the other access, and it
         jne     .end                    ; can be that which ends the stack
-        mov     rcx, [rcx+8]
-        mov     rax, [rcx+0xf8]
-        mov     rdx, [rcx+0x98]
-        mov     rcx, [rcx+0x80]
+        mov     r9, [rcx+8]
+        cmp     byte [D(D_THREADED)], 0
+        je      .alone
+        SHARED  43                      ; fault_there
+        test    eax, eax
+        jz      .end
+        add     rsp, 32                 ; only the task ends: go on, in end_here
+        pop     rbx
+        mov     eax, -1
+        ret
+.alone: mov     rax, [r9+0xf8]
+        mov     rdx, [r9+0x98]
+        mov     rcx, [r9+0x80]
         call    overflowed
 .end:   mov     rcx, -1                 ; not in the program: ends with the code of the exception.
         mov     edx, 0xc00000fd         ; What the system does without this needs more stack
@@ -58,16 +67,17 @@ watch_stack:
         xor     esi, esi
         mov     eax, 131                ; sigaltstack
         syscall
+        lea     rax, [on_fault]
         call    .handler
         add     rsp, 32
         pop     rdi
         pop     rsi
         ret
-.handler:
+.handler:                               ; rax = who gets it from here on, or 0 = the system, which ends the process
         sub     rsp, 40
-        lea     rax, [on_fault]
         mov     [rsp], rax              ; struct sigaction
-        mov     eax, 0x8c000004         ; SA_SIGINFO, SA_RESTORER, SA_ONSTACK and SA_RESETHAND
+        mov     eax, 0x0c000004         ; SA_SIGINFO, SA_RESTORER and SA_ONSTACK. Not SA_RESETHAND: the stack of
+                                        ; another thread can end before this one puts the handler back
         mov     [rsp+8], rax
         lea     rax, [.restore]
         mov     [rsp+16], rax
@@ -85,8 +95,8 @@ watch_stack:
         syscall
 
 ; What the system calls: rsi = the signal, rdx = the registers. An address with nothing next to
-; rsp is the end of the stack. Anything else is not a defect of the program: it returns, the same
-; happens again, and this time the signal ends the process. One that came from a process does not
+; rsp is the end of the stack. Anything else is not a defect of the program: it gives the signal back to the
+; system and returns, the same happens again, and this time it ends the process. One that came from a process does not
 ; happen again by itself, so it is sent again.
 on_fault:
         cmp     dword [rsi+8], 0        ; SI_USER, SI_QUEUE, SI_TKILL
@@ -99,37 +109,23 @@ on_fault:
         add     rax, 128
         cmp     rax, 0x10000
         jae     .r
-        mov     rax, [rdx+168]          ; rip
-        mov     r8, rcx
-        mov     rcx, [rdx+152]
-        mov     rdx, r8
+        mov     r9, rdx
+        mov     rax, [r9+168]           ; rip
+        mov     rdx, rcx
+        mov     rcx, [r9+152]
         cmp     byte [D(D_THREADED)], 0
         je      .alone
-        push    rax                     ; it can happen in another thread before this one ends the process
-        push    rcx
-        push    rdx
+        SHARED  43                      ; fault_there
+        test    eax, eax
+        jnz     .go
+.r:     xor     eax, eax
         call    watch_stack.handler
-        pop     rdx
-        pop     rcx
-        pop     rax
+.go:    ret
 .alone: call    overflowed
-        cmp     byte [D(D_THREADED)], 0
-        je      .r
-        sub     rsp, 40                 ; the handler is there again: take it away, for the signal to end the process
-        xor     eax, eax
-        mov     [rsp], rax              ; SIG_DFL
-        mov     [rsp+8], rax
-        mov     [rsp+16], rax
-        mov     [rsp+24], rax
-        mov     edi, 11
-        mov     rsi, rsp
-        xor     edx, edx
-        mov     r10d, 8
-        mov     eax, 13                 ; rt_sigaction
-        syscall
-        add     rsp, 40
-.r:     ret
-.sent:  mov     eax, 39                 ; getpid
+        jmp     .r
+.sent:  xor     eax, eax
+        call    watch_stack.handler
+        mov     eax, 39                 ; getpid
         syscall
         mov     edi, eax
         mov     eax, 186                ; gettid
@@ -246,6 +242,17 @@ overflowed:
         dec     rax                     ; in the call, which may be the last thing in a function
         call    frame_of
         jnz     .who
+        THREAD  r10                     ; it can be of try_run, in the runtime: go on with who called that
+        mov     rcx, [r10+TH_MARK]
+.mark:  test    rcx, rcx
+        jz      .r
+        cmp     rcx, r13
+        je      .around
+        mov     rcx, [rcx+MK_PREVIOUS]
+        jmp     .mark
+.around:
+        add     r13, MK_RETURN
+        jmp     .back
 .r:     ret
 
 .found: mov     rdx, [rdi+8]

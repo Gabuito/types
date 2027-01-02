@@ -85,7 +85,6 @@
 %define HP_STARTED   192                ; when this collection started, in nanoseconds: see stats.inc
 %define HP_TIME      200                ; time of all the collections
 %define HP_LONGEST   208                ; and of the longest one
-%define HP_SHARES    216                ; handles of what is shared: see thread.inc
 %define HP_RANGES    224                ; in a collection, where what they lead to is: see share_ranges
 %define HP_RANGED    232                ; and how many of those there are
 %define HP_RAW       240                ; Linux: the address that the system gave, before HP_BASE
@@ -105,7 +104,8 @@
 %define HP_KNOWN     (HP_FEW + FEW_RANGES*24) ; the last packs that weigh counted here: PK_SERIAL << 20 | HP_CYCLE, in the pair
 %define CYCLES       0x100000
 %define KNOWN        64                 ; of places that the serial gives, the last one first. A power of two
-%if HP_SIZE != HP_KNOWN + KNOWN*8
+%define HP_OUTER     (HP_KNOWN + KNOWN*8) ; in an area that nobody has yet: the one that this thread had opened before, or 0
+%if HP_SIZE != HP_OUTER + 16
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
 
@@ -373,11 +373,17 @@ os_uncommit:
 ; exhausted: no memory, even after a collection. Ends the process.
 exhausted:
         ENDING
-        call    flush
+        THREAD  r10
+        mov     rcx, [r10+TH_CONTEXT]
+        test    rcx, rcx
+        jz      .tell
+        cmp     qword [rcx+16], 2       ; who contains it tells it
+        je      .end
+.tell:  call    flush
         lea     rsi, [s_exhausted]
         call    err_z
         call    who_called
-        mov     ebx, EXIT_EXHAUSTED
+.end:   mov     ebx, EXIT_EXHAUSTED
         call    quit
         ud2
 
@@ -526,10 +532,14 @@ gc_refill:
         jnz     .got
         ; what was in use may not be any more, even if nothing was given out since the last time
         cmp     r15d, 1
-        ja      exhausted
+        ja      .relief
         call    gc_give.all
         mov     r15d, 2
         jmp     .block
+.relief:
+        mov     eax, BLOCK
+        call    gc_relief
+        jnc     exhausted
 .collect:
         call    gc_collect
         mov     r15d, 1
@@ -548,6 +558,19 @@ gc_refill:
         mov     [r8+B_END], rax
         mov     qword [r8+B_FRESH], 1
         jmp     .block
+
+; gc_relief: there is no memory for rax bytes. The carry is set if who contains that made some: see std/internal/contains.ty.
+gc_relief:
+        THREAD  r10
+        mov     rcx, [r10+TH_CONTEXT]
+        test    rcx, rcx                ; no carry
+        jz      .r
+        cmp     qword [rcx+16], 2       ; 0 and 1 set it
+        jne     .no
+        SHARED  45                      ; relieve
+        ret
+.no:    clc
+.r:     ret
 
 ; gc_large: rax = bytes, more than SMALL_LIMIT; r11 = heap
 gc_large:
@@ -583,10 +606,15 @@ gc_large:
         test    rax, rax
         jnz     .got
         cmp     r14d, 1
-        ja      exhausted
+        ja      .relief
         call    gc_give.all
         mov     r14d, 2
         jmp     .take
+.relief:
+        mov     rax, r12
+        call    gc_relief
+        jc      .collect
+        jmp     exhausted
 .got:   mov     byte [rdx], BS_LARGE
         lea     rdi, [rdx+1]
         lea     rcx, [r13-1]
@@ -874,6 +902,7 @@ gc_careful:
 gc_collect:
         cmp     qword [rbx+HP_COPYING], 0
         jne     .copying
+        IN_TASK 44                      ; stack_room
         push    rbx
         push    rbp
         push    rsi

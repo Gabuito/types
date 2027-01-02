@@ -75,8 +75,10 @@ export function main(): void uses io.out { try { try f(1); } catch (e) { switch 
     [...always, ...managed]],
   ["esperar conexão", `import { listen } from "std/net"; ${main("net.listen", caught("const l = try listen({ port: 0 });", "NetFailed"))}`, waiting],
   ["conectar", `import { connect } from "std/net"; ${main("net.connect", caught('const c = try connect({ host: "a", port: 1 });', "NetFailed"))}`, [...sockets, "WSAPoll", "connect", "getsockopt"]],
-  ["simular HTTP", `import { simulate, textResponse } from "std/http"; ${main("io.out, io.err", 'print(simulate("", {}, () => textResponse(200, "")));')}`, [...always, ...managed, "CloseHandle"]],
-  ["servir HTTP", `import { serve, textResponse } from "std/http"; import { listen } from "std/net"; ${main("net.listen, io.err", caught('const l = try listen({ port: 0 }); try serve(l, {}, () => textResponse(200, ""));', "NetFailed"))}`, [...waiting, "BCryptGenRandom", "GetSystemTimePreciseAsFileTime", "SetConsoleCtrlHandler", "Sleep", "WSAPoll", "accept", "recv", "send", "shutdown"]],
+  // containDefects is a value that the program reads as it runs, so what contains defects is always there: VirtualProtect puts
+  // the guard of the stack back, and Sleep is the wait for a lock of the runtime
+  ["simular HTTP", `import { simulate, textResponse } from "std/http"; ${main("io.out, io.err", 'print(simulate("", {}, () => textResponse(200, "")));')}`, [...always, ...managed, "CloseHandle", "Sleep", "VirtualProtect"]],
+  ["servir HTTP", `import { serve, textResponse } from "std/http"; import { listen } from "std/net"; ${main("net.listen, io.err", caught('const l = try listen({ port: 0 }); try serve(l, {}, () => textResponse(200, ""));', "NetFailed"))}`, [...waiting, "BCryptGenRandom", "GetSystemTimePreciseAsFileTime", "SetConsoleCtrlHandler", "Sleep", "VirtualProtect", "WSAPoll", "accept", "recv", "send", "shutdown"]],
   ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), running],
 ];
 

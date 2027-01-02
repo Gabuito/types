@@ -37,7 +37,8 @@ graph_copy:
         SHARED  4                       ; cross_here: some of it can be of others, who may be reading it
         ret
         HEAP_FAR rcx, .near, .kept
-.own:   push    rbx
+.own:   IN_TASK 44                      ; stack_room
+        push    rbx
         push    rbp
         push    rsi
         push    rdi
@@ -89,7 +90,7 @@ graph_copy:
         call    .restore
         mov     qword [rbx+HP_COPYING], 0
         test    ebp, ebp
-        jnz     exhausted
+        jnz     .lost
         inc     ebp
         mov     qword [rbx+HP_STRESS], 0
         call    gc_give.all             ; what is free in small pieces can be what is missing
@@ -98,6 +99,10 @@ graph_copy:
         mov     rax, -1
         mov     [rbx+HP_TRIGGER], rax
         jmp     .again
+
+.lost:  pop     qword [rbx+HP_STRESS]
+        pop     qword [rbx+HP_TRIGGER]
+        jmp     exhausted
 
 ; Another piece for the list
 .page:  mov     eax, PG_SIZE

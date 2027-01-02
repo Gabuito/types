@@ -3,9 +3,10 @@
 // already. The compiler checks what a function that runs in another thread uses: see src/thread.ty.
 import { IDLE, NOTHING } from "std/internal/bytes";
 import { contextHere, ENDED, enterContext, leaveContext, passOn, put, recover, word } from "std/internal/contains";
+import { arrive, closeLoop, hereOf, leaveFiber, openFiber, openLoop, startFiber } from "std/internal/loop";
 import { closeBell, interrupt, isInside, ring, steadyHere } from "std/internal/stop";
-import { coreLimit, coresAround, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile, wake } from "std/internal/thread";
-import { FREE, HOLDS, letGo, M_BROKEN, PACK_VALUE, unlock } from "std/internal/waits";
+import { coreLimit, coresAround, coresHere, groupOf, levelOf, priorityHere, setPriority, stayIn, waitWhile } from "std/internal/thread";
+import { FREE, HOLDS, isFiber, isLooseHere, letGo, M_BROKEN, PACK_VALUE, restWhile, rouse, unlock } from "std/internal/waits";
 
 // The system did not give another thread.
 export class ThreadFailed extends Error {}
@@ -306,15 +307,24 @@ export function #newMutexOwned<T>(value: T, size: u64): Mutex<T> {
   return #given(shareControl(place));
 }
 
-// m.lock(f) and m.repair(f). What f receives is the address of the value: the compiler checks f with its type.
-export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => R throws E uses F, repairs: boolean): R throws E uses F {
-  #waits();
+// m.lock(f) and m.repair(f). What f receives is the address of the value: the compiler checks f with its type. HasTurn is true
+// with await: then the other tasks of the thread go on while this one waits.
+export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => R throws E uses F, repairs: boolean, hasTurn: boolean): R throws E uses F {
+  if (hasTurn) {
+    #waits();
+  } else if (#publish(0)) { // without await, nobody else goes on
+    #end();
+  }
   const place = mutex.#place;
   if (repairs) {
     #reserve(1); // one at a time, and before the line of the lock
   }
   #count(place - PACK_VALUE, 1); // it stays while this runs, even if nobody else has it
-  lock(place);
+  if (hasTurn && isFiber()) {
+    lockInTurn(place);
+  } else {
+    lock(place);
+  }
   put(#here() + HOLDS, place); // from here on, recover lets it go if there is a defect
   if (!repairs && word(place + M_BROKEN) !== 0) {
     letGo(place);
@@ -386,13 +396,12 @@ function runHolding<R extends Nullable, E extends Error, F extends Effect>(run: 
   return failed;
 }
 
-export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean): void throws E uses F {
-  #waits();
+export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean, hasTurn: boolean): void throws E uses F {
   const all: (value: u64) => u8 throws E uses F = (value) => {
     try f(value);
     return 0;
   };
-  try #lock(mutex, all, repairs);
+  try #lock(mutex, all, repairs, hasTurn);
 }
 
 export function #isBroken<T>(mutex: Mutex<T>): boolean {
@@ -451,7 +460,7 @@ const STOPPED: u64 = 3; // who called was cancelled, and its next #waits() ends 
 function restUntil(place: u64, event: u64, waiting: u64, ref start: u64, time: u64, ref isLoose: boolean): boolean {
   if (start === 0) {
     start = steadyHere();
-    isLoose = #isLoose();
+    isLoose = isLooseHere();
   }
   const spent = time === NOTHING ? 0 : steadyHere() - start;
   if (spent > time) {
@@ -467,7 +476,7 @@ function restUntil(place: u64, event: u64, waiting: u64, ref start: u64, time: u
 function tellOne(place: u64, event: u64, waiting: u64): void {
   if (word(place + waiting) !== 0) {
     #count(place + event, 1);
-    wake(place + event, false);
+    rouse(place + event, false);
   }
 }
 
@@ -666,6 +675,18 @@ function lock(address: u64): void {
   }
 }
 
+// The same, and the other tasks of the thread go on while this one waits. Who lets the lock go leaves it free, and awakes one
+// that waits in a thread and one that waits here: if it was for a task, and the thread of that task itself waited for the
+// lock, nobody would go on.
+function lockInTurn(address: u64): void {
+  if (#exchange(address, FREE, TAKEN)) {
+    return;
+  }
+  while (#swap(address, WANTED) !== FREE) {
+    restWhile(address, WANTED, NOTHING);
+  }
+}
+
 // A scope. The first word is the lock for all the others, and for those of its tasks and threads.
 const G_QUEUED: u64 = 8; // grows with each change that a thread without a task waits for,
 const G_ENDED: u64 = 16; // and with each task that ended
@@ -689,7 +710,8 @@ const G_CONTEXT: u64 = 152; // three words, of the body
 const G_OWNER: u64 = 176; // #here of who opened it
 const G_CONTAINS: u64 = 184; // 1 = a defect ends only the task,
 const G_BROKEN: u64 = 192; // and not 0 = one ends the scope, and what is around it, up to what contains it
-const GROUP: u64 = 200;
+const G_LOOP: u64 = 200; // 1 = the thread has `async` tasks since this scope, which ends that
+const GROUP: u64 = 208;
 
 const T_GROUP: u64 = 0;
 const T_WORK: u64 = 8; // a pack with the function
@@ -725,13 +747,13 @@ function rest(group: u64, event: u64, time: u64, listens: boolean): void {
     const isStopped = #publish(group + event);
     unlock(here);
     if (!isStopped) {
-      waitWhile(group + event, seen & 0xffffffff, time);
+      restWhile(group + event, seen & 0xffffffff, time);
     }
     lock(here);
     #publish(0);
     unlock(here);
   } else {
-    waitWhile(group + event, seen & 0xffffffff, time);
+    restWhile(group + event, seen & 0xffffffff, time);
   }
   lock(group);
 }
@@ -758,7 +780,7 @@ function settle(): void {
 
 function tell(group: u64, event: u64): void {
   #count(group + event, 1);
-  wake(group + event, true);
+  rouse(group + event, true);
 }
 
 // ---------------------------------------------------------------- threads
@@ -780,7 +802,7 @@ function serveTasks(record: u64): void {
   const group = word(record + W_GROUP);
   enterContext(record + W_CONTEXT, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
   let start = steadyHere();
-  let isLoose = #isLoose();
+  let isLoose = isLooseHere();
   lock(group);
   while (true) {
     const task = word(group + G_FIRST);
@@ -801,7 +823,7 @@ function serveTasks(record: u64): void {
         endTask(task, LOST);
       }
       start = steadyHere();
-      isLoose = #isLoose();
+      isLoose = isLooseHere();
       lock(group);
     } else if (word(group + G_CLOSED) !== 0) {
       break;
@@ -925,11 +947,13 @@ export interface ScopeOptions {
 // f captures crosses to another thread: numbers, text, structs, Shared, Atomic, own, and copy x of anything else.
 //: interface Tasks {
 //:   spawn<T>(f: () => T): Task<T> throws ThreadFailed uses thread.start;
+//:   spawn<T>(f: () => Promise<T>): Task<T>; // in this thread, in turns with the body, which is async: they change at each await
 //:   stats(): TaskStats;
 //:   cancel(): void; // each task that there is ends at its next call that can wait, and the body goes on
 //: }
 export interface Tasks {
   #group: u64;
+  #thrown: #Result | null; // the fields of the first error, if it is of an `async` task
 }
 
 // What a function that runs in another thread returns, when it ends. Its error is thrown by scope, not by join.
@@ -959,8 +983,8 @@ const SMALLEST_STACK: usize = 65_536;
 // Runs body, and returns what it returns once all of its tasks ended. It throws what body and the tasks throw.
 // options can be left out.
 //: function scope<R>(options: ScopeOptions, body: (ref tasks: Tasks) => R): R;
-export function scope<R extends Nullable, E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => R throws E uses F, drop: ((value: R) => void) | null, check: (options: ScopeOptions) => void throws C, takes: boolean): R throws E | C uses F {
-  const tasks: Tasks = { #group: 0 };
+export function scope<R extends Nullable, E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => R throws E uses F, drop: ((value: R) => void) | null, check: (options: ScopeOptions) => void throws C, takes: boolean, isAsync: boolean): R throws E | C uses F {
+  const tasks: Tasks = { #group: 0, #thrown: null };
   const run: () => #Held<R> throws E uses F = () => ({ value: try body(ref tasks) });
   const opens: () => void throws C = () => {
     #waits();
@@ -979,6 +1003,9 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     put(group + G_CONTAINS, options.containDefects === true ? 1 : 0);
     put(group + G_PRIORITY, options.priority === "low" ? 1 : options.priority === "high" ? 2 : 0);
     tasks.#group = group;
+    if (isAsync) {
+      hasLoop(group);
+    }
   };
   if (takes) { // what body has of outside is of nobody until it runs
     const refused = #tryRun(opens);
@@ -1012,6 +1039,9 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     unlock(group);
   }
   const late = finish(group);
+  if (word(group + G_LOOP) !== 0) {
+    closeLoop();
+  }
   why = why !== 0 ? why : word(group + G_BROKEN) !== 0 ? word(group + G_BROKEN) : late;
   const isStopped = #publish(0) || why !== 0; // what is around
   const error = word(group + G_ERROR);
@@ -1037,10 +1067,39 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
       put(#here() + PENDING, 0);
       #drop(pack);
       #throwFields(fields);
+    } else {
+      #throwFields(tasks.#thrown);
     }
     try again();
   }
   return held.value;
+}
+
+// The same, with an async body
+export function #scopeAsync<R extends Nullable, E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => Promise<R> throws E uses F, drop: ((value: R) => void) | null, check: (options: ScopeOptions) => void throws C, takes: boolean): R throws E | C uses F {
+  if (!takes) {
+    #waits();
+  }
+  const same: (ref tasks: Tasks) => R throws E uses F = (ref tasks) => try body(ref tasks);
+  return try scope(options, same, drop, check, takes, true);
+}
+
+export function #scopeAsyncNothing<E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => Promise<void> throws E uses F, check: (options: ScopeOptions) => void throws C, takes: boolean): void throws E | C uses F {
+  if (!takes) {
+    #waits();
+  }
+  const all: (ref tasks: Tasks) => u8 throws E uses F = (ref tasks) => {
+    try body(ref tasks);
+    return 0;
+  };
+  try scope(options, all, null, check, takes, true);
+}
+
+// From here on, the thread of this scope can have `async` tasks.
+function hasLoop(group: u64): void {
+  if (openLoop()) {
+    put(group + G_LOOP, 1);
+  }
 }
 
 export function #scopeNothing<E extends Error, F extends Effect, C extends Error>(options: ScopeOptions, body: (ref tasks: Tasks) => void throws E uses F, check: (options: ScopeOptions) => void throws C, takes: boolean): void throws E | C uses F {
@@ -1051,7 +1110,7 @@ export function #scopeNothing<E extends Error, F extends Effect, C extends Error
     try body(ref tasks);
     return 0;
   };
-  try scope(options, all, null, check, takes);
+  try scope(options, all, null, check, takes, false);
 }
 
 // Before the body runs: an option that asks for what the system does not give throws.
@@ -1085,7 +1144,7 @@ export function #checkNone(options: ScopeOptions): void {}
 // result that nobody took, and returns what recover says if there was none.
 function finish(group: u64): u64 {
   const start = steadyHere();
-  let isLoose = #isLoose();
+  let isLoose = isLooseHere();
   lock(group);
   let listens: boolean = true;
   while (word(group + G_WAITING) + word(group + G_RUNNING) !== 0) {
@@ -1140,7 +1199,7 @@ function freeResult(): void {
 // What a new task needs
 interface Places {
   task: u64;
-  worker: u64;
+  worker: u64; // or the fiber of an `async` task
   made: #Result | null; // the Task<T>. With T here, each T would be one more type of the program
 }
 
@@ -1215,6 +1274,102 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
 export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => void throws E uses F, takes: boolean): Task<u8> throws ThreadFailed uses thread.start, F {
   const all: () => u8 throws E uses F = () => { try f(); return 0; };
   return try #spawn(tasks, all, takes, null);
+}
+
+// tasks.spawn(async f). It runs in this thread, so what f has of outside is the same, and so is what it returns or throws.
+export function #spawnAsync<T extends Nullable, E extends Error, F extends Effect>(tasks: Tasks, f: () => Promise<T> throws E uses F, takes: boolean, drop: ((value: T) => void) | null): Task<T> uses F {
+  const run: () => #Held<T> throws E uses F = () => ({ value: try f() });
+  const places: Places = { task: 0, worker: 0, made: null };
+  const inside: () => void uses F = () => {
+    const task = places.task;
+    if (#publish(0)) { // it was cancelled before it started
+      if (takes) {
+        neverRuns(run);
+      }
+      #end();
+    }
+    if (takes) {
+      #tryRun(givesNone); // see #begin
+    }
+    const failed = #tryRun(run);
+    if (failed === ENDED) {
+      #end(); // starts goes on
+    }
+    if (failed !== 0) {
+      const fields = #fields();
+      if (fail(word(task + T_GROUP), failed, 0)) {
+        const mine: Tasks = #given(tasks); // for a parameter to be changed
+        mine.#thrown = #given(fields);
+      }
+      endTask(task, LOST);
+      return;
+    }
+    const held: #Held<T> = #result();
+    if (drop === null) {
+      const made: Task<T> = #given(places.made);
+      made.#held = #given(held);
+    } else {
+      put(task + T_RESULT, #seal(held)); // if nobody takes it, the scope frees it
+    }
+    endTask(task, FINISHED);
+  };
+  const starts: (fiber: u64) => void uses F = (_fiber) => {
+    const task = places.task;
+    arrive();
+    enterContext(task + T_CONTEXT, word(task + T_CONTEXT + 16));
+    if (#tryRun(inside) === ENDED) {
+      endStopped(task);
+    }
+    leaveContext(task + T_CONTEXT);
+    leaveFiber();
+  };
+  const free: (task: u64) => void = (task) => {
+    const held: #Held<T> = #unseal(word(task + T_RESULT));
+    drop!(held.value);
+  };
+  #publish(0); // see #closeChannel
+  const group = tasks.#group;
+  const prepares: () => void = () => {
+    const task = #take(TASK);
+    const mine: Places = #given(places);
+    mine.task = task;
+    const made: Task<T> = { #task: task, #held: null };
+    mine.made = #given(made);
+    if (drop !== null) {
+      put(task + T_DROP, #seal(free));
+    }
+    hasLoop(group);
+    mine.worker = openFiber(starts, word(group + G_STACK)); // the last that asks for memory
+  };
+  if (#tryRun(prepares) === ENDED) {
+    forget(places.task, 0);
+    if (takes) {
+      neverRuns(run);
+    }
+    #end();
+  }
+  add(group, places.task, places.worker);
+  return #given(places.made!);
+}
+
+export function #spawnAsyncNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => Promise<void> throws E uses F, takes: boolean): Task<u8> uses F {
+  const all: () => Promise<u8> throws E uses F = async () => { try await f(); return 0; };
+  return #spawnAsync(tasks, all, takes, null);
+}
+
+// This `async` task goes to the list, and has its turn when the body waits.
+function add(group: u64, task: u64, fiber: u64): void {
+  lock(group);
+  put(task + T_GROUP, group);
+  put(task + T_STATE, RUNNING);
+  put(task + T_HERE, hereOf(fiber));
+  put(task + T_CONTEXT, word(group + G_CONTEXT)); // the body was already cancelled, and did not see it yet
+  put(task + T_CONTEXT + 16, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
+  put(task + T_NEXT, word(group + G_TASKS));
+  put(group + G_TASKS, task);
+  put(group + G_RUNNING, word(group + G_RUNNING) + 1);
+  unlock(group);
+  startFiber(fiber);
 }
 
 // Run has variables with an owner, and never runs: it only lets them go. See #begin.
@@ -1394,7 +1549,7 @@ function waitUntil(task: u64, timeout: u32): void throws TimedOut {
 function waitFor(task: u64, time: u64): boolean {
   const group = word(task + T_GROUP);
   const start = steadyHere();
-  let isLoose = #isLoose();
+  let isLoose = isLooseHere();
   lock(group);
   while (word(task + T_STATE) < FINISHED) {
     const spent = time === NOTHING ? 0 : steadyHere() - start;

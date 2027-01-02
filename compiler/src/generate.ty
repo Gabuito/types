@@ -52,6 +52,7 @@ import {
   E_TRY,
   E_UNARY,
   E_WRITE,
+  FIBER_FUNCTIONS,
   FIRST_MANAGED,
   HOST_FUNCTIONS,
   K_NAME,
@@ -63,6 +64,7 @@ import {
   L_ENTER,
   L_ENVIRONMENT,
   L_FAILURE,
+  L_FIBER_OPEN,
   L_FLUSH,
   L_GIVEN,
   L_HASH_NUMBER,
@@ -75,6 +77,7 @@ import {
   L_INSIDE,
   L_IS_LOOSE,
   L_LET_OUTPUT,
+  L_LOT,
   L_MEMORY,
   L_MISUSE,
   L_ON_STOP,
@@ -249,6 +252,7 @@ import {
   PAGE,
   PARTS,
   PART_ARGS,
+  PART_ASYNC,
   PART_BASE,
   PART_COPY,
   PART_ENV,
@@ -730,7 +734,8 @@ function inLibrary(m: Compiler): boolean {
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
 // not use are filled with int3, and those after the last that it uses are not there at all.
-const INNER_ENTRIES: u64 = 9; // of runtime/task.inc, before those with a name here
+const INNER_ENTRIES: u64 = 9; // of runtime/task.inc, before those with a name here,
+const LOT_ENTRY: u64 = 47; // and the place of the last one
 
 export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const live: boolean = m.live !== null;
@@ -778,6 +783,11 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
       const f = globalSymbol(m, L_ENTER + i)!.func!;
       f.address = partStart(m, PART_TASK) + RT_ENTRY * (INNER_ENTRIES + i);
     }
+    for (let i: u64 = 0; i < FIBER_FUNCTIONS; i++) {
+      const f = globalSymbol(m, L_FIBER_OPEN + i)!.func!;
+      f.address = partStart(m, PART_ASYNC) + RT_ENTRY * i;
+    }
+    globalSymbol(m, L_LOT)!.func!.address = partStart(m, PART_TASK) + RT_ENTRY * LOT_ENTRY;
   }
 }
 
@@ -833,6 +843,12 @@ export function partsUsed(m: Compiler): u64 {
       parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
       parts = isOfTask(L_ENTER + i) ? parts : parts | 1 << PART_THREAD | 1 << PART_COPY;
     }
+  }
+  if (isPartUsed(m, L_LOT)) {
+    parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
+  }
+  if (isPartUsed(m, L_FIBER_OPEN)) {
+    parts = parts | 1 << PART_ASYNC;
   }
   if (isPartUsed(m, L_MEMORY)) {
     parts = parts | 1 << PART_STATS;

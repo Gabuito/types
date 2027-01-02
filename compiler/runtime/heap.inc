@@ -105,6 +105,7 @@
 %define CYCLES       0x100000
 %define KNOWN        64                 ; of places that the serial gives, the last one first. A power of two
 %define HP_OUTER     (HP_KNOWN + KNOWN*8) ; in an area that nobody has yet: the one that this thread had opened before, or 0
+%define HP_FIBERS    (HP_OUTER + 8)     ; the `async` tasks that have it, or 0: the collector looks at their stacks too
 %if HP_SIZE != HP_OUTER + 16
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
@@ -983,7 +984,9 @@ gc_collect:
 .not:   add     rdi, 8
         cmp     rdi, [rbx+HP_STACK]
         jb      .root
-        call    gc_drain
+        cmp     qword [rbx+HP_FIBERS], 0
+        jne     .fibers
+.drain: call    gc_drain
         call    gc_missed
         cmp     qword [rbx+HP_SHARES], 0
         je      .sweep
@@ -1011,6 +1014,35 @@ gc_collect:
         pop     rbp
         pop     rbx
         ret
+.fibers:                                ; the same, in the stacks of those that do not run now
+        push    qword [rbx+HP_FIBERS]
+.fiber: THREAD  r10
+        mov     rax, [rsp]
+        cmp     rax, [r10+TH_FIBER]
+        je      .next
+        mov     rdi, [rax+F_RSP]
+.word:  mov     rax, [rsp]
+        cmp     rdi, [rax+F_END]
+        jae     .next
+        mov     rax, [rdi]
+        add     rdi, 8
+        mov     rcx, rax
+        sub     rcx, r12
+        cmp     rcx, r13
+        jae     .other
+        call    gc_root
+        jmp     .word
+.other: cmp     qword [rbx+HP_RANGED], 0
+        je      .word
+        SHARED  1                       ; share_mark
+        jmp     .word
+.next:  mov     rax, [rsp]
+        mov     rax, [rax+F_NEXT]
+        mov     [rsp], rax
+        test    rax, rax
+        jnz     .fiber
+        pop     rax
+        jmp     .drain
 .far:   cmp     qword [rbx+HP_RANGED], 0 ; an address of what is shared, if there is any
         je      .not
         SHARED  1                       ; share_mark

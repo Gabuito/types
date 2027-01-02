@@ -1,5 +1,5 @@
 import { plain } from "./modules.ty";
-import { L_SPAWN, L_SPAWN_NOTHING } from "./defs.ty";
+import { L_SPAWN, L_SPAWN_ASYNC, L_SPAWN_ASYNC_NOTHING, L_SPAWN_NOTHING } from "./defs.ty";
 import { noteHolds } from "./costs.ty";
 import { mendAsync, takeAway } from "./async.ty";
 import {
@@ -8,6 +8,7 @@ import {
   E_WIDEN,
   FUNCTION_CLOSED,
   FUNCTION_JOINED,
+  FUNCTION_LITERAL,
   FUNCTION_TYPE,
   NONE,
   REPAIR_NONE,
@@ -33,7 +34,9 @@ export function checkWaits(ref m: Compiler): void {
   findWaits(ref m);
   partPromised(ref m);
   for (let f = m.functions; f !== null && m.hasAsync; f = f.next) {
-    if (f.isAsync && !f.library && f.kind !== FUNCTION_JOINED && !isOfInstance(f)) {
+    if (
+      f.isAsync && !f.library && (f.kind === 0 || f.kind === FUNCTION_LITERAL) && !isOfInstance(f)
+    ) {
       checkAsync(ref m, f);
     }
   }
@@ -108,7 +111,7 @@ function origin(f: Func): Func {
 function waitingGiven(m: Compiler, call: Call): Func | null {
   const callee = origin(call.func!);
   const name: u64 = plain(m, callee.name);
-  if (!callee.library || name === L_SPAWN || name === L_SPAWN_NOTHING) {
+  if (!callee.library || [L_SPAWN, L_SPAWN_NOTHING, L_SPAWN_ASYNC, L_SPAWN_ASYNC_NOTHING].includes(name)) {
     return null;
   }
   for (let given = call.given; given !== null; given = given.next) {

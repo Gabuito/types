@@ -56,6 +56,7 @@
         INNER_ENTRY stack_room
         INNER_ENTRY relieve
         INNER_ENTRY close_open
+        ENTRY   lot                     ; entry 47
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -410,12 +411,28 @@ fault_there:
 
 ; stack_room: if the stack is about to end, it ends here, and not in the middle of what changes an area, or of what has one
 ; of the locks of std. Only what runs in a task calls it: out of it, a defect ends the process, and nobody sees the rest.
+; The stack of an `async` task keeps what it touches, so this only looks at where it ends.
 stack_room:
+        THREAD  r10
+        mov     r10, [r10+TH_FIBER]
+        test    r10, r10
+        jz      .touch
+        mov     r10, [r10+F_LIMIT]
+        test    r10, r10
+        jz      .touch
+        add     r10, 24576 + 4096
+        cmp     rsp, r10
+        ja      .r
+.touch:
 %rep 6
         sub     rsp, 4096
         test    [rsp], eax
 %endrep
         add     rsp, 24576
+.r:     ret
+
+; #lot(): u64, the address of D_LOT
+lot:    lea     rax, [D(D_LOT)]
         ret
 
 ; is_stopped: eax = 1 and no zero flag if so, and the opposite if not. r10 = the state of this thread. Changes rcx.

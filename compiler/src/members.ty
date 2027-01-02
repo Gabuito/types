@@ -110,6 +110,10 @@ import {
   L_EXP,
   L_EXP_SINGLE,
   L_FAILURE,
+  L_FIBER_CLOSE,
+  L_FIBER_OPEN,
+  L_FIBER_ROOT,
+  L_FIBER_TURN,
   L_FIELDS,
   L_FILLED,
   L_FILL_ALL,
@@ -119,6 +123,8 @@ import {
   L_GIVE,
   L_HASH_NUMBER,
   L_HASH_TEXT,
+  L_HERE,
+  L_HOLD,
   L_IMPORTED,
   L_INCLUDES,
   L_INDEX_OF,
@@ -131,13 +137,7 @@ import {
   L_INPUT_TAKE,
   L_IS_LOOSE,
   L_JOIN,
-  L_HERE,
-  L_HOLD,
   L_KEEP,
-  L_PUBLISH,
-  L_RELEASE,
-  L_RESERVE,
-  L_WAITS,
   L_KEYS,
   L_KEY_BITS,
   L_LEAVE,
@@ -145,6 +145,7 @@ import {
   L_LISTENER_ACCEPT,
   L_LISTENER_PORT,
   L_LOG,
+  L_LOT,
   L_MAP,
   L_MAP_GET,
   L_MAP_KEYS,
@@ -165,14 +166,17 @@ import {
   L_POKE,
   L_POW,
   L_POWER,
+  L_PUBLISH,
   L_PUT,
   L_READER_LINE,
   L_READER_READ,
   L_READ_ALL,
   L_REFILL,
+  L_RELEASE,
   L_REPEAT,
   L_REPLACE_ALL,
   L_REPORT,
+  L_RESERVE,
   L_RESULT,
   L_REVERSE,
   L_REVERSE_ALL,
@@ -211,6 +215,7 @@ import {
   L_UNKEYS,
   L_UNSEAL,
   L_VALUE_AT,
+  L_WAITS,
   L_WALK,
   L_WINDOWS,
   L_WORD,
@@ -1994,6 +1999,11 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_RELEASE, all, all);
   try managedFunction(ref m, L_END, TY_VOID, 0);
   try managedFunction(ref m, L_RESERVE, TY_VOID, word);
+  try managedFunction(ref m, L_FIBER_OPEN, word, all | word << 8);
+  try managedFunction(ref m, L_FIBER_TURN, TY_VOID, word);
+  try managedFunction(ref m, L_FIBER_ROOT, TY_VOID, word);
+  try managedFunction(ref m, L_FIBER_CLOSE, TY_VOID, word);
+  try managedFunction(ref m, L_LOT, word, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

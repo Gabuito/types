@@ -51,7 +51,7 @@ consts:
         dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
         dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
         dd      part_files - blob, part_run - blob, part_task - blob, part_stats - blob
-        dd      part_live - blob, part_thread - blob
+        dd      part_live - blob, part_thread - blob, part_async - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -773,6 +773,8 @@ u64_digits:
 %include "live.inc"
         PART    thread
 %include "thread.inc"
+        PART    async
+%include "async.inc"
 text_end:
 
         [section .sites]

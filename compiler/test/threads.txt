@@ -2515,6 +2515,13 @@ function kept(): () => void uses time.sleep { const f: () => void uses time.slee
 const f = kept();
 f();
 scope(async (ref tasks) => { f(); });
+=== D0011 runProgram, which is not of std, in a value of a type without Promise
+function other(): void { try { const one = try alloc<u8>(1); try §runProgram(one); free(one); } catch (error) { switch (error.kind) { case "RunFailed": case "OutOfMemory": print("failed"); break; } } }
+function kept(): () => void uses process.run, io.out { const f: () => void uses process.run, io.out = other; return f; }
+***
+const f = kept();
+f();
+scope(async (ref tasks) => { tasks.spawn(async () => { f(); }); });
 === D0011 an async function called by a value of a type without Promise, in a task
 import { sleep } from "std/time";
 async function rest(): Promise<u32> { return 1; }

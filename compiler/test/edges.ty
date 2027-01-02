@@ -2,7 +2,7 @@
 // is still good for the others. Arguments: "stack" or "memory", and how many rounds of each kind.
 import { Atomic, Channel, ChannelClosed, Mutex, region, scope, Shared, Tasks, ThreadFailed } from "std/thread";
 
-const KINDS: u32 = 12;
+const KINDS: u32 = 14;
 
 function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks: Tasks): void
   throws ThreadFailed | ChannelClosed | OutOfMemory
@@ -64,6 +64,16 @@ function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks
     case 10:
       const cells = new Mutex<own u64[]>(try alloc<u64>(5));
       cells.lock((all) => { all[0] = n; });
+      break;
+    case 11:
+      const outer = try alloc<u64>(5);
+      try scope((ref inside) => {
+        try inside.spawn(() => { outer[0] = n; });
+      });
+      break;
+    case 12:
+      const read = try alloc<u64>(5);
+      scope({ threads: 1 }, (ref _inside) => { read[0] = n; });
       break;
     default:
       const u = try tasks.spawn(() => n + 1);

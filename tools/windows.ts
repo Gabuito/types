@@ -47,6 +47,7 @@ function prepare(): void {
   for (const name of helpers) {
     need(name, run(["x86_64-w64-mingw32-gcc", "-O1", "-w", "-static", "-o", join(folder, `${name}.exe`), join(root, "compiler", "test", `${name}.c`)]));
   }
+  need("hash", run([process.execPath, join(root, "compiler", "test", "hash.ts"), "--save", join(folder, "hash.exe")]));
 }
 
 const isDetailed = process.env["DETAILS"] === "true";

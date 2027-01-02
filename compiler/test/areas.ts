@@ -123,13 +123,13 @@ function borders(name: Name, place: Place): string[] {
 function canRead(name: Name, place: Place, copied = false): boolean {
   if (name.gone) return false;
   const between = borders(name, place);
-  if (name.kind === "own") return name.place === place; // no literal sees it, except the task that keeps it
+  if (name.kind === "own") return name.place === place; // no literal sees it, except those of canTake
   if (between.length === 0) return true;
   if (between.includes("spawn") && name.changes) return false;
   return (name.kind !== "obj" && name.kind !== "view") || (copied && !between.includes("spawn"));
 }
-// A task keeps what belongs to whoever opened it, in the body of the same scope.
-const canTake = (name: Name, place: Place) => !name.gone && place.kind === "spawn" && name.place === place.outer;
+// A task keeps what belongs to whoever opened it, and the body of a scope what is of outside. It can go through several.
+const canTake = (name: Name, place: Place | null): boolean => !name.gone && place !== null && (place === name.place || ((place.kind === "spawn" || place.kind === "scope") && canTake(name, place.outer)));
 // Who has a Mutex, or is called by who has one, cannot wait.
 const isHeld = (place: Place | null): boolean => place !== null && (place.kind === "lock" || isHeld(place.outer));
 // Two tasks that use the same Mutex would make the sum depend on who runs first.

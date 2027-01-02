@@ -184,6 +184,7 @@ import {
   W_WRAP,
   L_LOCK,
   L_LOCK_NOTHING,
+  L_FIBER_ROOT,
 } from "./defs.ty";
 import {
   CC_A,
@@ -851,7 +852,7 @@ export function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_LOT)) {
     parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
   }
-  if (isPartUsed(m, L_FIBER_OPEN)) {
+  if (isPartUsed(m, L_FIBER_ROOT)) {
     parts = parts | 1 << PART_ASYNC;
   }
   if (isPartUsed(m, L_MEMORY)) {
@@ -3577,7 +3578,7 @@ export function mayHold(m: Compiler, f: Func, n: Node): boolean {
 }
 
 function hasTasks(m: Compiler): boolean {
-  return !inLibrary(m) && (m.live !== null || isPartUsed(m, L_FIBER_OPEN));
+  return !inLibrary(m) && (m.live !== null || isPartUsed(m, L_FIBER_ROOT));
 }
 
 // A defect if it has. Keeps rax.

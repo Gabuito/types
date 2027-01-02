@@ -98,21 +98,24 @@ export function wasStopped(bell: u64): boolean {
   return wasRung(bell);
 }
 
-// Waits for that moment of steady, or until it is cancelled: who cancels changes the number at eventHere.
+// Waits for that moment of steady, or until it is cancelled: who cancels changes the number at eventHere. In an `async` task
+// the others have a turn, also if it is now.
 export function restHere(end: u64): void {
   const event = eventHere();
   let isLoose = isLooseHere();
+  let hasTurn = !isFiber();
   while (true) {
     const now = steady();
-    if (now >= end) {
+    if (now >= end && hasTurn) {
       break;
     }
-    const isLong = isLoose && end - now > IDLE * 1_000_000;
+    hasTurn = true;
+    const isLong = isLoose && now < end && end - now > IDLE * 1_000_000;
     const seen = seenHere();
     if (#publish(event)) {
       break;
     }
-    restWhile(event, seen, isLong ? IDLE * 1_000_000 : end - now);
+    restWhile(event, seen, isLong ? IDLE * 1_000_000 : now >= end ? 0 : end - now);
     if (isLong) {
       isLoose = false;
       #settle();

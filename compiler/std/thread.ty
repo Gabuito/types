@@ -948,10 +948,14 @@ export interface Tasks {
 export interface Task<T extends Nullable> {
   readonly #task: u64;
   readonly #handle: #Result; // of its pack
-  #held: #Result | null; // the #Held<T>, once it was asked for
+  readonly #held: #Kept; // also of what { ...task } makes
 }
 
 export interface #Result {}
+
+export interface #Kept {
+  value: #Result | null; // the #Held<T>, once it was asked for
+}
 
 // How many of each there are now.
 export interface TaskStats {
@@ -1242,7 +1246,7 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     mine.task = task;
     mine.worker = #take(WORKER);
     #count(pack, 1);
-    const made: Task<T> = { #task: task, #handle: #share(pack, task), #held: null };
+    const made: Task<T> = { #task: task, #handle: #share(pack, task), #held: { value: null } };
     mine.made = #given(made);
     if (drop !== null) {
       put(task + T_DROP, #seal(free));
@@ -1396,7 +1400,7 @@ export function #joinTakenWithin<T extends Nullable>(task: Task<T>, timeout: u32
 }
 
 function known<T extends Nullable>(task: Task<T>): T {
-  const before = task.#held;
+  const before = task.#held.value;
   if (before !== null) {
     const same: #Held<T> = #given(before);
     return same.value;
@@ -1405,8 +1409,10 @@ function known<T extends Nullable>(task: Task<T>): T {
     lost();
   }
   const held: #Held<T> = #unseal(word(task.#task + T_RESULT));
-  const mine: Task<T> = #given(task); // for a parameter to be changed
-  mine.#held = #given(held);
+  const mine: #Kept = #given(task.#held); // for a parameter to be changed
+  mine.value = #given(held);
+  #drop(word(task.#task + T_RESULT)); // the body of the scope, which is where a Task<T> can be, has what it says from here on
+  put(task.#task + T_RESULT, 0);
   return held.value;
 }
 

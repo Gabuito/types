@@ -1335,6 +1335,9 @@ function giveOwner(ref m: Compiler, ref n: Node, type: u64): void throws Limit {
   become(ref m, ref n, ref call);
 }
 
+const MORE: u64 = 0x8000000000000000; // in the size, if another #hold comes right after,
+const LAST: u64 = 0x4000000000000000; // and if this one came after others: see own_note in runtime/task.inc
+
 // #hold(n, size): #end frees it from here on. Size is that of an element, or 0 for a resource.
 function holding(ref m: Compiler, n: Node, size: u64): Node throws Limit {
   const bytes = try made(ref m, n, E_INT, TY_U64);
@@ -1596,8 +1599,6 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
   entry.taken = taken;
   const inside = try made(ref m, n, E_NAME, insideOf(m, type));
   inside.target = symbol;
-  let first = try released(ref m, inside); // until here, it was of who has the literal. In another thread, this does nothing
-  try giveOwner(ref m, ref first, type);
   const mine = try newLocal(ref m, n.value, type);
   mine.at = symbol.at;
   mine.constant = 1;
@@ -1605,7 +1606,7 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
   declared.value = n.value;
   declared.note = NONE;
   declared.flag = 1;
-  declared.first = first;
+  declared.first = inside; // beginTaken gives it an owner
   declared.target = mine;
   declared.next = f.takes;
   f.takes = declared;
@@ -1616,8 +1617,25 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
 export function beginTaken(ref m: Compiler, ref f: Func): void throws Limit {
   const body = f.body!;
   let last = f.takes!;
-  while (last.next !== null) {
-    last = last.next!;
+  let holds: Node | null = null;
+  // #hold(#release(x)) of all of them, and only then const x = #owned(x), which can end for lack of memory.
+  for (let one: Node | null = f.takes; one !== null; one = one.next) {
+    last = one;
+    const mine = one.first!;
+    const type: u64 = one.target!.type;
+    const again = try made(ref m, mine, E_NAME, mine.type);
+    again.target = mine.target;
+    const gone = try released(ref m, again); // until here, it was of who has the literal. In another thread, this does nothing
+    const more: u64 = holds !== null ? MORE : one.next !== null ? LAST : 0; // this one comes before those
+    const note = try made(ref m, mine, S_EXPRESSION, 0);
+    note.first = try holding(ref m, gone, (isResource(type) ? 0 : sizeOf(m, heldBy(type))) | more);
+    note.next = holds;
+    holds = note;
+    const owned = try made(ref m, mine, E_CALL, type);
+    owned.value = L_OWNED;
+    owned.extra = type;
+    owned.first = try link(ref m, mine, mine, null);
+    one.first = owned;
   }
   const begin = ofThread(m, L_BEGIN);
   const call = try made(ref m, last, E_CALL, TY_VOID);
@@ -1626,7 +1644,12 @@ export function beginTaken(ref m: Compiler, ref f: Func): void throws Limit {
   call.detail = try noteCall(ref m, begin);
   call.flag = 1;
   last.next = try link(ref m, last, call, body.first);
-  body.first = f.takes;
+  let end = holds!;
+  while (end.next !== null) {
+    end = end.next!;
+  }
+  end.next = f.takes;
+  body.first = holds;
 }
 
 function writtenHere(ref m: Compiler, options: Node): void throws Rejected {

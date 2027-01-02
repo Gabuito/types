@@ -2,8 +2,7 @@
 // in the place of this, with the same functions: nothing can be cancelled there. See src/load.ty.
 import { IDLE } from "std/internal/bytes";
 import { ENDED, put, word } from "std/internal/contains";
-import { eventHere, isInside as isTask, listenHere as listen, seenHere, wasStopped as wasRung } from "std/internal/stop";
-import { steady } from "std/internal/system";
+import { eventHere, isInside as isTask, listenHere as listen, seenHere, steadyHere, wasStopped as wasRung } from "std/internal/stop";
 import { waitWhile, wake } from "std/internal/thread";
 
 export const STOPPED: u64 = 0xffffffffffffffef; // a failure: it was cancelled while it waited, and has to end
@@ -48,7 +47,7 @@ export function restHere(end: u64): void {
   const event = eventHere();
   let isLoose = #isLoose();
   while (true) {
-    const now = steady();
+    const now = steadyHere();
     if (now >= end) {
       break;
     }

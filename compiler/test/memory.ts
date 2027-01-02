@@ -152,7 +152,7 @@ function faked(name: string, own: string, files: Record<string, string>, limit: 
 }
 // From 30,000 to 90,000 tasks in the same scope, only the first collection of each of its two threads can still add something.
 // Before, they left from 8 to 23 MB.
-const sums: Record<string, string> = { joined: "4050045000", kept: "4041049950", reversed: "4050045000", alone: "0", cancelled: "0", broken: "0", owned: "4050045000" };
+const sums: Record<string, string> = { joined: "4050045000", kept: "4041049950", reversed: "4050045000", alone: "0", cancelled: "0", broken: "0", owned: "4050045000", large: "500000000" };
 for (const [way, sum] of Object.entries(sums)) jobs.push(async () => {
   const ended = await start([records, way]);
   const [third, last, all] = ended.out.split("\n");

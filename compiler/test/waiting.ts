@@ -34,7 +34,7 @@ const short: Record<string, Set<string>> = {
 // The functions of the runtime, and those that the compiler writes, called with a # or as the language has them.
 const blocking = words("readInput readInputPart readAll readLine #inputFill #inputLine #inputTake #readAll #readLine #reserve");
 const quick = words(`#Map #answer #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #end #enter #environment #exchange #exhausted #failure
-  #fiberClose #fiberOpen #fiberRoot #fiberTurn #lot #measure
+  #fiberClose #fiberOpen #fiberRoot #fiberTurn #lot #measure #due
   #fields #flush #give #given #here #hold #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
   #owned #peek #place #plain #publish #put #release #report #result #run #same #seal #settle #share #stops #swap #take #test #text #textOf
   #throwFields #thrower #thrown #tryRun #unseal #waits #windows Array Map Set alloc bitsOf checked f32 f64 free i16 i32 i64 i8

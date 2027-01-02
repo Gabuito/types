@@ -252,7 +252,7 @@ if (limited !== null) {
 // ---------------------------------------------------------------- what each answer keeps, in answers.ty
 // /kept/form/garbage. Form 3 stores it in what the server has, and in form 4 an `async` task of the answer keeps half of it.
 // Form 6 copies what it has, in form 7 it crosses to a Mutex and back, 8 is one large object, and 9 is one after the other.
-const COSTS = [2.1, 1.1, 1.2, 0, 1.3, 0, 4.8, 3.6, 1, 1.5]; // what the memory of each form takes, by byte asked for
+const COSTS = [2.1, 1.1, 1.2, 0, 1.3, 0, 4.8, 6, 1, 1.5]; // what the memory of each form takes, by byte asked for
 const answerers = build("answers");
 let state = BigInt(seed) * 2654435761n + 1n;
 const draw = (below: number) => {
@@ -274,6 +274,12 @@ for (let i = 0; i < count; i++) {
     expect(`kept ${i} ${isAsync} ${limit} ${asked.map((one) => one.path).join(",")}`, [ended.exit, ended.out.trim(), clean(debug, ended.err)], [0, asked.map((one) => one.wanted).join(" "), true], ended.err.slice(-300));
   }]);
 }
+// An answer that passes the limit with what comes out of a Mutex, or inside of a lock or a repair, leaves it whole for the next
+for (const { file, debug } of answerers) for (const isAsync of [false, true]) for (const form of [0, 1, 2, 3, 4]) jobs.push(["locked", async () => {
+  const ended = await start([file, "locked", "1000000", `${isAsync}`, `/2/${form},/40/${form},/2/${form},/1/0,/1/3`], false).ended;
+  const wanted = `200 ${form === 2 ? "200" : "503."} 200 200 200`;
+  expect(`locked ${form} ${isAsync} ${debug}`, [ended.exit, ended.out.trim(), clean(debug, ended.err)], [0, wanted, true], ended.err.slice(-300));
+}]);
 jobs.push(["zero", async () => {
   const ended = await start([answerers[0]!.file, "alone", "0", "true", "/0/0/0"], false).ended;
   expect("zero", [ended.exit, ended.err.includes("defect D0008 ")], [101, true], ended.err);

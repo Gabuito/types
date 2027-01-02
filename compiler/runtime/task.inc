@@ -57,6 +57,7 @@
         INNER_ENTRY relieve
         INNER_ENTRY close_open
         ENTRY   lot                     ; entry 47
+        ENTRY   due
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -442,6 +443,15 @@ stack_room:
 ; #lot(): u64, the address of D_LOT
 lot:    lea     rax, [D(D_LOT)]
         ret
+
+; #due(): void. Measures the answer that runs here, if it is time to: see gc_due.
+due:    push    rbx
+        HEAP    rbx, .far, .got
+        call    gc_due
+        pop     rbx
+        jnc     exhausted
+        ret
+        HEAP_FAR rbx, .far, .got
 
 ; is_stopped: eax = 1 and no zero flag if so, and the opposite if not. r10 = the state of this thread. Changes rcx.
 is_stopped:

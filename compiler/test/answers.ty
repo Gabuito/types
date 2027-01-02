@@ -16,6 +16,11 @@ interface Held {
   places: Map<u32, string>;
 }
 
+struct Two {
+  a: u64;
+  b: u64;
+}
+
 // Keeps some of these bytes in one of the forms
 function keep(ref held: Held, form: u64, bytes: u64): void {
   let left = bytes;
@@ -173,6 +178,54 @@ function alone(isAsync: boolean, limit: usize, paths: string): void uses io.out,
   print(output.split("HTTP/1.1 ").slice(1).map((one) => one.slice(0, 3)).join(" "));
 }
 
+// Each answer keeps what comes out of the Mutex of the server, or asks for it inside, until it ends. Then others use that one.
+async function locks(request: Request, m: Mutex<Held>, zero: Mutex<Two>): Promise<Response> {
+  const n = numbers(request); // how many times, and how
+  let all: u64[][][] = [];
+  for (let i: u64 = 0; i < n[0]; i++) {
+    switch (n[1]) {
+      case 0: all.push(await m.lock((ref held) => copy held.lists)); break;
+      case 1: all.push(await m.repair((ref held) => copy held.lists)); break;
+      case 2: // what it asks for inside is garbage later, if the lock is over
+        await m.lock((ref held) => {
+          held.pieces = null;
+          waste(3_000_000);
+        });
+        break;
+      case 3: // in the area of the answer, as a struct has none of its own
+        all.push(await zero.lock((ref value) => {
+          const lists: u64[][] = [];
+          for (let j: u64 = 0; j < 100; j++) {
+            lists.push(new Array<u64>(125).fill(j));
+          }
+          value.a += 1;
+          return copy lists;
+        }));
+        break;
+      default: // one large object each time
+        all.push(await zero.lock((ref value) => {
+          value.a += 1;
+          const list = new Array<u64>(12_500).fill(value.a);
+          return [copy list];
+        }));
+    }
+  }
+  return textResponse(200, `${all.length} ${m.isBroken() || zero.isBroken()}`);
+}
+
+function locked(isAsync: boolean, limit: usize, paths: string): void uses io.out, io.err {
+  const input = paths.split(",").map((path) => `GET ${path} HTTP/1.1\r\nHost: a\r\n\r\n`).join("");
+  let held = newHeld();
+  keep(ref held, 0, 100_000);
+  const m = new Mutex<Held>(copy held);
+  const zero = new Mutex<Two>({ a: 0, b: 0 });
+  const options: ServeOptions = { containDefects: true, answerMemoryLimit: limit };
+  const output = isAsync
+    ? simulate(input, options, async (request) => await locks(request, m, zero))
+    : simulate(input, options, (request) => locks(request, m, zero));
+  print(output.split("HTTP/1.1 ").slice(1).map((one) => `${one.slice(0, 3)}${one.endsWith("false") ? "" : "."}`).join(" "));
+}
+
 function server(limit: usize, contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, memory.read, time.read, time.sleep {
   let stored = newHeld();
   const listener = try listen({ port: 0 });
@@ -227,6 +280,7 @@ export function main(): void uses io.out, io.err, os.args, net.listen, memory.re
   try {
     switch (a[0]) {
       case "alone": alone(a[2] === "true", limit, a[3]); break;
+      case "locked": locked(a[2] === "true", limit, a[3]); break;
       case "serve": try server(limit, a[2] === "true"); break;
       default: break;
     }

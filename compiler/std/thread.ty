@@ -387,6 +387,7 @@ export function #lock<T, R extends Nullable, E extends Error, F extends Effect>(
   if (repairs) {
     #reserve(0);
   }
+  #due(); // the limit of an answer waits for the end of this
   if (failed !== 0) {
     const again: () => R throws E uses F = #thrower(failed);
     #throwFields(back); // nothing comes between this and the error, because a collection would not see it

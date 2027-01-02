@@ -33,6 +33,12 @@ static const u64 vectors[64] = {
   0x6ca4ecb15c5f91e1, 0x9f626da15c9625f3, 0xe51b38608ef25f57, 0x958a324ceb064572,
 };
 static unsigned char *entries;
+// Who draws the secret looks in the state of its thread at whether a task runs here, and zeros say that none does.
+#ifdef _WIN32
+static u64 state[TH_SIZE / 8 + 8];
+#else
+static __thread volatile u64 state[TH_SIZE / 8]; // the only thread variable, so it sits right before fs, as in heap.c
+#endif
 
 static u64 enter(int entry, u64 a) {
   void *target = entries + entry * ENTRY_SIZE;
@@ -59,6 +65,13 @@ int main(int argc, char **argv) {
   entries = text + *(uint32_t *)(region + PLAN_MANAGED);
 #ifdef _WIN32
   ((void **)(region + IAT_AT))[RANDOM_IMPORT] = (void *)BCryptGenRandom;
+  DWORD place = TlsAlloc();
+  if (place == TLS_OUT_OF_INDEXES || !TlsSetValue(place, state + TH_SIZE / 8)) return 2;
+  *(u64 *)(region + CONST_SIZE + D_TLS) = place;
+#else
+  u64 self;
+  __asm__("mov %%fs:0, %0" : "=r"(self));
+  if ((u64)(state + TH_SIZE / 8) != self) { printf("FALHOU: o estado não está logo antes de fs\n"); return 1; }
 #endif
   u64 *secret = (u64 *)(region + CONST_SIZE + D_SECRET);
 

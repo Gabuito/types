@@ -3,7 +3,7 @@
 // Usage: node compiler/test/contain.ts [--wine] [--only NAME]
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, exe, windows, wine, workFolder } from "./system.ts";
@@ -283,6 +283,19 @@ for (const { file, debug } of answerers) {
     await ask(port, "/stop");
   }, ({ exit, out, err }) => expect(`end of most ${debug}`, [exit, out.endsWith("stopped\n"), err.split("in the answer to GET /hold").length - 1, clean(debug, err)], [0, true, 3, true], err.slice(-500)), [file, "serve", "0", "true"]);
 }
+// What an answer that waits in a small function takes, with its stack and its request. Wine is not what is measured.
+if (wine === null) serving("parked", true, false, false, async (port) => {
+  const idle = await Promise.all(Array.from({ length: 1000 }, () => new Promise<Socket>((done) => { const socket = connect(port, "127.0.0.1", () => done(socket)).on("error", () => {}); })));
+  await pause(500);
+  const before = Number((await ask(port, "/bytes")).slice(4));
+  for (const socket of idle) socket.write("GET /park HTTP/1.1\r\nHost: a\r\n\r\n");
+  await pause(1500);
+  const each = (Number((await ask(port, "/bytes")).slice(4)) - before) / idle.length;
+  console.log(`${Math.round(each)} bytes for each answer that waits`);
+  expect("parked", each > 0 && each < 16_384 || each, true);
+  for (const socket of idle) socket.destroy();
+  await ask(port, "/stop");
+}, ({ exit, err }) => expect("end of parked", exit, 0, err), [answerers[0]!.file, "serve", "0", "true"]);
 serving("over", false, false, false, async (port) => expect("without containing", await ask(port, "/2500000/0/0"), "closed"), ({ exit, err }) =>
   expect("exit without containing", [exit, err.includes("memory exhausted\n")], [105, true], err), [answerers[0]!.file, "serve", "1000000", "false"]);
 

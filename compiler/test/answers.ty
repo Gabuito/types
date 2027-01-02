@@ -1,5 +1,6 @@
 // What each answer of a server keeps alive: what contain.ts asks for, by the first argument.
 import { Request, Response, serve, ServeOptions, simulate, textResponse } from "std/http";
+import { memoryStats } from "std/memory";
 import { listen, NetFailed } from "std/net";
 import { scope } from "std/thread";
 import { elapsed, sleep } from "std/time";
@@ -113,7 +114,7 @@ function alone(isAsync: boolean, limit: usize, paths: string): void uses io.out,
   print(output.split("HTTP/1.1 ").slice(1).map((one) => one.slice(0, 3)).join(" "));
 }
 
-function server(limit: usize, contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, time.read, time.sleep {
+function server(limit: usize, contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, memory.read, time.read, time.sleep {
   let stored = newHeld();
   const listener = try listen({ port: 0 });
   print(`port ${listener.port()}`);
@@ -121,6 +122,13 @@ function server(limit: usize, contains: boolean): void throws NetFailed uses io.
   try serve(listener, options, async (request, control) => {
     if (request.path === "/stop") {
       control.stop();
+      return textResponse(200, "");
+    }
+    if (request.path === "/bytes") {
+      return textResponse(200, `${memoryStats().processBytes}`);
+    }
+    if (request.path === "/park") {
+      await sleep(3000);
       return textResponse(200, "");
     }
     if (request.path.startsWith("/hold")) { // keeps so much for a while
@@ -154,7 +162,7 @@ function server(limit: usize, contains: boolean): void throws NetFailed uses io.
   print("stopped");
 }
 
-export function main(): void uses io.out, io.err, os.args, net.listen, time.read, time.sleep {
+export function main(): void uses io.out, io.err, os.args, net.listen, memory.read, time.read, time.sleep {
   const a = args();
   const limit = parse<usize>(a[1]) ?? 0;
   try {

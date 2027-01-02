@@ -95,7 +95,9 @@ function program(seed: number, broken: Rule | null): Made {
     const text = [
       'import { Mutex } from "std/thread";',
       "function apply(f: (x: u32) => u32): u32 { return f(5) % 1000; }",
-      `${word("async ")}function later(f: (x: u32) => ${back}): ${back} { return (${word("await ")}f(6)) % 1000; }`,
+      seed % 4 < 2
+        ? `${word("async ")}function later(f: (x: u32) => ${back}): ${back} { return (${word("await ")}f(6)) % 1000; }`
+        : `${word("async ")}function later<E extends Error, F extends Effect>(f: (x: u32) => ${back} throws E uses F): ${back} throws E uses F { return (try ${word("await ")}f(6)) % 1000; }`,
     ];
     text.push(`${word("async ")}function one(x: u32): ${back} { return x; }`);
     const call = (to: number, x: string) => (to === FUNCTIONS ? `m.lock((ref v) => { v[0] += 1; return v[0] + ${x}; })` : isOfStd(to) ? `Math.min(u32(${x}), 900)` : `f${to}(m, ${x})`);

@@ -2334,3 +2334,32 @@ async function same(list: u32[]): Promise<u32[]> { return list; }
 print(try f());
 ---
 2
+=== ok async functions with the errors and the effects of what they are given
+import { sleep } from "std/time";
+class Bad extends Error {}
+async function each<T, E extends Error, F extends Effect>(list: T[], f: (x: T) => Promise<T> throws E uses F): Promise<T[]> throws E uses F {
+  const made: T[] = [];
+  for (const x of list) { made.push(try await f(x)); }
+  return made;
+}
+async function kept<E extends Error, F extends Effect>(f: () => Promise<u32> throws E uses F): Promise<() => Promise<u32> throws E uses F> { return f; }
+function same<E extends Error, F extends Effect>(f: () => Promise<u32> throws E uses F): () => Promise<u32> throws E uses F { return f; }
+async function one(x: u32): Promise<u32> throws Bad uses time.sleep { await sleep(1); if (x > 5) { throw new Bad(); } return x + 1; }
+async function two(): Promise<u32> throws Bad uses time.sleep {
+  const a = try await each([1, 2], one);
+  const b = try await each([1, 2], async (x: u32) => try await one(x) + 1);
+  const c = await each([1, 2], async (x: u32) => x);
+  const d = same(async () => try await one(3));
+  const e = await kept(async () => try await one(4));
+  return a[0] + b[1] + c[1] + try await d() + try await e();
+}
+function three(): u32 throws Bad uses time.sleep { return (try each([1, 2], one))[1] + (try each([6], one))[0]; }
+***
+try { print(try two()); print(try three()); } catch (e) { switch (e.kind) { case "Bad": print("bad"); break; } }
+---
+17
+bad
+=== T0512 a generic async function without await, in a generic one
+async function each<E extends Error, F extends Effect>(f: () => Promise<void> throws E uses F): Promise<void> throws E uses F { try §f(); }
+***
+each(async () => {});

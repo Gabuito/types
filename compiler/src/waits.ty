@@ -8,6 +8,7 @@ import {
   E_WIDEN,
   FUNCTION_CLOSED,
   FUNCTION_JOINED,
+  FUNCTION_LITERAL,
   FUNCTION_TYPE,
   NONE,
   REPAIR_NONE,
@@ -33,7 +34,9 @@ export function checkWaits(ref m: Compiler): void {
   findWaits(ref m);
   partPromised(ref m);
   for (let f = m.functions; f !== null && m.hasAsync; f = f.next) {
-    if (f.isAsync && !f.library && f.kind !== FUNCTION_JOINED && !isOfInstance(f)) {
+    if (
+      f.isAsync && !f.library && (f.kind === 0 || f.kind === FUNCTION_LITERAL) && !isOfInstance(f)
+    ) {
       checkAsync(ref m, f);
     }
   }

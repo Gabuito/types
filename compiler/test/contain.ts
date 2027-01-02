@@ -173,14 +173,14 @@ function ask(port: number, path: string, size = 0, localAddress = "127.0.0.1"): 
     if (size) socket.write(Buffer.alloc(size, 65));
   });
 }
-function serving(name: string, contains: boolean, isLimited: boolean, debug: boolean, act: (port: number) => Promise<void>, check: (ended: Ended) => void, command?: string[]): void {
+function serving(name: string, contains: boolean, isLimited: boolean, debug: boolean, act: (port: number) => Promise<void>, check: (ended: Ended) => void, command?: string[], more: Record<string, string> = {}): void {
   for (const isAsync of command === undefined ? [false, true] : [true]) jobs.push([isAsync ? `async ${name}` : name, async () => {
     let found: (port: number) => void = () => {};
     const port = new Promise<number>((done) => (found = done));
     const { child, ended } = start(command ?? [programs[debug ? 1 : 0]!.file, "serve", `${contains}`, `${isAsync}`], isLimited, (out) => {
       const seen = /port (\d+)\r?\n/.exec(out);
       if (seen !== null) found(Number(seen[1]));
-    });
+    }, more);
     const first = await Promise.race([port, ended]);
     if (typeof first === "number") await act(first);
     await Promise.race([ended, pause(5000)]);
@@ -388,6 +388,56 @@ for (const { file, debug } of build("busy")) {
     }
     await ask(port, "/stop");
   }, ({ exit, out, err }) => expect("end of ready", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${4 * mib}`, "false"]);
+  // A small request has an answer also with a small memoryLimit
+  serving("small", true, false, debug, async (port) => {
+    for (let i = 0; i < 5; i++) expect("small", await ask(port, "/"), "200 ok");
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect("end of small", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", "100000", "false"]);
+  // Many short ones in the same round take more than that half, but not if each one ends before the next ones start
+  serving("short", true, false, debug, async (port) => {
+    const texts: Promise<string>[] = [];
+    const sockets = Array.from({ length: 200 }, () => {
+      const socket = connect(port, "127.0.0.1").on("error", () => {});
+      let text = "";
+      texts.push(new Promise((done) => socket.on("data", (data) => (text += data)).on("close", () => done(text.slice(9, 12)))));
+      return socket;
+    });
+    await pause(300); // the server has all of them
+    const spin = ask(port, "/spin");
+    await pause(50);
+    for (const socket of sockets) socket.write(`GET /?${"q".repeat(8000)} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n`);
+    const all = await Promise.all(texts);
+    expect("short", all.filter((text) => text !== "200"), []);
+    expect("spin", await spin, "200 ");
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect("end of short", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", "300000", "false"]);
+  // There is no memory to write the response of one, while the request of another waits for the answers that end to leave room.
+  // Both are closed: the second one is not in any list any more. Nobody receives what is of others.
+  if (debug) serving("behind", true, false, debug, async (port) => {
+    for (let round = 0; round < 3; round++) {
+      const held = Array.from({ length: 4 }, () => ask(port, "/wait", 980_000));
+      await pause(200);
+      const texts = ["", ""];
+      const ends: number[] = [];
+      const [giant, second] = [0, 1].map((i) => connect(port, "127.0.0.1").on("error", () => {}).on("data", (data) => (texts[i] = texts[i]! + data)).on("close", () => ends.push(i)));
+      second!.write(`POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 90000\r\n\r\n${"b".repeat(89_999)}`);
+      await pause(100);
+      const spin = ask(port, "/spin");
+      await pause(50);
+      giant!.write("GET /giant HTTP/1.1\r\nHost: a\r\n\r\n");
+      await pause(20);
+      second!.write("bGET /mine HTTP/1.1\r\nHost: a\r\n"); // and the start of another one
+      expect("spin", await spin, "200 ");
+      for (let i = 0; i < 5; i++) expect("others", await ask(port, "/"), "200 ok");
+      const early = [...ends].sort();
+      second!.write("\r\n"); // who was forgotten would be read again here
+      await pause(200);
+      expect("behind", [early, texts.map((text) => text.slice(0, 100))], [[0, 1], ["", ""]]);
+      for (const socket of [giant!, second!]) socket.destroy();
+      expect("the ones that wait", await Promise.all(held), Array(4).fill("200 980000"));
+    }
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect("end of behind", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", "8000000", "false"], { TYPES_HEAP_LIMIT: "14000000" });
   // stopTimeout also comes with an answer that always has something to do
   serving("forever", true, false, debug, async (port) => {
     const held = ask(port, "/forever");

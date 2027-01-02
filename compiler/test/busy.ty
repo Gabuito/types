@@ -3,7 +3,7 @@
 import { Request, Response, serve, ServerControl, textResponse } from "std/http";
 import { listen, NetFailed } from "std/net";
 import { Channel, ChannelClosed, scope } from "std/thread";
-import { sleep } from "std/time";
+import { elapsed, sleep } from "std/time";
 
 class Broken extends Error {}
 
@@ -17,7 +17,7 @@ function newSeen(): Seen {
   return { now: 0, most: 0, control: null };
 }
 
-async function answer(request: Request, control: ServerControl, ref seen: Seen): Promise<Response> uses time.sleep {
+async function answer(request: Request, control: ServerControl, ref seen: Seen): Promise<Response> uses time.read, time.sleep {
   switch (request.path) {
     case "/stop":
       control.stop();
@@ -34,6 +34,13 @@ async function answer(request: Request, control: ServerControl, ref seen: Seen):
       await sleep(1000);
       seen.now--;
       return textResponse(200, `${request.body.length}`);
+    case "/spin": // all that arrives meanwhile is for the same round
+      const end = elapsed() + 300_000_000;
+      while (elapsed() < end) {
+      }
+      return textResponse(200, "");
+    case "/giant": // it takes as much again to write it
+      return { status: 200, headers: [{ name: "a", value: "x".repeat(6_000_000) }], body: "" };
     case "/large":
       await sleep(0);
       return textResponse(200, "x".repeat(1_900_000));
@@ -43,7 +50,7 @@ async function answer(request: Request, control: ServerControl, ref seen: Seen):
 }
 
 // The requests that wait are what memoryLimit counts.
-function full(limit: usize, isOne: boolean): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+function full(limit: usize, isOne: boolean): void throws NetFailed uses io.out, io.err, net.listen, time.read, time.sleep {
   let seen = newSeen();
   const listener = try listen({ port: 0 });
   print(`port ${listener.port()}`);
@@ -51,7 +58,7 @@ function full(limit: usize, isOne: boolean): void throws NetFailed uses io.out, 
 }
 
 // What an answer does ends the body of the scope, where the server is, before the server sees that the answer ended.
-function cancelled(contains: boolean): void throws NetFailed | ChannelClosed uses io.out, io.err, net.listen, thread.start, time.sleep {
+function cancelled(contains: boolean): void throws NetFailed | ChannelClosed uses io.out, io.err, net.listen, thread.start, time.read, time.sleep {
   const listener = try listen({ port: 0 });
   print(`port ${listener.port()}`);
   const go = new Channel<u32>(8);
@@ -79,7 +86,7 @@ function cancelled(contains: boolean): void throws NetFailed | ChannelClosed use
 }
 
 // Stop, once the server is over, in the thread and in a task that ended
-function late(): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+function late(): void throws NetFailed uses io.out, io.err, net.listen, time.read, time.sleep {
   let seen = newSeen();
   let first = true;
   for (let i: u32 = 0; i < 2; i++) {
@@ -109,7 +116,7 @@ function late(): void throws NetFailed uses io.out, io.err, net.listen, time.sle
 }
 
 // Several in the same thread
-function several(): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+function several(): void throws NetFailed uses io.out, io.err, net.listen, time.read, time.sleep {
   let seen = newSeen();
   try scope(async (ref tasks) => {
     for (let i: u32 = 0; i < 3; i++) {
@@ -122,7 +129,7 @@ function several(): void throws NetFailed uses io.out, io.err, net.listen, time.
   });
 }
 
-export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, time.sleep {
+export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, time.read, time.sleep {
   const a = args();
   try {
     switch (a[0]) {

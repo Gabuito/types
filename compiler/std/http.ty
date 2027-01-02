@@ -922,6 +922,7 @@ interface Hall {
   second: i64;
   date: string;
   doing: Client | null; // who the server is at, and closes if there is no memory to go on
+  behind: Client | null; // and who has a whole request, while the answers of others end to leave room for it
   coming: u64; // or the socket of who is not in clients yet, or NOTHING, and the place for it
   place: u64;
   blank: Talk; // of who was closed for its memory
@@ -1058,7 +1059,7 @@ function openHall(door: u64, address: string, limits: Limits): Hall throws NetFa
     limits, poller, door, address, scratch: #text(READ_AT_ONCE + 1), clients: [null], free: 0, next: [0], count: 0,
     networks: new Map(), ones: [], at: 0, queue: [], held: 0, taken: 0, now: steady(), lost: 0,
     checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, isAsked: false, stopAt: NOTHING, second: -1, date: "",
-    doing: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING, isEased: false,
+    doing: null, behind: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING, isEased: false,
   };
 }
 
@@ -1567,6 +1568,12 @@ function goOn(ref h: Hall): boolean {
     h.doing = null;
     h.shut++;
   }
+  const behind = h.behind;
+  if (behind !== null) { // no list has it, and its request was already read
+    h.shut += behind.stage === "closed" ? 0 : 1;
+    leave(ref h, ref behind);
+    h.behind = null;
+  }
   return !isTooLong(ref h);
 }
 
@@ -1716,9 +1723,8 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
   const relief: Relief = { run: () => chooses(ref answers, limits.answer, isAlone) };
   const starts: (ref client: Client) => void uses io.err, F = (ref client) => {
     const weight = weightOf(client.talk);
-    const hasHalf = fitsHalf(hall, client);
+    const hasHalf = fitsHalf(hall, client, hall.taken);
     const request = takeRequest(ref client.talk);
-    keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
     if (!hasHalf || !holdAll(ref hall, ref client, weight + client.talk.held.length)) { // until the answer ends
       refuse(ref hall, ref client, 503, client.talk.isHead);
       enqueue(ref hall, ref client);
@@ -1808,11 +1814,14 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
         hall.at++;
         hall.doing = client;
         if (step(ref hall, ref client)) {
-          if (!fitsHalf(hall, client) && answers.all.length > 0) { // those that do not wait for anything end now
+          keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
+          if (answers.all.length > 0 && !fitsHalf(hall, client, hall.taken) && fitsHalf(hall, client, 0)) {
+            hall.behind = client; // those that do not wait for anything end now
             hall.doing = null;
             turns();
             replies();
             hall.doing = client;
+            hall.behind = null;
           }
           if (client.stage === "reading") { // the responses can have closed it
             starts(ref client);
@@ -1851,8 +1860,9 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
 }
 
 // The requests of answers in progress have at most half of memoryLimit. The other one is to read, and for responses.
-function fitsHalf(h: Hall, c: Client): boolean {
-  return h.taken + u64(weightOf(c.talk) + c.talk.held.length) <= u64(h.limits.memory) / 2;
+// This one fits with so much of it taken, once keepRest kept what came after the request.
+function fitsHalf(h: Hall, c: Client, taken: u64): boolean {
+  return taken + u64(weightOf(c.talk) + c.talk.held.length) <= u64(h.limits.memory) / 2;
 }
 
 // The time in which others ran, since then, does not count for the deadlines of clients. StopAt counts all of it.

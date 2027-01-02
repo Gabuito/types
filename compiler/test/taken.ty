@@ -65,6 +65,14 @@ function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed |
         tasks.spawn(async () => { await sleep(0); return second; });
         return u32(1);
       });
+    case 11: // cancelled before it has any of the three, with the resource in the middle
+      const waits = try listen({ port: 0 });
+      port.write(u32(waits.port()));
+      return scope(async (ref tasks) => {
+        const t = tasks.spawn(async () => { first[0] = u32(waits.port()) + second[1]; });
+        t.cancel();
+        return u32(1);
+      });
     default:
       return try scope((ref tasks) => {
         for (let i: u32 = 0; i < 20; i++) { // the places of those that went away are used again
@@ -77,11 +85,10 @@ function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed |
   }
 }
 
-
 export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep, memory.read, net.listen {
   const limit = parse<usize>(args()[0]) ?? 0;
   const port = new Atomic<u32>(0);
-  for (let kind: u32 = 0; kind < 11; kind++) {
+  for (let kind: u32 = 0; kind < 12; kind++) {
     let ended: u32 = 0;
     let good: u32 = 0;
     let lost: u64 = 0;

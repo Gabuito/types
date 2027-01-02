@@ -2748,3 +2748,50 @@ scope(async (ref tasks) => {
 500
 500
 500
+=== ok a resource that no join took closes at the end of the scope, also if the collector comes before
+import { collectMemory } from "std/memory";
+import { Listener, listen, NetFailed } from "std/net";
+function isFree(port: u16): boolean uses net.listen {
+  try { const _same = try listen({ port }); return true; } catch (e) { switch (e.kind) { case "NetFailed": return false; } }
+}
+function make(port: Atomic<u32>): own Listener throws NetFailed uses net.listen {
+  const one = try listen({ port: 0 });
+  port.write(u32(one.port()));
+  return one;
+}
+function opens(ref tasks: Tasks<NetFailed>, port: Atomic<u32>): void throws ThreadFailed uses thread.start, net.listen { try tasks.spawn(() => try make(port)); }
+***
+// #NetFailed. With one thread, the first task ends before the others.
+const port = new Atomic<u32>(0);
+try scope({ threads: 1 }, (ref tasks) => {
+  try opens(ref tasks, port);
+  for (let i: u32 = 0; i < 300; i++) { const t = try tasks.spawn(() => u32(1)); t.join(); if (i % 100 === 90) { collectMemory(); } }
+  print(`${port.read() !== 0} ${isFree(u16(port.read()))}`);
+});
+print(isFree(u16(port.read())));
+---
+true false
+true
+=== ok a resource that no join took closes at the end of the scope, with async tasks
+import { collectMemory } from "std/memory";
+import { Listener, listen, NetFailed } from "std/net";
+async function isFree(port: u16): Promise<boolean> uses net.listen {
+  try { const _same = try await listen({ port }); return true; } catch (e) { switch (e.kind) { case "NetFailed": return false; } }
+}
+async function make(port: Atomic<u32>): Promise<own Listener> throws NetFailed uses net.listen {
+  const one = try await listen({ port: 0 });
+  port.write(u32(one.port()));
+  return one;
+}
+***
+// #NetFailed.
+const port = new Atomic<u32>(0);
+try scope(async (ref tasks) => {
+  tasks.spawn(async () => try await make(port));
+  for (let i: u32 = 0; i < 300; i++) { const t = tasks.spawn(async () => u32(1)); await t.join(); if (i % 100 === 90) { collectMemory(); } }
+  print(`${port.read() !== 0} ${await isFree(u16(port.read()))}`);
+});
+print(isFree(u16(port.read())));
+---
+true false
+true

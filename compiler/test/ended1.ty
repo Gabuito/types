@@ -1,0 +1,55 @@
+// What ended scopes leave of memory to the program: nothing that grows. Each one runs in a thread of its own, whose
+// tasks take blocks that other threads freed, and many of them have a thread that ends in a defect.
+import { scope, ThreadFailed } from "std/thread";
+import { collectMemory, memoryStats } from "std/memory";
+
+const TASKS: u32 = 2000;
+
+function one(): u32 {
+  return 1;
+}
+
+function deep(n: u64): u64 {
+  return deep(n + 1) + n;
+}
+
+// One scope, in a thread that ends.
+function round(breaks: boolean): void throws ThreadFailed uses thread.start {
+  try scope({ containDefects: true, stackSize: 131_072 }, (ref outer) => {
+    try outer.spawn(() => {
+      try scope((ref tasks) => {
+        for (let i: u32 = 0; i < (breaks ? 8 : TASKS); i++) {
+          const task = try tasks.spawn(() => one());
+          task.join();
+        }
+        if (breaks) {
+          deep(0);
+        }
+      });
+    });
+  });
+}
+
+function measure(breaks: boolean): u64 throws ThreadFailed uses thread.start, memory.read, memory.collect {
+  for (let i: u32 = 0; i < 40; i++) {
+    try round(breaks);
+  }
+  collectMemory();
+  return memoryStats().processBytes;
+}
+
+export function main(): void uses io.out, thread.start, memory.read, memory.collect {
+  let line = "";
+  for (let i: u32 = 0; i < 12; i++) {
+    try {
+      line += ` ${try measure(false) / 1024}`;
+    } catch (e) {
+      switch (e.kind) {
+        case "ThreadFailed":
+          print("no thread");
+          break;
+      }
+    }
+  }
+  print(line);
+}

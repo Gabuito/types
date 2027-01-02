@@ -398,3 +398,17 @@ export function main(): void uses time.sleep {
 3:47 allocates in sleep
 6:10 may hold the thread
 10:20 may hold the thread
+=== what comes from a call of a generic function, where the type has Promise
+import { sleep } from "std/time";
+function pick<F extends Effect>(f: () => void uses F): () => void uses F { return f; }
+function rest(): void uses time.sleep { sleep(1); }
+function one(): () => Promise<void> uses time.sleep { return pick(rest); }
+function two(isFirst: boolean): () => Promise<void> uses time.sleep { return isFirst ? pick(rest) : pick(rest); }
+function three(g: () => void uses time.sleep): () => Promise<void> uses time.sleep { return pick(g); }
+export function main(): void uses time.sleep { one()(); two(true)(); three(rest)(); }
+--- 
+3:41 allocates in sleep
+4:62 may hold the thread
+5:88 may hold the thread
+5:101 may hold the thread
+6:93 may hold the thread

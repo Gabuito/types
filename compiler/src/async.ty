@@ -250,6 +250,16 @@ export function mendAsync(ref m: Compiler, f: Func, at: u64): void {
       return;
     }
   }
+  const promised = m.promised.filter((one) => one.func === f);
+  for (let by = m.functions; by !== null; by = by.next) {
+    const place = by.at;
+    const isPromised: boolean = promised.some((one) => one.by?.at === place);
+    for (let call = by.calls; call !== null && !isPromised; call = call.next) {
+      if (call.holds && call.func === f) {
+        return; // nor does a type without Promise
+      }
+    }
+  }
   let word: u64 = f.first;
   while (m.tokens[word].kind !== KW_FUNCTION) {
     word++;

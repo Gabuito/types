@@ -6,6 +6,7 @@ import {
   E_NARROW,
   E_SPELL,
   E_WIDEN,
+  FUNCTION_CLOSED,
   FUNCTION_JOINED,
   FUNCTION_TYPE,
   NONE,
@@ -350,7 +351,7 @@ function tell(ref m: Compiler, code: u64, at: u64, text: string, name: u64): voi
 }
 
 // A choice between functions, where the type expected has Promise, is each of them: async, as each needs to be. What is
-// of a written type may wait, and nothing says it.
+// of a written type, or comes from a call of a generic function, may wait, and nothing says it.
 function partPromised(ref m: Compiler): void {
   const parted: Promised[] = [];
   const held: u64[] = [];
@@ -372,7 +373,7 @@ function partPromised(ref m: Compiler): void {
           }
         }
       }
-    } else if (f.kind === FUNCTION_TYPE) {
+    } else if (f.kind === FUNCTION_TYPE || f.kind === FUNCTION_CLOSED) {
       if (!f.isAsync && by !== null && !held.includes(at)) {
         held.push(at);
         noteHolds(ref m, by, at);

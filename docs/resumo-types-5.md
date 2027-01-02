@@ -1,6 +1,6 @@
 # Resumo do Types-5
 
-Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela onde os dois diferirem. **No compilador estão a parte da memória** (`std/memory`, a devolução ao sistema e o limite do contêiner) **e, de `std/thread`, as tarefas, com função comum ou `async`, `Shared`, `region`, `Atomic`, `Mutex`, `Channel`, o cancelamento e o defeito contido, também no `serve`.** Ainda não, e recusado com uma mensagem que diz isso: resposta `async` de `serve` ou `simulate`. Também faltam `answerMemoryLimit` e o servidor com várias threads.
+Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela onde os dois diferirem. **No compilador estão a parte da memória** (`std/memory`, a devolução ao sistema e o limite do contêiner) **e, de `std/thread`, as tarefas, com função comum ou `async`, `Shared`, `region`, `Atomic`, `Mutex`, `Channel`, o cancelamento e o defeito contido, também no `serve`, com resposta comum ou `async` e com `answerMemoryLimit`.** Faltam o servidor com várias threads, o corpo em partes e `openRequest`.
 
 - **Áreas de memória:** cada thread tem a sua, cada `Mutex` também, e uma área congelada não muda mais. Um objeto nunca é alcançado por duas threads que possam alterá-lo. O que passa de uma área para outra é número, `struct`, texto (copiado), valor compartilhado, `own` (muda de dono) ou `copy x`, sempre escrito.
 - **Valores compartilhados**, em `std/thread`:
@@ -21,7 +21,7 @@ Este é um resumo. A norma é [types-5.md](types-5.md), em inglês, e vale ela o
 - **Servidor HTTP:**
   - `serveThreads` responde com várias threads, com a mesma função de resposta de `serve`, e as duas aceitam uma resposta `async`.
   - Um defeito em uma resposta encerra só ela, com 500, e o servidor continua. O que ela já tinha mudado fora de um `Mutex` fica mudado, sem aviso: dados que precisam concordar entre si ficam em um `Mutex`.
-  - Uma resposta que usa memória demais recebe 503. Se nem há memória para ler os pedidos, o servidor fecha conexões e, depois de 10 segundos sem nenhuma resposta, o processo acaba com 105. Com respostas `async`, é preciso baixar `connectionLimit` e `answerMemoryLimit` para que tudo caiba: a norma traz a conta. Isso pede um limite de contêiner: sem ele, o sistema pode encerrar o processo antes.
+  - Quando falta memória, a resposta que mais guarda recebe 503. `answerMemoryLimit`, sem valor por padrão, limita o que uma só guarda: quem passa dele também recebe 503. Se nem há memória para ler os pedidos, o servidor fecha conexões e, depois de 10 segundos sem nenhuma resposta, o processo acaba com 105. Com respostas `async`, é preciso baixar `connectionLimit` e `answerMemoryLimit` para que tudo caiba: a norma traz a conta. Isso pede um limite de contêiner: sem ele, o sistema pode encerrar o processo antes.
   - O corpo pode chegar e sair em partes, com `readBody` e `startResponse`, o que serve para arquivos grandes, proxies, modelos de linguagem e WebSocket. `openRequest` faz o mesmo no cliente.
 
 **Nenhum programa deixa de ser aceito.** Mudam quatro respostas: um defeito ou a falta de memória dentro de uma resposta de `serve` não derruba mais o processo (`containDefects: false` volta ao de antes); passar do limite do contêiner termina com 105, e não morto pelo sistema; e `types signatures` marca com `waits` as funções que podem esperar.

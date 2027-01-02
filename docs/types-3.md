@@ -720,11 +720,12 @@ export interface ServerControl {
 export function serve<F extends Effect>(
   listener: own Listener,
   options: ServeOptions,
-  answer: (request: Request, server: ServerControl) => Response uses F
+  answer: (request: Request, server: ServerControl) => Promise<Response> uses F
 ): void throws NetFailed uses io.err, net.listen, F;
 ```
 
 - `answer` receives the whole request, already checked, and returns the response. A function with only `request` also serves, by the rule of fewer parameters of Types-2.
+- **`answer` is a common function, which returns a `Response`.** Since Types-5 it can also be [`async`](types-5.md#7-http-server), and the type above is that one: a common function serves in its place.
 - **Errors:** `answer` does not throw. Each error must become a response, in the `catch` of the program. A function that throws is `T0302`, and the message says which errors are left to handle. The only 500 that the server sends by itself is that of a [response that cannot be written](#sending-the-responses).
 - **Effects:** those of `answer` reach who calls `serve`, through `F`, and therefore `main` and `types.json`. That of `io.err` belongs to the server itself, to report an invalid response.
 - **`NetFailed`** is only thrown if the `Listener` itself stops working. If descriptors run out or a connection fails to be accepted, the server goes on and tries again when another one closes, or in 100 milliseconds.
@@ -732,7 +733,7 @@ export function serve<F extends Effect>(
 - **Defects** end the process, as in every program, until 0.7.0. Since Types-5, [only the answer ends](types-5.md#a-defect-in-an-answer).
 - `server.stop()` makes the server stop accepting connections and finish the responses in progress, for up to `stopTimeout`. Then `serve` returns. Ctrl+C and the request of the system to end do the same while `serve` runs; a second request ends at once.
 
-The server takes care of many connections at the same time, but calls one `answer` at a time. While it runs, nothing else moves: the other connections, the time limits and the first Ctrl+C wait. This time does not count in the time limits of the other clients.
+The server takes care of many connections at the same time, but calls one common `answer` at a time. While it runs, nothing else moves: the other connections, the time limits and the first Ctrl+C wait. This time does not count in the time limits of the other clients.
 
 **Log:** before waiting for connections, the server sends what `print` accumulated. `answer` cannot capture a `FileWriter`; the common way is to write to the standard output, which who starts the program stores where they want.
 
@@ -742,7 +743,7 @@ The server takes care of many connections at the same time, but calls one `answe
 export function simulate<F extends Effect>(
   input: string,
   options: ServeOptions,
-  answer: (request: Request, server: ServerControl) => Response uses F
+  answer: (request: Request, server: ServerControl) => Promise<Response> uses F
 ): string uses io.err, F;
 ```
 
@@ -752,7 +753,7 @@ A test with a real client and a real server needs two processes, until there are
 
 ### Ready for Types-5
 
-The form above is still valid in Types-5. There, `answer` can also be `async`: a common function serves where an `async` one is expected, as one that does not throw serves where one that throws is expected. Only one new function enters:
+A common `answer` is still valid in Types-5. There, it can also be `async`: a common function serves where an `async` one is expected, as one that does not throw serves where one that throws is expected. Only one new function enters:
 
 | Function | `answer` | Threads |
 | --- | --- | --- |

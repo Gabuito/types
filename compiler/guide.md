@@ -427,9 +427,9 @@ export function main(): 0 | 1 uses io.out {
 }
 ```
 
-- `std/json`: `parseJson<T>` checks the text against the type; `parseJsonExact<T>` also refuses unknown fields; `JsonValue` is a union for JSON of any form.
+- `std/json`: `parseJson<T>` checks the text against the type; `parseJsonExact<T>` also refuses unknown fields; `JsonValue` is a union for any JSON.
 - `std/fs`: `readText writeText readFile writeFile openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again.
-- `openInside(folder, path)`, in `std/fs`: opens to read, for a path from outside of the program. It never leaves `folder`, by `..` or a link: the reason is `outside`.
+- `openInside(folder, path)`, in `std/fs`: opens to read, for a path from outside. It never leaves `folder`, by `..` or a link: the reason is `outside`.
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
@@ -440,7 +440,7 @@ export function main(): 0 | 1 uses io.out {
 import { Atomic, scope, Shared, Task, ThreadFailed } from "std/thread";
 
 function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
-  const numbers = new Shared(copy all); // nobody changes it any more
+  const numbers = new Shared(copy all); // nobody changes it
   const done = new Atomic<u32>(0);
   return try scope({ threads: 4 }, (ref tasks) => {
     const started: Task<u64>[] = [];
@@ -451,7 +451,7 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
           sum += u64(n);
         }
         done.update((n) => n + 1);
-        return sum; // an object is returned as copy x
+        return sum; // an object: copy x
       }));
     }
     return started.reduce((sum, task) => sum + task.join(), u64(0));
@@ -461,7 +461,7 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
 
   Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join` or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`. With `{ containDefects: true }`, a defect ends only its task; a `Mutex` it held needs `repair`.
 
-  In `async function f(): Promise<T>`, each call that waits has `await`, and no other: `try await f()`. It cannot call a common function that waits; a common one calls `f()` without `await`. No `then`. For now `async` runs nothing at the same time: use `scope`.
+  In `async function f(): Promise<T>`, each call that waits has `await`, and no other: `try await f()`. It cannot call a common function that waits; a common one calls `f()` without `await`. No `then`. Several at once: `await scope(async (ref tasks) => { tasks.spawn(async () => { ... }); })`.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.

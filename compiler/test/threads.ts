@@ -10,7 +10,7 @@ const option = (name: string) => process.argv.indexOf(name);
 const collects = option("--collect") >= 0; // a collection at each allocation
 const only = option("--only") < 0 ? 0 : Number(process.argv[option("--only") + 1]);
 const names = ["Atomic", "Channel", "ChannelClosed", "Mutex", "CoreGroup", "InvalidCores", "PermissionDenied", "Priority", "ScopeOptions", "Shared", "Task", "TaskStats", "Tasks", "ThreadFailed", "TimedOut", "coreGroups", "isCancelled", "cpuCount", "region", "scope"];
-const errors = ["ChannelClosed", "ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low"];
+const errors = ["ChannelClosed", "ThreadFailed", "OutOfMemory", "FileFailed", "TimedOut", "InvalidCores", "PermissionDenied", "Bad", "Low", "NetFailed"];
 const helpers = `function numbers(count: usize): i64[] { return new Array<i64>(count).fill(1); }
 function places(count: usize): usize[] { return new Array<usize>(count).fill(1); }
 function table(count: usize): i64[][] {
@@ -38,7 +38,7 @@ function casesOf(file: string): Case[] {
     // what main can throw
     const thrown = errors.filter((name) =>
       name === "ThreadFailed" || (name === "OutOfMemory" && all.includes("alloc<")) || (name === "FileFailed" && files) || body.includes(`#${name}`));
-    const effects = ["io.out", "thread.start", ...(all.includes("runProgram(") ? ["process.run"] : []), ...(all.includes("simulate(") ? ["io.err"] : []), ...(files ? ["fs.write"] : []), ...(all.includes("fs.read") ? ["fs.read"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
+    const effects = ["io.out", "thread.start", ...(all.includes("runProgram(") ? ["process.run"] : []), ...(all.includes("simulate(") ? ["io.err"] : []), ...(files ? ["fs.write"] : []), ...(all.includes("fs.read") ? ["fs.read"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("listen(") ? ["net.listen"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
     const marked = `${declared.filter(isImport).join("\n")}
 import { ${used.join(", ")} } from "std/thread";
 ${helpers}

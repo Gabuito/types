@@ -78,7 +78,9 @@ import {
   L_INSIDE,
   L_IS_LOOSE,
   L_LET_OUTPUT,
+  L_LAY,
   L_LOT,
+  L_PICK,
   L_MEMORY,
   L_MISUSE,
   L_ON_STOP,
@@ -744,7 +746,10 @@ function inLibrary(m: Compiler): boolean {
 // The runtime comes first, always with each part at the same place. The parts that the program does
 // not use are filled with int3, and those after the last that it uses are not there at all.
 const INNER_ENTRIES: u64 = 9; // of runtime/task.inc, before those with a name here,
-const LOT_ENTRY: u64 = 47; // and the place of the last ones, #lot and #due
+const LOT_ENTRY: u64 = 47; // and the places of others
+const DUE_ENTRY: u64 = 48;
+const LAY_ENTRY: u64 = 49;
+const PICK_ENTRY: u64 = 50;
 
 export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const live: boolean = m.live !== null;
@@ -798,8 +803,11 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
     }
     globalSymbol(m, L_ANSWER)!.func!.address = partStart(m, PART_KEEPS);
     globalSymbol(m, L_MEASURE)!.func!.address = partStart(m, PART_KEEPS) + RT_ENTRY;
-    globalSymbol(m, L_LOT)!.func!.address = partStart(m, PART_TASK) + RT_ENTRY * LOT_ENTRY;
-    globalSymbol(m, L_DUE)!.func!.address = partStart(m, PART_TASK) + RT_ENTRY * (LOT_ENTRY + 1);
+    const last: u64 = partStart(m, PART_TASK);
+    globalSymbol(m, L_LOT)!.func!.address = last + RT_ENTRY * LOT_ENTRY;
+    globalSymbol(m, L_LAY)!.func!.address = last + RT_ENTRY * LAY_ENTRY;
+    globalSymbol(m, L_PICK)!.func!.address = last + RT_ENTRY * PICK_ENTRY;
+    globalSymbol(m, L_DUE)!.func!.address = last + RT_ENTRY * DUE_ENTRY;
   }
 }
 
@@ -856,7 +864,7 @@ export function partsUsed(m: Compiler): u64 {
       parts = isOfTask(L_ENTER + i) ? parts : parts | 1 << PART_THREAD | 1 << PART_COPY;
     }
   }
-  if (isPartUsed(m, L_LOT) || isPartUsed(m, L_DUE)) {
+  if (isPartUsed(m, L_LOT) || isPartUsed(m, L_DUE) || isPartUsed(m, L_LAY) || isPartUsed(m, L_PICK)) {
     parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
   }
   if (isPartUsed(m, L_ANSWER)) {

@@ -58,6 +58,8 @@
         INNER_ENTRY close_open
         ENTRY   lot                     ; entry 47
         ENTRY   due
+        ENTRY   lay
+        ENTRY   pick
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody
@@ -589,9 +591,93 @@ in_turn:
 
 ; ---------------------------------------------------------------- what has an owner
 
-; #hold(value, bytes): any. Who called has it from here on: bytes of an element of an array, or 0 for a resource. Bit 63 of
-; bytes says that more of them come right after, and bit 62 that this is the last one of many. Without memory, one with more after
-; it is only freed, and the last one ends. What tells it is #result, which is 0 or 1 when these come: see neverRuns in std/thread.ty.
+; What a task takes from who starts it, or returns, and that is of none of them meanwhile. Whoever frees one of these reads only this,
+; so it asks for no memory, and not the pack with the value, which would have to be opened. An `own` is never inside of another
+; value: if a field can be one some day, each of them needs its place here.
+%define LAID_VALUE   0                  ; the address of the array, or what the system calls the resource
+%define LAID_KIND    8                  ; the bytes of an element, LAID_RESOURCE, or 0 if there is nothing here
+%define LAID_CLOSER  16                 ; Windows: RESOURCE_CLOSER
+%define LAID_SIZE    24
+%define LAID_RESOURCE -1
+%define LAID_FIRST   8                  ; a list of them: how many there are, and then each one
+
+; #lay(value, bytes, place): void. Who called does not have it any more: it is in this place. Bytes as in #hold
+lay:    mov     r8, rax
+        mov     rcx, [rsp+16]
+        mov     rax, [rsp+8]
+        mov     rdx, rax
+        test    rcx, rcx
+        jnz     .put
+        test    rax, rax
+        jz      .r
+%if WINDOWS
+        mov     rdx, [rax+RESOURCE_CLOSER]
+        mov     [r8+LAID_CLOSER], rdx
+%endif
+        mov     rdx, [rax+RESOURCE_HANDLE]
+        mov     rcx, LAID_RESOURCE
+.put:   mov     [r8+LAID_VALUE], rdx
+        mov     [r8+LAID_KIND], rcx
+        jmp     own_forget
+.r:     ret
+
+; #pick(place): void, frees what is there, if something is
+pick:   mov     rcx, [rax+LAID_KIND]
+        test    rcx, rcx
+        jz      lay.r
+        mov     qword [rax+LAID_KIND], 0
+        cmp     rcx, LAID_RESOURCE
+        je      .close
+        mov     rax, [rax+LAID_VALUE]
+        jmp     free.now
+.close: push    rbp                     ; something that looks like what std keeps it in
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     rcx, [rax+LAID_VALUE]
+        mov     [rsp+RESOURCE_HANDLE], rcx
+%if WINDOWS
+        mov     rcx, [rax+LAID_CLOSER]
+        mov     [rsp+RESOURCE_CLOSER], rcx
+%endif
+        mov     rax, rsp
+        call    close_resource
+        leave
+        ret
+
+; taken_here: rax = a value and r8 = its bytes, as for own_add. It has an owner here, or went away, so it is not any more in the
+; list that #result says: see givesOwns in std/thread.ty. Changes rcx, rdx and r9 to r11.
+taken_here:
+        THREAD  r10
+        mov     r9, [r10+TH_RESULT]
+        and     r9, -2                  ; see own_note
+        lea     rcx, [r9+2]
+        cmp     rcx, 2
+        jbe     .r                      ; there is no list: this is the body of a scope
+        mov     rdx, rax
+        mov     r11, r8
+        test    r8, r8
+        jnz     .look
+        test    rax, rax
+        jz      .r
+        mov     r11, LAID_RESOURCE
+        mov     rdx, [rax+RESOURCE_HANDLE]
+.look:  mov     rcx, [r9]
+        add     r9, LAID_FIRST
+.next:  dec     rcx
+        js      .r
+        cmp     [r9+LAID_VALUE], rdx
+        jne     .other
+        cmp     [r9+LAID_KIND], r11
+        je      .found
+.other: add     r9, LAID_SIZE
+        jmp     .next
+.found: mov     qword [r9+LAID_KIND], 0
+.r:     ret
+
+; #hold(value, bytes): any. Who called has it from here on: bytes of an element of an array, or 0 for a resource. What a task or the
+; body of a scope takes comes with more bits in bytes: 61 in all of them, 63 if more of them come right after, and 62 in the last one
+; of many. Without memory, one with more after it is only freed, and the last one ends. What tells it is #result, which is 0 or 1 when
+; these come, or a list of LAID_...: then it is -1, or the list and 1 more. See neverRuns and givesOwns in std/thread.ty.
 own_note:
         mov     r8, rax
         mov     rax, [rsp+8]
@@ -599,31 +685,48 @@ own_note:
         cmp     qword [r10+TH_MARK], 0
         je      .r
         push    r8
-        shl     r8, 2
-        shr     r8, 2
+        shl     r8, 3
+        shr     r8, 3
         call    own_add
-        pop     rcx                     ; the carry stays
+        mov     rcx, [rsp]              ; the carry stays
         jc      .no
+        bt      rcx, 61
+        jnc     .done
+        call    taken_here              ; there is nothing that can end between these two
+        mov     rcx, [rsp]
         bt      rcx, 62
-        jnc     .r
+        jnc     .done
         THREAD  r10
-        cmp     qword [r10+TH_RESULT], -1
-        je      .ends
+        mov     rcx, [r10+TH_RESULT]
+        cmp     rcx, 1
+        je      .done
+        test    cl, 1
+        jnz     .ends
+.done:  add     rsp, 8
 .r:     ret
-.no:    push    rcx                     ; nobody else knows of it
-        shl     rcx, 2
-        shr     rcx, 2
+.no:    bt      rcx, 61                 ; nobody else knows of it
+        jnc     .free
+        call    taken_here
+.free:  mov     rcx, [rsp]
+        shl     rcx, 3
+        shr     rcx, 3
         jz      .close
         call    free.now
         jmp     .freed
 .close: call    close_resource
 .freed: pop     rcx
         test    rcx, rcx
-        jns     .ends
+        jns     .last
         THREAD  r10
-        mov     qword [r10+TH_RESULT], -1
+        mov     rax, [r10+TH_RESULT]
+        or      rax, 1
+        cmp     rax, 1
+        jne     .short
+        mov     rax, -1
+.short: mov     [r10+TH_RESULT], rax
         ret
-.ends:  jmp     exhausted
+.ends:  add     rsp, 8
+.last:  jmp     exhausted
 
 ; own_add: rax = what #end has to free, r8 = bytes of an element, or 0 for a resource. Preserves rax. The carry is set if
 ; there is no memory for that.

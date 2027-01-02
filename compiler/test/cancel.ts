@@ -13,42 +13,43 @@ const folder = workFolder("cancel");
 const input = wine === null;
 const slow = windows ? `run("ping", ["-n", "60", "127.0.0.1"], {})` : `run("sleep", ["60"], {})`;
 
-const waits = `import { Channel, Mutex, scope } from "std/thread";
+// With `async` tasks, each has its await.
+const waitsOf = (then: string, async: string) => `import { Channel, Mutex, scope } from "std/thread";
 import { elapsed, sleep } from "std/time";
 import { connect, listen } from "std/net";
 import { sendRequest, serve, textResponse } from "std/http";
 import { run } from "std/process";
 
-function work(kind: u32, c: Channel<u32>, full: Channel<u32>, port: u16): void uses io.out, io.in, io.err, time.sleep, net.connect, net.listen, process.run, thread.start {
+${async}function work(kind: u32, c: Channel<u32>, full: Channel<u32>, port: u16): ${async === "" ? "void" : "Promise<void>"} uses io.out, io.in, io.err, time.sleep, net.connect, net.listen, process.run, thread.start {
   try {
     const a = try alloc<u64>(100);
     a[0] = 1;
-    if (kind === 0) { sleep(60_000); }
-    if (kind === 1) { print(try c.receive()); }
-    if (kind === 2) { try full.send(7); }
+    if (kind === 0) { ${then}sleep(60_000); }
+    if (kind === 1) { print(try ${then}c.receive()); }
+    if (kind === 2) { try ${then}full.send(7); }
     if (kind === 3) {
-      const l = try listen({ port: 0 });
-      const x = try l.accept();
+      const l = try ${then}listen({ port: 0 });
+      const x = try ${then}l.accept();
       print(x.peer());
     }
     if (kind === 4) {
-      const x = try connect({ host: "127.0.0.1", port });
-      print(try x.read(10));
+      const x = try ${then}connect({ host: "127.0.0.1", port });
+      print(try ${then}x.read(10));
     }
-    if (kind === 5) { print((try ${slow}).output); }
-    if (kind === 6) { print((try sendRequest({ url: \`http://127.0.0.1:\${port}/\` })).body); }
-    if (kind === 7) { const line = try readLine(); print(line ?? "end"); }
+    if (kind === 5) { print((try ${then}${slow}).output); }
+    if (kind === 6) { print((try ${then}sendRequest({ url: \`http://127.0.0.1:\${port}/\` })).body); }
+    if (kind === 7) { const line = try ${then}readLine(); print(line ?? "end"); }
     if (kind === 8) {
-      try scope((ref tasks) => {
+      try ${then}scope(${async}(ref tasks) => {
         const t = try tasks.spawn(() => { sleep(60_000); print("no"); return u32(1); });
-        print(t.join());
+        print(${then}t.join());
       });
     }
-    if (kind === 9) { try serve(try listen({ port: 0 }), {}, (_r, _s) => textResponse(200, "")); }
+    if (kind === 9) { try ${then}serve(try ${then}listen({ port: 0 }), {}, (_r, _s) => textResponse(200, "")); }
     if (kind === 10) {
-      const x = try connect({ host: "127.0.0.1", port });
+      const x = try ${then}connect({ host: "127.0.0.1", port });
       const big = "x".repeat(50_000_000);
-      try x.write(big);
+      try ${then}x.write(big);
     }
     print("no end");
   } catch (e) {
@@ -69,9 +70,10 @@ export function main(): void uses io.out, io.in, io.err, time.read, time.sleep, 
       const waits: u32[] = [0, 60];
       for (const wait of waits) {
         const start = elapsed();
-        try scope((ref tasks) => {
-          const t = try tasks.spawn(() => { if (wait === 0) { const e = elapsed(); while (elapsed() - e < 5_000_000) {} } work(kind, c, full, port); });
-          if (wait !== 0) { sleep(60); }
+        try scope(${async}(ref tasks) => {
+          try tasks.spawn(() => {});
+          const t = ${async === "" ? "try " : ""}tasks.spawn(${async}() => { if (wait === 0) { const e = elapsed(); while (elapsed() - e < 5_000_000) {} } ${then}work(kind, c, full, port); });
+          if (wait !== 0) { ${then}sleep(60); }
           t.cancel();
         });
         const spent = (elapsed() - start) / 1_000_000;
@@ -83,6 +85,30 @@ export function main(): void uses io.out, io.in, io.err, time.read, time.sleep, 
   }
 }
 `;
+
+// Cancel.ty with `async` tasks: every wait gets its await, and what calls it is async. What is not there any more fails.
+function inTurns(text: string, changes: [RegExp, string][]): string {
+  return changes.reduce((all, [from, to]) => {
+    if (all.search(from) < 0) throw new Error(`nothing is as ${from}`);
+    return all.replace(from, to);
+  }, text);
+}
+const randomInTurns = inTurns(readFileSync(join(import.meta.dirname, "cancel.ty"), "utf8"), [
+  [/function (fall|dig|mend)\((.*)\): (\w+) \{/g, "async function $1($2): Promise<$3> {"],
+  [/function work\((.*)\): void/, "async function work($1): Promise<void>"],
+  [/\bm\.(lock|repair)\(/g, "await m.$1("],
+  [/!await m\.lock\(\(ref box\) => box\.n ===/, "!m.lock((ref box) => box.n ==="],
+  [/(default: |: )dig\(/g, "$1await dig("],
+  [/\{ (sleep|fall)\(/g, "{ await $1("],
+  [/^      mend\(m\);/m, "      await mend(m);"],
+  [/^( {6}|.*const one = )try c\.(send|receive)/gm, "$1try await c.$2"],
+  [/^( {8}const one = )try await c/m, "$1try c"],
+  [/^      try scope\((.*) \(ref tasks\)/gm, "      try await scope($1 async (ref tasks)"],
+  [/try await (scope\(\{ containDefects: falls, )/, "try $1"],
+  [/const first = try tasks\.spawn\(\(\) => \{ try /, "const first = tasks.spawn(async () => { try await "],
+  [/^ {8}(try tasks\.spawn\(\(\) => \{ try (work\(inner \+ 1.*?\);) \}\);)/m, "        if (inner % 3 === 0) { $1 } else { tasks.spawn(async () => { try await $2 }); }"],
+  [/const t = (try tasks\.spawn\(\(\) => \{ try (work\(one.*?\);) \}\));/, "const t = i % 3 === 2 ? $1 : tasks.spawn(async () => { try await $2 });"],
+]);
 
 // An error of a task cancels the others and the body, and is the one that scope throws.
 const siblings = `import { Channel, isCancelled, scope } from "std/thread";
@@ -271,7 +297,9 @@ async function check(name: string, file: string, given: string[], wanted: (out: 
 }
 const kinds = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter((kind) => input || kind !== 7);
 const all = kinds.flatMap((kind) => [`${kind} 0 ok`, `${kind} 60 ok`]).join("\n");
-writeFileSync(join(folder, "waits.ty"), waits);
+writeFileSync(join(folder, "waits.ty"), waitsOf("", ""));
+writeFileSync(join(folder, "waits-in-turns.ty"), waitsOf("await ", "async "));
+writeFileSync(join(folder, "turns.ty"), randomInTurns);
 writeFileSync(join(folder, "siblings.ty"), siblings);
 writeFileSync(join(folder, "programs.ty"), programs);
 writeFileSync(join(folder, "refused.ty"), refused);
@@ -301,15 +329,18 @@ const part = Math.ceil(count / 2);
 const lost = (out: string) => /^\d+ \d+ \d+$/.test(out);
 await Promise.all([
   check("waits", join(folder, "waits.ty"), [], (out) => out === all),
+  check("waits-in-turns", join(folder, "waits-in-turns.ty"), [], (out) => out === all),
   check("siblings", join(folder, "siblings.ty"), [], (out) => out === "seen\nBad\ntrue"),
   check("programs", join(folder, "programs.ty"), [], (out) => out === "ended"),
   ...(windows ? [] : [check("refused", join(folder, "refused.ty"), [], (out) => out === "other\n0\n1\n2", ["sh", "-c", 'ulimit -n 40; exec "$0"'])]),
   ...(windows ? [checkImages()] : []),
   ...(windows && wine === null ? [checkConsole()] : []),
   ...["random", "random-more"].map((name, k) => check(name, join(import.meta.dirname, "cancel.ty"), [String(seed * 1_000_000 + k * part), String(part)], lost)),
+  check("random-in-turns", join(folder, "turns.ty"), [String(seed * 1_000_000 + 2 * count), String(part)], lost),
+  check("defects-in-turns", join(folder, "turns.ty"), [String(seed * 1_000_000 + 3 * count), String(Math.ceil(part / 4)), collect ? "128" : "1024"], lost),
   // and with defects that the scopes contain: each writes its report to the errors. A collection looks at the whole stack
   check("defects", join(import.meta.dirname, "cancel.ty"), [String(seed * 1_000_000 + count), String(part), collect ? "128" : "1024"], lost),
 ]);
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
-console.log(`${all.split("\n").length} cancelled waits and ${part * 3} random scopes, ${failures} failures`);
+console.log(`${all.split("\n").length * 2} cancelled waits and ${part * 4 + Math.ceil(part / 4)} random scopes, ${failures} failures`);
 process.exit(failures === 0 ? 0 : 1);

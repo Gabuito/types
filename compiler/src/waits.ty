@@ -272,13 +272,12 @@ function checkAsync(ref m: Compiler, f: Func): void {
     }
   }
   for (const entry of m.awaited) { // the predefined functions and the conversions, which are not in the list
-    const call = entry.call;
-    if (entry.func === f && !f.failed && !waiting.includes(call.awaits)) {
+    if (entry.func === f && !f.failed && !waiting.includes(entry.awaits)) {
       refuseAwait(
         ref m,
-        call.awaits,
+        entry.awaits,
         "%1k never waits, so its call does not need `await`",
-        tokenAt(m, call.at),
+        tokenAt(m, entry.at),
       );
     }
   }

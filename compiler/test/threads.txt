@@ -2593,6 +2593,18 @@ const n = try scope(async (ref tasks) => {
 print(n);
 ---
 1139
+=== ok an async body that waits for the time before it has any async task
+import { sleep } from "std/time";
+***
+const n = scope(async (ref tasks) => {
+  await sleep(1);
+  const one = tasks.spawn(async () => { await sleep(1); return 2; });
+  await sleep(3);
+  return 1 + await one.join();
+});
+print(n);
+---
+3
 === ok async tasks wait for channels that other threads and siblings fill
 import { sleep } from "std/time";
 ***

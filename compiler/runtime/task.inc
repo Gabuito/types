@@ -268,14 +268,19 @@ end_here:
 
 ; stop_here: does that if the task or body that runs here, or one around it, was cancelled
 stop_here:
+        THREAD  r10
+        cmp     qword [r10+TH_FIBER], 0
+        jne     .fiber                  ; there it has both, and a call from so far down would touch one more page
         sub     rsp, 4096               ; more than publish asks for, which a wait calls deeper and with a lock
         test    [rsp], eax
         call    stack_room
         add     rsp, 4096
-        THREAD  r10
+.look:  THREAD  r10
         call    is_stopped
         jnz     end_here
         ret
+.fiber: call    stack_room
+        jmp     .look
 
 ; is_contained: no zero flag if a defect in this thread ends only the task, and the opposite if it ends the process.
 ; Returns r10 = the state of this thread. Changes rcx.
@@ -420,7 +425,7 @@ stack_room:
         mov     r10, [r10+F_LIMIT]
         test    r10, r10
         jz      .touch
-        add     r10, 24576 + 4096
+        add     r10, 24576 + 2*4096
         cmp     rsp, r10
         ja      .r
 .touch:

@@ -1,3 +1,4 @@
+import { startsAsync } from "./async.ty";
 import {
   checkArgument,
   checkAs,
@@ -312,7 +313,7 @@ export function skipDeclaration(ref m: Compiler, start: u64): void {
   m.height = 0;
   m.half = false;
   m.skipped = false;
-  const here: u64 = m.token;
+  const here: u64 = startsAsync(m, m.token - 1) ? m.token - 1 : m.token; // the error is at function
   let heading: boolean = true; // the names before its first symbol are of what it declares
   let link: boolean = isModuleWord(m, start, W_IMPORT);
   let depth: u64 = 0;
@@ -364,6 +365,7 @@ function startsAnother(m: Compiler, token: u64, depth: u64): boolean {
     || (kind === KW_RAW && (depth === 0 || m.tokens[token + 1].kind !== P_LBRACE))
     || kind === KW_CONST
     || isType
+    || startsAsync(m, token)
     || isModuleWord(m, token, W_IMPORT);
   if (!starts || before === KW_EXPORT) {
     return false;
@@ -384,6 +386,7 @@ export function startsAlone(m: Compiler, token: u64): boolean {
       || kind === KW_FUNCTION
       || kind === KW_CLASS
       || kind === KW_INTERFACE
+      || startsAsync(m, token)
       || (
         m.tokens[token + 1].kind === K_NAME && (kind === KW_RAW || isModuleWord(m, token, W_TYPE))
       )
@@ -400,7 +403,8 @@ function opensDeclaration(m: Compiler, token: u64): boolean {
     || before === KW_FUNCTION
     || before === KW_CLASS
     || before === KW_INTERFACE;
-  return !names && (wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE);
+  return !names
+    && (wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE || startsAsync(m, token));
 }
 
 // What the declaration that starts at this token leaves behind. A function whose header was read

@@ -430,6 +430,8 @@ export function noteNamed(
   const entry = try noteCall(ref m, callee);
   entry.place = n.at;
   entry.shown = name;
+  entry.awaits = n.awaits;
+  entry.node = n;
   return entry;
 }
 

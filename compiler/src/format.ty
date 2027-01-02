@@ -1,3 +1,4 @@
+import { startsAsync, startsAwait } from "./async.ty";
 import { hostFunctions } from "./check.ty";
 import {
   ERROR_READ,
@@ -78,6 +79,7 @@ import {
   W_IMPORT,
   W_OF,
   W_TYPE,
+  W_ASYNC,
 } from "./defs.ty";
 import { continuesName, internWords, lex } from "./lexer.ty";
 import { Loaded, blankLoading, byteOf, hasByteOrderMark, loadRest, readProgram } from "./load.ty";
@@ -185,6 +187,7 @@ export interface Styling {
   told: u64; // the comments before this token are already in some piece
   kept: Doc[]; // comments that go before those of the next token
   half: boolean; // only the first half of this >> was read
+  isAsync: boolean; // inside an async function
 }
 
 // A comment, or nothing, between two tokens.
@@ -867,9 +870,12 @@ function readBinary(ref f: Styling, lowest: u64): Value throws Rejected {
 
 function readUnary(ref f: Styling): Value throws Rejected {
   const kind = kindHere(f);
-  if (kind === KW_TRY || startsCopy(f.m, f.m.token)) {
+  const isAwait: boolean = startsAwait(f.m, f.m.token, f.isAsync);
+  if (kind === KW_TRY || isAwait || startsCopy(f.m, f.m.token)) {
     const word = take(ref f);
-    const call = try readPostfix(ref f);
+    const call = !isAwait && startsAwait(f.m, f.m.token, f.isAsync)
+      ? try readUnary(ref f)
+      : try readPostfix(ref f);
     return valueOf(listPiece([word, breakPiece(D_SPACE), call.piece]), call.shape);
   }
   if (kind === P_MINUS || kind === P_NOT || kind === P_TILDE) {
@@ -1106,6 +1112,20 @@ function readNew(ref f: Styling): Value throws Rejected {
 
 function readLambda(ref f: Styling, chosen: boolean): Value throws Rejected {
   const head: Doc[] = [];
+  const isAsync: boolean = wordAt(f.m, f.m.token) === W_ASYNC && kindAfter(f, 1) !== P_ARROW;
+  if (isAsync) {
+    head.push(take(ref f));
+    head.push(breakPiece(D_SPACE));
+  }
+  const around = f.isAsync;
+  f.isAsync = isAsync;
+  const value = try readBody(ref f, ref head, chosen);
+  f.isAsync = around;
+  return value;
+}
+
+// The parameters of a literal and what comes after them.
+function readBody(ref f: Styling, ref head: Doc[], chosen: boolean): Value throws Rejected {
   if (kindHere(f) === K_NAME) {
     head.push(take(ref f));
   } else {
@@ -1474,7 +1494,7 @@ function bareDeclaration(ref f: Styling): Doc throws Rejected {
     parts.push(try takeAs(ref f, P_SEMICOLON));
     return listPiece(parts);
   }
-  if (kind === KW_FUNCTION || kind === KW_RAW) {
+  if (kind === KW_FUNCTION || kind === KW_RAW || startsAsync(f.m, f.m.token)) {
     return try functionPiece(ref f, parts);
   }
   if (!startsTest(f.m)) {
@@ -1540,6 +1560,7 @@ function alternatives(ref f: Styling, left: Doc[]): Doc throws Rejected {
 function functionPiece(ref f: Styling, before: Doc[]): Doc throws Rejected {
   const parts = [...before];
   const isRaw = kindHere(f) === KW_RAW;
+  f.isAsync = startsAsync(f.m, f.m.token);
   while (kindHere(f) !== KW_FUNCTION) {
     if (kindHere(f) === K_END) {
       throw new Rejected();
@@ -2019,7 +2040,15 @@ function readSyntax(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
 
 // Every comment of the file, without its spaces.
 function remarksOf(m: Compiler, source: string): string {
-  const f: Styling = { m, source, offset: m.modules[0].start, told: 0, kept: [], half: false };
+  const f: Styling = {
+    m,
+    source,
+    offset: m.modules[0].start,
+    told: 0,
+    kept: [],
+    half: false,
+    isAsync: false,
+  };
   const parts: string[] = [];
   for (let token: u64 = m.first; token <= m.last; token++) {
     for (const one of remarksBefore(f, token)) {
@@ -2115,6 +2144,7 @@ function rewritten(
         told: 0,
         kept: [],
         half: false,
+        isAsync: false,
       };
       const text = writeAllPieces(try filePiece(ref f), packed);
       if (!try isSameProgram(m, s, file, text)) {

@@ -2933,7 +2933,10 @@ function commonType(
     if (
       isFunctional(m, x) && isFunctional(m, y) && sameShape(m, functionOf(m, x)!, functionOf(m, y)!)
     ) {
-      return try joinedType(ref m, x, y, n.kind === E_CHOOSE ? firstToken(m, n.third!)!.at : n.at)
+      const isChoice: boolean = n.kind === E_CHOOSE;
+      const one: u64 = isChoice ? firstToken(m, n.second!)!.at : n.at;
+      const other: u64 = isChoice ? firstToken(m, n.third!)!.at : n.at;
+      return try joinedType(ref m, x, y, swapped ? other : one, swapped ? one : other, other)
         | (a | b) & TY_NULL;
     }
   }

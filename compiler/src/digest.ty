@@ -192,7 +192,7 @@ export function typeText(m: Compiler, s: ref readonly u8[], type: u64): string {
     for (let one: Symbol | null = f.params; one !== null; one = one.next) {
       parts.push(`${one.marked}${typeText(m, s, one.type)}`);
     }
-    return `(${parts.join(",")})=>${typeText(m, s, f.result)} ${f.throwsMask} ${f.usesMask}`;
+    return `(${parts.join(",")})=>${f.isAsync}${typeText(m, s, f.result)} ${f.throwsMask} ${f.usesMask}`;
   }
   if (record.name !== 0) {
     return `${keyOf(m, s, record.name)}${listText(m, s, record.arguments)}`;

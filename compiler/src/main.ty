@@ -538,7 +538,9 @@ function sayFunctionType(
   }
   say(ref m, ref r, ") => ");
   const result: u64 = f.result;
+  say(ref m, ref r, f.isAsync ? "Promise<" : "");
   sayType(ref m, ref r, s, result, json);
+  say(ref m, ref r, f.isAsync ? ">" : "");
   let between: boolean = false;
   let last: u64 = 0;
   const errors: u64 = f.throwsMask;
@@ -769,6 +771,12 @@ function errorTitle(code: u64): string {
   }
   if (code === 325) {
     return "nested_shared";
+  }
+  if (code === 512) {
+    return "missing_await";
+  }
+  if (code === 513) {
+    return "unneeded_await";
   }
   if (code === 514) {
     return "forbidden_wait";
@@ -1886,9 +1894,7 @@ function sayPassed(
   json: boolean,
   errors: boolean,
 ): void {
-  let found: boolean = errors
-    ? (f.throwsMask & ~PASSED) !== 0
-    : (f.usesMask & ~USES_PASSED) !== 0;
+  let found: boolean = errors ? (f.throwsMask & ~PASSED) !== 0 : (f.usesMask & ~USES_PASSED) !== 0;
   const word: string = errors ? " throws " : " uses ";
   const comma: string = errors ? " | " : ", ";
   let root: Func | null = f;

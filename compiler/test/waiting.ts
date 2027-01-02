@@ -267,6 +267,15 @@ export function main(): void { }
   const held = check(program("try all.lock((ref list) => {", "});"));
   const free = check(program("{", "}"));
   if (codes(free) !== "") fail(`${name}: the program of the test is wrong: ${free}`);
+  // In an async function, those that wait need await, and the others refuse it.
+  const waits = waiting[name] !== undefined;
+  const plain = program("{", "}").replace("function use(): void", "async function use(): Promise<void>");
+  const awaited = plain.replace(new RegExp(`(?<=\\n    (?:free\\()?(?:try )?)(?=${name}\\b)`), "await ").replace(/free\(try await alloc/, "free(try await alloc");
+  for (const [text, wanted, what] of [[plain, waits ? "T0512" : "", "without await"], [awaited, waits ? "" : "T0513", "with await"]] as const) {
+    const told = check(text);
+    if (codes(told) !== wanted) fail(`${name}, in an async function, ${what}: ${told === "" ? "accepted" : told}`);
+  }
+  if (awaited === plain) fail(`${name}: no await in the program of the test`);
   if (codes(held) !== (waiting[name] === undefined ? "" : "T0514")) fail(`${name}, in lock: ${held === "" ? "accepted" : held}`);
 }
 rmSync(work, { recursive: true, force: true });

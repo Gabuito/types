@@ -656,6 +656,7 @@ export function readInstance(ref m: Compiler, ref f: Func): void throws Rejected
   }
   m.token = f.token;
   m.parsing = f;
+  m.around = f;
   m.locals = null;
   try showParameters(ref m, f);
   const made: u64 = f.library ? plain(m, f.name) : 0;

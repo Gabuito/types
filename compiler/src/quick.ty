@@ -1,3 +1,4 @@
+import { needsWaits } from "./waits.ty";
 import { checkBody, checkSignature, numberPassing, raiseEffects, reachMisuse } from "./check.ty";
 import { completeTypes } from "./compound.ty";
 import { K_BAD, K_END, K_NAME, KW_FUNCTION, NEVER_CLOSED } from "./defs.ty";
@@ -117,7 +118,7 @@ export function readChange(
   }
   m.changed = before.next;
   try checkChanged(ref m);
-  if (m.failed || m.rejections.length > 0) {
+  if (m.failed || m.rejections.length > 0 || needsWaits(m)) { // those that did not change may call one that now waits
     return null;
   }
   const known = blankKnown();

@@ -1,4 +1,4 @@
-Types has the syntax of TypeScript and other semantics. It compiles to a native program, for Linux and Windows on x64, with no runtime to install. What is not in this guide does not exist: there is no JavaScript library, no `console`, no `Promise`, no `any`. In the examples, `// -> x` is what a line prints, and `// error T0310` marks a line that the compiler refuses.
+Types has the syntax of TypeScript and other semantics. It compiles to a native program, for Linux and Windows on x64, with no runtime to install. What is not in this guide does not exist: there is no JavaScript library, no `console`, no `any`. In the examples, `// -> x` is what a line prints, and `// error T0310` marks a line that the compiler refuses.
 
 Sections, each shown alone by `types guide NAME`: Commands; A program; Numbers; Text; Arrays, Map and Set; Objects, null and unions; Functions; Errors; Memory; Built-in functions; Library; Projects and tests; Defects and exit codes; Frequent refusals.
 
@@ -176,7 +176,7 @@ print(byLength.size); // -> 1
 ```
 
 - `[]` needs a type: `const a: u32[] = [];`. `new Array<T>(n)` exists only with `.fill(x)`. `a[a.length] = x` is a defect; use `push`.
-- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. A method that takes a function also visits what the function pushes to the array. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
+- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. A method that takes a function also visits what the function pushes to the array. No `concat`, `flat` or `unshift`: use `[...a, ...b]`.
 - `[a[i], a[j]] = [a[j], a[i]];` exchanges two places of the same type. Neither can depend on the other or call a function: `const at = next[i];` comes before it.
 - In `sort`, never subtract unsigned numbers: use `compare(a, b)`, which gives -1, 0 or 1.
 - `Map`: `size get has set delete clear keys values`; `Set`: `size has add delete clear values`. The order is that of insertion. `keys()` and `values()` give arrays. A key is a number, a `boolean` or a `string`; for a pair, make a text or a number of it.
@@ -225,8 +225,8 @@ export function main(): void uses io.out {
 
 - `null` is the only absence: there is no `undefined`. `T | null` allows only `===`, `!==`, `??`, `?.` and `!`, until a test shows that it is not null. `x!` is checked, and is a defect if `x` is null. `if (x)` needs a `boolean`.
 - The only unions are `T | null`, unions of texts, and unions of objects that differ in one `readonly` field with a text, as above.
-- `=` shares an object or array, `{ ...b, x: 3 }` makes a new object whose fields are still shared, and `copy b` duplicates everything it reaches: `const d = copy b;`. It keeps links and cycles inside the copy, and refuses functions, `own` and what `=` already copies.
-- `readonly Item`, of an interface or union, protects everything that it reaches, and not only the first level. An `Item` can be given to it, never the opposite; `copy` makes one that can change: `const mine: Item = copy item;`. An array of them is `readonly (readonly Item)[]`.
+- `=` shares an object or array, `{ ...b, x: 3 }` makes a new object whose fields are still shared, and `copy b` duplicates everything it reaches: `const d = copy b;`. It keeps links and cycles, and refuses functions, `own` and what `=` already copies.
+- `readonly Item`, of an interface or union, protects everything that it reaches. An `Item` can be given to it, never the opposite; `copy` makes one that can change: `const mine: Item = copy item;`. An array of them is `readonly (readonly Item)[]`.
 - An interface is only its name: two with the same fields are different types. An object literal needs a type from its place, and all the fields. There are no methods, classes (other than errors), tuples or `extends` of interfaces: write functions.
 - `const { name, watts } = lamp;` works for objects, not for arrays.
 - A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean`, other structs or arrays of fixed size, as `[f32; 3]`. Use it for many small values in an array:
@@ -305,8 +305,8 @@ export function main(): void uses io.out {
 }
 ```
 
-- Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. There are no default or optional parameters, and no `function` inside another: use an arrow function in a `const`. An arrow function cannot call itself.
-- A number, `boolean`, `struct` or `[T; N]` can be `ref`, and then assigning changes the variable of the caller. What is passed is a `let` variable, or a part of one or of an `own` array, and never of a `T[]`, which can move: write `a[0] = next(a[0]);`. A function that only gives an answer returns it. A `string` cannot be `ref`: return the new one.
+- Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. No default or optional parameters, nor a `function` in another: use an arrow function. An arrow function cannot call itself.
+- A number, `boolean`, `struct` or `[T; N]` can be `ref`, and then assigning changes the variable of the caller. What is passed is a `let` variable, or a part of one or of an `own` array, and never of a `T[]`, which can move: write `a[0] = next(a[0]);`. A `string` cannot be `ref`: return the new one.
 
 ```ts
 function count(ref total: u32, ref worst: u32, sizes: readonly u32[]): void {
@@ -428,13 +428,13 @@ export function main(): 0 | 1 uses io.out {
 ```
 
 - `std/json`: `parseJson<T>` checks the text against the type; `parseJsonExact<T>` also refuses unknown fields; `JsonValue` is a union for JSON of any form.
-- `std/fs`: `readText writeText readFile writeFile openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, the number of the system or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again from the start.
-- `openInside(folder, path)`, in `std/fs`: opens to read, for a path that comes from outside of the program. It never leaves `folder`, by `..` or by a link: the reason is `outside`.
+- `std/fs`: `readText writeText readFile writeFile openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again.
+- `openInside(folder, path)`, in `std/fs`: opens to read, for a path from outside of the program. It never leaves `folder`, by `..` or a link: the reason is `outside`.
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
-- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: these measure, or are for after a large file.
-- `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`, for threads. No two threads reach a value that one can change: the compiler refuses what a task captures or returns if it does not cross.
+- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: these measure, or come after a large file.
+- `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`. No thread reaches what another can change: the compiler refuses it.
 
 ```ts
 import { Atomic, scope, Shared, Task, ThreadFailed } from "std/thread";
@@ -455,11 +455,13 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
       }));
     }
     return started.reduce((sum, task) => sum + task.join(), u64(0));
-  }); // every task has ended; the first error is thrown
+  }); // every task ended; the first error is thrown
 }
 ```
 
-  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`. With `scope({ containDefects: true }, ...)`, a defect ends only its task; a `Mutex` it held needs `repair`.
+  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join` or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`. With `{ containDefects: true }`, a defect ends only its task; a `Mutex` it held needs `repair`.
+
+  In `async function f(): Promise<T>`, each call that waits has `await`, and no other: `try await f()`. It cannot call a common function that waits; a common one calls `f()` without `await`. No `then`. For now `async` runs nothing at the same time: use `scope`.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.

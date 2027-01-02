@@ -529,6 +529,61 @@ function simulated(contains: boolean): void uses io.out, io.err {
   print((contains ? simulate(input, { containDefects: true }, () => answer()) : simulate(input, {}, () => answer())).slice(0, 12));
 }
 
+interface Row {
+  readonly n: u32;
+  readonly name: string;
+}
+
+// A task with a large result ready, and so much memory left: for none of what its end needs, for the new heap of the thread and
+// not for a copy, or for all. Who joins needs a copy of it, so what others have goes away before that.
+function large(left: u32): boolean throws ThreadFailed | ChannelClosed | OutOfMemory uses thread.start, time.sleep {
+  const held = new Channel<own u8[]>(2_000_000);
+  const few = new Channel<own u8[]>(200);
+  for (let i: u32 = 0; i < left; i++) {
+    try few.send(try alloc<u8>(100_000));
+  }
+  const isRight = new Atomic<boolean>(false);
+  try scope({ containDefects: true }, (ref outer) => {
+    try outer.spawn(() => { // to ask for what a defect ended is another one
+      try scope({ containDefects: true }, (ref tasks) => {
+        const t = try tasks.spawn(() => {
+          const rows: Row[] = [];
+          for (let i: u32 = 0; i < 60_000; i++) {
+            rows.push({ n: i, name: `row ${i}` });
+          }
+          takeAll(held);
+          try fillSizes(held);
+          for (let i: u32 = 0; i < left; i++) {
+            free(try few.receive());
+          }
+          return copy rows;
+        });
+        while (tasks.stats().finished === 0) { sleep(1); }
+        held.close();
+        try {
+          while (true) {
+            free(try held.receive());
+          }
+        } catch (e) {
+          switch (e.kind) { case "ChannelClosed": break; }
+        }
+        const rows = t.join();
+        isRight.write(rows.length === 60_000 && rows[59_999].name === "row 59999" && rows[7].n === 7);
+      });
+    });
+  });
+  return isRight.read();
+}
+
+function larges(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io.out, thread.start, time.sleep {
+  let right: u32 = 0;
+  let ended: u32 = 0;
+  for (let left: u32 = 0; left < 120; left += 4) {
+    if (try large(left)) { right++; } else { ended++; }
+  }
+  print(`${right > 0} ${ended > 0} ${right + ended}`);
+}
+
 export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep, memory.read, net.listen {
   try {
     switch (args()[0]) {
@@ -543,6 +598,7 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
       case "handed": handed(args()[1], parse<u32>(args()[2]) ?? 0); break;
       case "region": try areas(0); break;
       case "mutex": try areas(1); break;
+      case "large": try larges(); break;
       case "thrown": try reserve(true); break;
       case "fallen": try reserve(false); break;
       case "contained": simulated(true); break;

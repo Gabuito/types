@@ -107,6 +107,13 @@ for (const { file, debug } of build("ended").slice(0, 1)) jobs.push(["ended", as
   expect("memory of ended scopes", [ended.exit, grown.length, grown.every((bytes) => bytes < 2 * 1024 * 1024)], [0, 2, true], ended.out + ended.err.slice(-500));
 }]);
 
+// Large results, in results.ty: right, and nothing of them stays
+for (const { file, debug } of build("results")) jobs.push(["results", async () => {
+  const ended = await start([file], false).ended;
+  const wanted = "2\n0 0 true true\n60000 another a text beside 2\n60000 a text that is shared another\n0\ntrue\n";
+  expect(`results ${debug}`, [ended.exit, ended.out, ended.err.split("defect D0001 ").length - 1, clean(debug, ended.err)], [0, wanted, 1, true], ended.out + ended.err.slice(-500));
+}]);
+
 // The stacks of several tasks end at the same moment, in together.ty: none of them ends the process.
 for (const { file, debug } of build("together")) jobs.push(["together", async () => {
   const ended = await start([file], false).ended;
@@ -124,7 +131,7 @@ for (const { file, debug } of build("taken")) if (debug) jobs.push(["taken", asy
 for (const { file, debug } of build("scarce")) {
   const isLeft = (err: string) => / live=0 /.test(err);
   const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
-  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["given-async", "true\nend\n", 0], ["parked", "4\nend\n", 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0],
+  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["given-async", "true\nend\n", 0], ["parked", "4\nend\n", 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0], ["large", "true true 30\nend\n", 0],
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
   for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
     const ended = await start([file, kind], limited !== null).ended;

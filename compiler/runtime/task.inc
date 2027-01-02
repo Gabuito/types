@@ -59,6 +59,7 @@
         ENTRY   lot                     ; entry 47
         ENTRY   lay
         ENTRY   pick
+        ENTRY   give_heap
         align   ENTRY_SIZE, db 0xcc
 
 ; ---------------------------------------------------------------- memory of nobody

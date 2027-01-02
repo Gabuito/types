@@ -35,7 +35,7 @@ const short: Record<string, Set<string>> = {
 const blocking = words("readInput readInputPart readAll readLine #inputFill #inputLine #inputTake #readAll #readLine #reserve");
 const quick = words(`#Map #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #end #enter #environment #exchange #exhausted #failure
   #fiberClose #fiberOpen #fiberRoot #fiberTurn #lay #lot
-  #fields #flush #give #given #here #hold #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
+  #fields #flush #give #giveHeap #given #here #hold #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
   #owned #peek #pick #place #plain #publish #put #release #report #result #run #same #seal #settle #share #stops #swap #take #test #text #textOf
   #throwFields #thrower #thrown #tryRun #unseal #waits #windows Array Map Set alloc bitsOf checked f32 f64 free i16 i32 i64 i8
   parse print ptr sizeOf u16 u32 u64 u8 usize wrap write writeError`);

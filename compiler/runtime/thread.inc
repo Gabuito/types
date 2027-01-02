@@ -32,7 +32,8 @@
 %define PK_SERIAL    40                 ; of one with handles, its number, or 0 until weigh needs it
 %define PK_SIZE      48                 ; bytes of this piece
 %define PK_ROOT      56                 ; the first object
-%define PK_RAW       64                 ; of an area, what goes back to the system
+%define PK_RAW       64                 ; of an area, what goes back to the system,
+%define PK_HELD      72                 ; and how many bytes of it are in use
 %define PK_DATA      64
 %define PK_VALUE     64                 ; of an `Atomic`, its value, and of a `Mutex` or a `Channel`,
 %define CT_FIRST     (PK_VALUE + 16)    ; a list of packs that nobody else has
@@ -43,6 +44,9 @@
 %define HEAVY        0x100000           ; what may stay in the area of a `Mutex` that nobody uses, if that area has less than
 %define LIGHT        0x10000            ; this, and is collected in a few microseconds
 %define IN_PLACE     0x100000           ; an area with more than this is not copied when it is shared
+
+%define WORTH        0x200000           ; a result with more than this is not copied when its task ends: see give_heap
+%define MOST_FROZEN  512                ; Windows: and only while fewer heaps are frozen, because there are OTHER_PLACES for all
 
 ; What a thread is, for who opened it: see #open
 %define TR_NUMBER    0                  ; Linux: 4 bytes, zero when it ended. Windows: its handle
@@ -252,7 +256,7 @@ size_of:
         jmp     .round
 
 ; cross: rax = what may be a reference, and what it leads to, in any area. Edx = 0: returns rax = a duplicate in the heap of
-; this thread. Edx = 1: in a new pack, which is what it returns. Nothing changes in the old ones, which several
+; this thread. Edx = 1: in a new pack, which is what it returns. Edx = 3: the same, or 0 if it has WORTH bytes. Nothing changes in the old ones, which several
 ; threads can be reading. Three passes over the list of the old objects: find them all, make the new ones, and
 ; change the references in them.
 %define CR_ROOT      0
@@ -290,6 +294,7 @@ cross:  call    stack_room
 .find:  mov     rax, [rsp+CR_ROOT]
         call    .meet
         xor     r14d, r14d
+        xor     ebp, ebp
 .object:
         cmp     r14, [r12+SET_COUNT]
         jae     .found
@@ -298,7 +303,9 @@ cross:  call    stack_room
         add     rax, [r12+SET_ENTRIES]
         mov     rsi, [rax]
         inc     r14
-        movzx   eax, byte [rsi+OBJ_KIND]
+        cmp     r13d, 1
+        ja      .weigh
+.light: movzx   eax, byte [rsi+OBJ_KIND]
         cmp     eax, KIND_OBJECT
         jb      .object
         ja      .array
@@ -329,6 +336,15 @@ cross:  call    stack_room
         mov     rax, [rsi+rdi*8+OBJ_DATA]
         call    .meet
         jmp     .element
+
+.weigh: mov     rax, rsi
+        call    size_of
+        add     rbp, rax
+        cmp     rbp, WORTH
+        jb      .light
+        call    set_end
+        xor     eax, eax
+        jmp     .r
 
 .meet:  call    is_moved
         jnc     .met
@@ -747,9 +763,9 @@ area_free:
         push    rsi
         mov     rbx, [rax+PK_START]
         mov     rsi, [rax+PK_END]
-        mov     rdx, rsi
-        sub     rdx, rbx
+        mov     rdx, [rax+PK_HELD]
         lock sub [D(D_HELD)], rdx
+        lock dec qword [D(D_FROZEN)]
 %if WINDOWS
 .piece: mov     rax, rbx
         call    os_unpages
@@ -1283,14 +1299,24 @@ area_freeze:
         mov     dword [r13+PK_LEADS], 1
 .led:   mov     rax, [rbx+HP_BASE]
         mov     [r13+PK_START], rax
+%if WINDOWS
         mov     rsi, [rbx+HP_READY]
+%else
+        mov     rsi, [rbx+HP_TOP]
+%endif
+        mov     rdx, rsi
+        sub     rdx, [rbx+HP_GONE]
+        shl     rdx, 16
+        mov     [r13+PK_HELD], rdx
         shl     rsi, 16
         add     rsi, rax
         mov     [r13+PK_END], rsi
-        mov     rdx, [rbx+HP_GONE]      ; those come back to nobody, but they are not in use either
-        shl     rdx, 16
-        lock add [D(D_HELD)], rdx
+        lock inc qword [D(D_FROZEN)]
 %if WINDOWS == 0
+        mov     rdx, [rbx+HP_READY]     ; what was usable and never used goes back too
+        sub     rdx, [rbx+HP_TOP]
+        shl     rdx, 16
+        lock sub [D(D_HELD)], rdx
         mov     rax, [rbx+HP_RAW]
         mov     [r13+PK_RAW], rax
         mov     rdx, [rbx+HP_BLOCKS]    ; the addresses that it did not use
@@ -1303,6 +1329,149 @@ area_freeze:
 %endif
         pop     rsi
         jmp     heap_close.record
+
+; #giveHeap(value): u64, a pack with what the value leads to, for when what runs in this thread has nothing else to do with its
+; managed memory. If there is much of it, it is not copied: the pack has the heap itself, collected, and the thread goes on with
+; a new one. It is copied as #seal does if that would keep more memory than the copy, if something there leads to a `Mutex` or a
+; `Channel`, which could then lead to itself, and if there is no memory for the new heap.
+give_heap:
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        mov     rdi, rax
+        HEAP    rbx, .far, .got
+        mov     rcx, [rbx+HP_LIVE]
+        add     rcx, [rbx+HP_SINCE]
+        cmp     rcx, WORTH
+        jb      .copy
+        THREAD  r10
+        mov     rcx, [rbx+HP_FIBERS]
+        or      rcx, [r10+TH_OPEN]
+        jnz     .copy
+%if WINDOWS
+        cmp     qword [D(D_FROZEN)], MOST_FROZEN
+        jae     .copy
+%endif
+        mov     edx, 3
+        call    cross
+        test    rax, rax
+        jnz     .r
+        call    gc_give.all             ; rdi is in its stack
+        mov     r8, [rbx+HP_LIVE]       ; a copy takes that and 16 bytes for each object, and an eighth more is too little to
+        mov     rax, r8                 ; copy again
+        shr     rax, 3
+        add     r8, rax
+        mov     r12, [rbx+HP_TOP]
+        mov     rsi, [rbx+HP_TABLE]
+        mov     r9, 0x5555555555555555
+        mov     r10, 0x3333333333333333
+.block: sub     r12, 1
+        jb      .counted
+        cmp     byte [rsi+r12], BS_SLOTS
+        jne     .block
+        mov     r11, r12
+        shl     r11, 16
+        add     r11, [rbx+HP_BASE]
+        add     r11, [rbx+HP_USED]
+        mov     ecx, MAP_SIZE/8
+.some:  mov     rax, [r11+rcx*8-8]      ; how many bits it has
+        mov     rdx, rax
+        shr     rdx, 1
+        and     rdx, r9
+        sub     rax, rdx
+        mov     rdx, rax
+        and     rax, r10
+        shr     rdx, 2
+        and     rdx, r10
+        add     rax, rdx
+        mov     rdx, rax
+        shr     rdx, 4
+        add     rax, rdx
+        mov     rdx, 0x0f0f0f0f0f0f0f0f
+        and     rax, rdx
+        mov     rdx, 0x0101010101010101
+        imul    rax, rdx
+        shr     rax, 56
+        shl     rax, 4
+        add     r8, rax
+        dec     ecx
+        jnz     .some
+        jmp     .block
+.counted:
+%if WINDOWS
+        mov     rax, [rbx+HP_READY]
+%else
+        mov     rax, [rbx+HP_TOP]
+%endif
+        sub     rax, [rbx+HP_GONE]
+        shl     rax, 16
+        cmp     rax, r8
+        ja      .copy
+        mov     rsi, [rbx+HP_SHARES]
+.next:  test    rsi, rsi
+        jz      .free
+        mov     rax, [rsi+SH_PACK]
+        mov     rsi, [rsi+SH_NEXT]
+        call    leads
+        jnc     .next
+.copy:  mov     rax, rdi
+        call    pack
+.r:     pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        ret
+        HEAP_FAR rbx, .far, .got
+.free:  mov     eax, PK_RAW + 16
+        call    block_take
+        test    rax, rax
+        jz      .copy
+        mov     r13, rax
+        mov     eax, (HP_SIZE + 4095) & -4096
+        call    os_pages
+        test    rax, rax
+        jz      .no_heap
+        mov     r12, rbx
+        mov     rbx, rax
+        mov     [rbx], rbx
+        mov     rax, [r12+HP_STACK]
+        mov     edx, OTHER_BITS
+        call    heap_open
+        test    rax, rax
+        jz      .no_room
+        ; the record of this thread stays where it is, and what it says changes places with the new one
+        mov     ecx, 8
+.word:  mov     rax, [rbx+rcx]
+        xchg    rax, [r12+rcx]
+        mov     [rbx+rcx], rax
+        add     ecx, 8
+        cmp     ecx, HP_SIZE
+        jb      .word
+%macro KEEP 1-*                         ; these are of the thread, and not of what it has in its heap
+  %rep %0
+        mov     rax, [rbx+%1]
+        mov     [r12+%1], rax
+    %rotate 1
+  %endrep
+%endmacro
+        KEEP    HP_CAREFUL, HP_STRESS, HP_LIMIT, HP_COUNT, HP_GIVEN, HP_SETTLED, HP_TIME, HP_LONGEST
+        call    area_freeze
+        mov     [r13+PK_ROOT], rdi
+        mov     rax, r13
+        jmp     .r
+.no_room:
+        mov     rax, rbx
+        mov     rbx, r12
+        mov     edx, (HP_SIZE + 4095) & -4096
+        call    os_unpages
+.no_heap:
+        mov     rax, r13
+        mov     ecx, PK_RAW + 16
+        call    block_give
+        jmp     .copy
 
 ; let_go: the heap rbx has nothing shared from here on. Changes rsi.
 let_go:

@@ -1304,7 +1304,7 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     const failed = #tryRun(run);
     if (failed === 0) {
       const held: #Held<T> = #result();
-      put(task + T_RESULT, #seal(held));
+      put(task + T_RESULT, #giveHeap(held)); // what runs here only looks at what it has until endTask
       if (gives !== 0) { // until here, it was of what runs, which can end for lack of memory
         #lay(held.value, gives - 1, task + T_GIVES);
       }

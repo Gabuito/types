@@ -78,6 +78,7 @@ import {
   L_INSIDE,
   L_IS_LOOSE,
   L_LET_OUTPUT,
+  L_GIVE_HEAP,
   L_LAY,
   L_LOT,
   L_PICK,
@@ -745,6 +746,7 @@ const INNER_ENTRIES: u64 = 9; // of runtime/task.inc, before those with a name h
 const LOT_ENTRY: u64 = 47; // and the places of others
 const LAY_ENTRY: u64 = 48;
 const PICK_ENTRY: u64 = 49;
+const GIVE_HEAP_ENTRY: u64 = 50;
 
 export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const live: boolean = m.live !== null;
@@ -800,6 +802,7 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
     globalSymbol(m, L_LOT)!.func!.address = last + RT_ENTRY * LOT_ENTRY;
     globalSymbol(m, L_LAY)!.func!.address = last + RT_ENTRY * LAY_ENTRY;
     globalSymbol(m, L_PICK)!.func!.address = last + RT_ENTRY * PICK_ENTRY;
+    globalSymbol(m, L_GIVE_HEAP)!.func!.address = last + RT_ENTRY * GIVE_HEAP_ENTRY;
   }
 }
 
@@ -858,6 +861,9 @@ export function partsUsed(m: Compiler): u64 {
   }
   if (isPartUsed(m, L_LOT) || isPartUsed(m, L_LAY) || isPartUsed(m, L_PICK)) {
     parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
+  }
+  if (isPartUsed(m, L_GIVE_HEAP)) {
+    parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY | 1 << PART_THREAD | 1 << PART_COPY;
   }
   if (isPartUsed(m, L_FIBER_ROOT)) {
     parts = parts | 1 << PART_ASYNC;

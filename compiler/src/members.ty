@@ -121,6 +121,7 @@ import {
   L_FLUSH,
   L_FROM_BITS,
   L_GIVE,
+  L_GIVE_HEAP,
   L_HASH_NUMBER,
   L_HASH_TEXT,
   L_HERE,
@@ -2008,6 +2009,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_LOT, word, 0);
   try managedFunction(ref m, L_LAY, TY_VOID, all | word << 8 | word << 16);
   try managedFunction(ref m, L_PICK, TY_VOID, word);
+  try managedFunction(ref m, L_GIVE_HEAP, word, all);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

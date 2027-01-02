@@ -144,6 +144,7 @@ field D_CYCLE,     0xd08, 8            ; how many times a heap was made or colle
 field D_SERIAL,    0xd10, 8            ; how many packs have a number: see PK_SERIAL
 field D_CHUNKS,    0xd18, 8            ; what threads that ended left of their chunks: the address of the next one, and the end of this one
 field D_LOT,       0xd20, 8            ; where `async` tasks wait for a number to change, or 0 if there was none: see std/internal/loop.ty
+field D_FROZEN,    0xd28, 8            ; how many heaps are frozen: see area_freeze
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported

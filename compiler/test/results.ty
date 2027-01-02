@@ -1,0 +1,161 @@
+// Large results of tasks, which are not copied when the task ends: what comes out is right, also when the thread goes on to
+// collect and to fill its new heap before someone asks for it, and nothing stays when the scope ends.
+import { collectMemory, memoryStats } from "std/memory";
+import { Channel, region, scope, Shared, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
+
+const COUNT: u32 = 60_000;
+
+interface Part {
+  readonly n: u32;
+  readonly name: string;
+  readonly next: Part | null;
+  readonly parts: f64[];
+}
+interface Whole {
+  readonly all: Part[];
+  readonly last: Part;
+  readonly note: string;
+  readonly words: Map<string, u32>;
+}
+
+interface Noted {
+  readonly list: Part[];
+  readonly text: Shared<string[]>;
+  readonly note: string;
+}
+interface Led {
+  readonly note: string;
+  readonly queue: Channel<Shared<string[]>>;
+}
+
+function part(n: u32, next: Part | null): Part {
+  return { n, name: `part ${n}`, next, parts: [f64(n), 0.5] };
+}
+
+function make(from: u32, note: string): Whole {
+  const all: Part[] = [part(from, null)];
+  for (let i: u32 = 1; i < COUNT; i++) {
+    all.push(part(from + i, all[i - 1]));
+  }
+  const words = new Map<string, u32>();
+  for (let i: u32 = 0; i < 1000; i++) {
+    words.set(all[i].name, i);
+  }
+  return { all, last: all[COUNT - 1], note, words };
+}
+
+// What is wrong in it
+function wrong(whole: Whole, from: u32, note: string): u32 {
+  let count: u32 = whole.note === note && u32(whole.all.length) === COUNT && whole.last === whole.all[COUNT - 1] ? 0 : 1;
+  for (let i: u32 = 0; i < COUNT; i++) {
+    const one = whole.all[i];
+    const isRight = one.n === from + i && one.name === `part ${from + i}` && one.parts[0] === f64(from + i) && one.parts[1] === 0.5;
+    count += isRight && (i === 0 ? one.next === null : one.next === whole.all[i - 1]) ? 0 : 1;
+  }
+  for (let i: u32 = 0; i < 1000; i++) {
+    count += whole.words.get(whole.all[i].name) === i ? 0 : 1;
+  }
+  return count;
+}
+
+// The same thread again: its memory is another one
+function waste(): u32 uses memory.collect {
+  collectMemory();
+  let sum: usize = 0;
+  for (let i: u32 = 0; i < 200_000; i++) {
+    sum += `${i} and more`.length;
+  }
+  collectMemory();
+  return sum > 0 ? 1 : 0;
+}
+
+function plain(): void throws ThreadFailed uses io.out, thread.start, memory.collect {
+  try scope({ threads: 1 }, (ref tasks) => {
+    const first = try tasks.spawn(() => copy make(5, "first"));
+    const between = try tasks.spawn(() => waste());
+    const second = try tasks.spawn(() => copy make(900, "second"));
+    const after = try tasks.spawn(() => waste());
+    print(after.join() + between.join());
+    const mine = first.join();
+    collectMemory();
+    const other = { ...second };
+    print(`${wrong(mine, 5, "first")} ${wrong(other.join(), 900, "second")} ${second.join() === other.join()} ${first.join() === mine}`);
+  });
+}
+
+// What leads to something shared, which may also lead to a Channel: then it is copied
+function shared(): void throws ThreadFailed uses io.out, thread.start, memory.collect {
+  const texts: string[] = ["a text that is shared", "another"];
+  const text = new Shared(copy texts);
+  const queue = new Channel<Shared<string[]>>(2);
+  const few = u32(texts.length);
+  const box = region(() => { const one: Led = { note: `a text beside ${few}`, queue }; return one; });
+  const all = try scope({ threads: 1 }, (ref tasks) => {
+    const t = try tasks.spawn(() => {
+      const made = make(1, "");
+      const one: Noted = { list: made.all, text, note: text.read()[1] };
+      return copy one;
+    });
+    const u = try tasks.spawn(() => {
+      const made = make(2, "");
+      const one: Noted = { list: made.all, text, note: box.read().note };
+      return copy one;
+    });
+    try tasks.spawn(() => waste());
+    const got = u.join();
+    print(`${got.list.length} ${got.text.read()[1]} ${got.note}`);
+    return copy t.join();
+  });
+  collectMemory();
+  print(`${all.list.length} ${all.text.read()[0]} ${all.note}`);
+}
+
+function at(list: readonly u32[], i: usize): u32 { return list[i]; }
+
+// A task that ends well and is cancelled before the join, one that is cancelled while it makes the result, a defect with it
+// ready, and results that nobody asks for. The own values that they took are freed.
+function ended(): void throws ThreadFailed | OutOfMemory uses io.out, thread.start, time.sleep, memory.collect {
+  try scope({ threads: 2, containDefects: true }, (ref tasks) => {
+    const a = try alloc<u8>(30);
+    const b = try alloc<u8>(40);
+    const c = try alloc<u8>(50);
+    const good = try tasks.spawn(() => { a[0] = 1; return copy make(7, "good"); });
+    while (tasks.stats().finished < 1) { sleep(1); }
+    print(wrong(good.join(), 7, "good"));
+    const late = try tasks.spawn(() => copy make(6, ""));
+    while (tasks.stats().finished < 2) { sleep(1); }
+    late.cancel();
+    const stopped = try tasks.spawn(() => { b[0] = 1; const made = make(8, ""); sleep(10_000); return copy made; });
+    sleep(5);
+    stopped.cancel();
+    try tasks.spawn(() => { c[0] = 1; const made = make(10, ""); print(at([1], made.all.length)); return copy made; });
+    try tasks.spawn(() => copy make(9, "nobody"));
+    try tasks.spawn(() => waste());
+  });
+}
+
+export function main(): void uses io.out, io.err, thread.start, time.sleep, memory.read, memory.collect {
+  try {
+    try plain();
+    try shared();
+    try ended();
+    const before = memoryStats().processBytes;
+    for (let i: u32 = 0; i < 8; i++) {
+      try scope((ref tasks) => {
+        for (let k: u32 = 0; k < 4; k++) {
+          const from = k;
+          try tasks.spawn(() => copy make(from, ""));
+        }
+      });
+    }
+    collectMemory();
+    print(memoryStats().processBytes <= before + 8_000_000);
+  } catch (e) {
+    switch (e.kind) {
+      case "ThreadFailed":
+      case "OutOfMemory":
+        print("no memory");
+    }
+  }
+}

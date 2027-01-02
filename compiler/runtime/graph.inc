@@ -92,7 +92,7 @@ graph_copy:
         test    ebp, ebp
         jnz     .lost
         inc     ebp
-        mov     qword [rbx+HP_STRESS], 0
+.retry: mov     qword [rbx+HP_STRESS], 0
         call    gc_give.all             ; what is free in small pieces can be what is missing
         mov     rax, [rbx+HP_TRIGGER]
         mov     [rsp+8], rax
@@ -100,7 +100,10 @@ graph_copy:
         mov     [rbx+HP_TRIGGER], rax
         jmp     .again
 
-.lost:  pop     qword [rbx+HP_STRESS]
+.lost:  mov     eax, BLOCK
+        call    gc_relief
+        jc      .retry
+        pop     qword [rbx+HP_STRESS]
         pop     qword [rbx+HP_TRIGGER]
         jmp     exhausted
 

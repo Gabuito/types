@@ -22,7 +22,7 @@
 ; library, and then they are the thread variables of the executable, which end where fs points. The first
 ; word there is its own address.
 %define TH_SIZE      0x180
-%define HP_SIZE      0x930
+%define HP_SIZE      0x950
 %define HP_SHARES    216                ; in the heap: handles of what is shared, see thread.inc
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
@@ -60,7 +60,7 @@
 %define TH_PENDING   (TH_HERE + 104)    ; the pack that `share` is making a handle for, or 0
 %define TH_FIBER     (TH_HERE + 112)    ; the `async` task or body that runs here, F_... below, or 0. Each has a state, and the
                                         ; heap of its thread
-%define TH_STAYS     (TH_HERE + 120)    ; not used
+%define TH_ANSWER    (TH_HERE + 120)    ; the answer of a server that runs here, A_... below, or 0. The tasks that it starts have it too
 
 ; --- what try_run has in the stack, at the address of TH_MARK ---
 %define MK_PREVIOUS  0                  ; the mark before this one, or 0
@@ -70,6 +70,14 @@
 %define MK_FLOATS    32                 ; xmm6 to xmm15 of who called,
 %define MK_SIZE      192                ; and after it, its other registers,
 %define MK_RETURN    (MK_SIZE + 8*8)    ; and where to return to
+
+; --- an answer, in memory of std/internal/answers.ty, which has the same numbers ---
+%define A_LEFT       0                  ; while it does not run, how many bytes are given out until it is measured
+%define A_KEEPS      8                  ; what it kept the last time
+%define A_STACK      16                 ; where it starts in the stack of the server, 1 if answer_here has to say it, or 0 if it has one of its own
+%define A_RELIEF     24                 ; as in a context, and what relieve needs
+%define A_NEEDED     32
+%define A_HEAP       40                 ; that of the server
 
 ; --- an `async` task ---
 ; At the end of its stack, after its state. The body of a `scope` that has them also has one, in other memory. What comes
@@ -109,17 +117,17 @@
 ; The state of the first thread. A thread that the program opens gets its own from heap_new.
 field D_STATE,     0x000, TH_SIZE + HP_SIZE
 %define D_THREAD   (D_STATE + TH_SIZE)
-field D_LIVE,      0xab0, 8            ; bytes of elements currently allocated
-field D_PEAK,      0xab8, 8
-field D_COUNT,     0xac0, 8            ; calls to alloc
-field D_FAILAT,    0xac8, 8            ; allocation that must fail (0 = none)
-field D_HELD,      0xad0, 8            ; bytes that alloc and the heaps of all the threads have from the system
-field D_MOST,      0xad8, 8            ; and how many they can have, or 0 if nobody looked: see claim
-field D_REPAIRER,  0xae0, 8            ; the state of the thread that runs a `repair`, or 0: see claim
-field D_TLS,       0xae8, 8            ; Windows: place of TlsAlloc where each thread keeps the address
+field D_LIVE,      0xad0, 8            ; bytes of elements currently allocated
+field D_PEAK,      0xad8, 8
+field D_COUNT,     0xae0, 8            ; calls to alloc
+field D_FAILAT,    0xae8, 8            ; allocation that must fail (0 = none)
+field D_HELD,      0xaf0, 8            ; bytes that alloc and the heaps of all the threads have from the system
+field D_MOST,      0xaf8, 8            ; and how many they can have, or 0 if nobody looked: see claim
+field D_REPAIRER,  0xb00, 8            ; the state of the thread that runs a `repair`, or 0: see claim
+field D_TLS,       0xb08, 8            ; Windows: place of TlsAlloc where each thread keeps the address
                                        ; of its state. Linux: 1 = fs belongs to the C library
-field D_ARGS,      0xaf0, 8            ; Linux: argc and argv; 0 = no arguments
-field D_OUTLEN,    0xaf8, 8            ; bytes waiting in the output buffer
+field D_ARGS,      0xb10, 8            ; Linux: argc and argv; 0 = no arguments
+field D_OUTLEN,    0xb18, 8            ; bytes waiting in the output buffer
 field D_ENV,       0xb70, 8            ; Linux: environment
 field D_INBUF,     0xb78, 8            ; input read before it was asked for: a u8 array,
 field D_INPOS,     0xb80, 8            ; what was used of it,
@@ -205,11 +213,12 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_FILES   12
 %define PART_RUN     13         ; needs FILES and MEMORY
 %define PART_TASK    14         ; #tryRun, and what it needs; needs MANAGED and MEMORY
-%define PART_STATS   15         ; for memoryStats
-%define PART_LIVE    16         ; for types run --watch; needs MEMORY
-%define PART_THREAD  17         ; threads, areas and what they share; needs TASK and COPY
-%define PART_ASYNC   18         ; several stacks in one thread; needs TASK
-%define PARTS        19
+%define PART_KEEPS   15         ; what each answer of a server keeps; needs TASK
+%define PART_STATS   16         ; for memoryStats
+%define PART_LIVE    17         ; for types run --watch; needs MEMORY
+%define PART_THREAD  18         ; threads, areas and what they share; needs TASK and COPY
+%define PART_ASYNC   19         ; several stacks in one thread; needs TASK
+%define PARTS        20
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0

@@ -83,6 +83,9 @@ fiber_open:
         lea     rcx, [rbx-16]           ; its state
         mov     [rbx+F_STATE], rcx
         mov     [rcx+TH_FIBER], rbx
+        THREAD  r10
+        mov     rax, [r10+TH_ANSWER]
+        mov     [rcx+TH_ANSWER], rax
 %if WINDOWS
         mov     [rcx], rdi
         lea     rax, [rbx+F_SIZE]
@@ -205,6 +208,23 @@ fiber_turn:
         HEAP    rdi, .far, .got
         mov     rax, [rbx+F_END]
         mov     [rdi+HP_STACK], rax
+        mov     rdx, [rdi+HP_GIVEN]
+        add     rdx, [rdi+HP_SINCE]
+        mov     rcx, [r10+TH_ANSWER]
+        test    rcx, rcx
+        jz      .no_one
+        mov     rax, [rdi+HP_MEASURE]
+        sub     rax, rdx
+        mov     [rcx+A_LEFT], rax
+.no_one:
+        or      rax, -1
+        mov     rcx, [r12+TH_ANSWER]
+        test    rcx, rcx
+        jz      .measure
+        mov     rax, [rcx+A_LEFT]
+        add     rax, rdx
+.measure:
+        mov     [rdi+HP_MEASURE], rax
 %if WINDOWS
         mov     rax, [gs:0x10]          ; where the stack is usable, where it ends and where it starts
         mov     [r11+F_LOW], rax

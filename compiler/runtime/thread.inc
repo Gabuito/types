@@ -976,7 +976,7 @@ share_mark:
         lea     rcx, [gc_drain]         ; what comes from a field or an element, and not from a stack, which has
         mov     rdx, [rsp+8]            ; old values and numbers,
         sub     rdx, rcx
-        cmp     rdx, gc_drain_end-gc_drain
+        cmp     rdx, gc_mark_end-gc_drain
         jae     .end
         cmp     rax, [C(C_END)]         ; and is not 0, nor the place of the code of a function,
         jb      .end

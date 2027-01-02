@@ -185,6 +185,8 @@ import {
   L_LOCK,
   L_LOCK_NOTHING,
   L_FIBER_ROOT,
+  L_ANSWER,
+  L_MEASURE,
 } from "./defs.ty";
 import {
   CC_A,
@@ -286,6 +288,7 @@ import {
   TEXT_AT,
   alignUp,
   importPlace,
+  PART_KEEPS,
 } from "./image.ty";
 import { placeStubs } from "./live.ty";
 import { RUNTIME_LINUX, RUNTIME_WINDOWS } from "./made.ty";
@@ -792,6 +795,8 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
       const f = globalSymbol(m, L_FIBER_OPEN + i)!.func!;
       f.address = partStart(m, PART_ASYNC) + RT_ENTRY * i;
     }
+    globalSymbol(m, L_ANSWER)!.func!.address = partStart(m, PART_KEEPS);
+    globalSymbol(m, L_MEASURE)!.func!.address = partStart(m, PART_KEEPS) + RT_ENTRY;
     globalSymbol(m, L_LOT)!.func!.address = partStart(m, PART_TASK) + RT_ENTRY * LOT_ENTRY;
   }
 }
@@ -851,6 +856,9 @@ export function partsUsed(m: Compiler): u64 {
   }
   if (isPartUsed(m, L_LOT)) {
     parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
+  }
+  if (isPartUsed(m, L_ANSWER)) {
+    parts = parts | 1 << PART_KEEPS;
   }
   if (isPartUsed(m, L_FIBER_ROOT)) {
     parts = parts | 1 << PART_ASYNC;

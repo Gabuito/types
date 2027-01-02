@@ -1,0 +1,85 @@
+// What the collector needs to know of an answer of a server, to say how much it keeps alive: see runtime/keeps.inc. It is
+// memory of #take.
+import { NOTHING } from "std/internal/bytes";
+import { put, RELIEF, word } from "std/internal/contains";
+
+export const ANSWER_SIZE: u64 = 48;
+const LEFT: u64 = 0; // how many bytes it can ask for until it is measured
+const KEEPS: u64 = 8;
+const STACK: u64 = 16; // where it starts in the stack of the server, or 0 if it has one of its own
+const HERE: u64 = 1; // the runtime says it
+const NEEDED: u64 = 32; // after RELIEF: how many bytes there are none of, or 0 if it is time to measure it
+
+const ANSWER: u64 = 120; // after #here: the one that runs there, or 0
+const STATE: u64 = 384; // from #here to the state
+
+// What the runtime calls before it says that there is no memory, in RELIEF: true if it can go on.
+export interface Relief {
+  readonly run: () => boolean;
+}
+
+// Limit is 0 for none. Who calls keeps relief.
+export function newAnswer(limit: u64, relief: Relief): u64 {
+  const answer = #take(ANSWER_SIZE);
+  put(answer + LEFT, limit === 0 ? NOTHING / 4 : limit);
+  put(answer + RELIEF, word(#place(relief)));
+  return answer;
+}
+
+export function giveAnswer(answer: u64): void {
+  if (answer !== 0) {
+    #give(answer, ANSWER_SIZE);
+  }
+}
+
+export function answerHere(): u64 {
+  return word(#here() + ANSWER);
+}
+
+// What this function calls from here on is a new answer, in the stack of the server.
+export function startAnswer(answer: u64, limit: u64): void {
+  put(answer + STACK, HERE);
+  put(answer + LEFT, limit);
+  #answer(answer, 0);
+}
+
+// What runs here is of this answer again, or of none if it is 0.
+export function enterAnswer(answer: u64): void {
+  #answer(answer, 0);
+}
+
+// The fiber with these fields, which did not start, will run this answer.
+export function giveTo(here: u64, answer: u64): void {
+  #answer(answer, here + STATE);
+}
+
+export function isMeasuring(answer: u64): boolean {
+  return word(answer + NEEDED) === 0;
+}
+
+// What this answer kept the last time that #measure came after forgetKept
+export function keptBy(answer: u64): u64 {
+  return word(answer + KEEPS);
+}
+
+export function forgetKept(answer: u64): void {
+  put(answer + KEEPS, 0);
+}
+
+// The one that runs here will be measured after so many bytes more.
+export function measureAfter(answer: u64, limit: u64): void {
+  #answer(0, 0);
+  put(answer + LEFT, limit);
+  #answer(answer, 0);
+}
+
+// For an answer that runs alone: measures it if it is time to. If there is no memory, it is the one that ends.
+export function goesOn(answer: u64, limit: u64): boolean {
+  if (!isMeasuring(answer)) {
+    return false;
+  }
+  forgetKept(answer);
+  #measure();
+  measureAfter(answer, limit);
+  return keptBy(answer) <= limit;
+}

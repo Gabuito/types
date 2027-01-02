@@ -325,6 +325,8 @@ import {
   W_VALUES,
   W_WRITE,
   W_WRITE_ERROR,
+  L_ANSWER,
+  L_MEASURE,
 } from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
@@ -2004,6 +2006,8 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_FIBER_ROOT, TY_VOID, word);
   try managedFunction(ref m, L_FIBER_CLOSE, TY_VOID, word);
   try managedFunction(ref m, L_LOT, word, 0);
+  try managedFunction(ref m, L_ANSWER, TY_VOID, word | word << 8);
+  try managedFunction(ref m, L_MEASURE, TY_VOID, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

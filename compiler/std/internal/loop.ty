@@ -12,6 +12,7 @@ import { eventHere, seenHere, steadyHere } from "std/internal/stop";
 import { waitWhile, wake } from "std/internal/thread";
 
 const FIBER: u64 = 112; // after #here: what runs there, or 0
+const ANSWER: u64 = 120; // and the answer of a server that it is part of, or 0
 
 // Of a fiber: see F_... in runtime/layout.inc
 const F_STATE: u64 = 8; // the state of a thread that it has,
@@ -49,7 +50,9 @@ const L_DEAD: u64 = 112; // one that ended, and who runs next gives its stack ba
 const L_LOOKS: u64 = 120; // turns until the time and the sockets are looked at, also if others can go on
 const L_BODY: u64 = 128; // the fiber of the thread
 const L_SLEPT: u64 = 304; // for how long the whole thread waited
-const LOOP_SIZE: u64 = 312;
+const L_URGENT: u64 = 312; // the answer that has to end now, or 0: see endFiber,
+const L_ASKER: u64 = 320; // and the fiber that waits for that
+const LOOP_SIZE: u64 = 328;
 
 const TURNS: u64 = 16;
 const LOOKS: u64 = 32;
@@ -280,6 +283,9 @@ function look(loop: u64): void {
 
 // Takes the next one that can go on out of the queue, and waits for one if there is none.
 function choose(loop: u64): u64 {
+  if (word(loop + L_URGENT) !== 0) {
+    return chooseUrgent(loop);
+  }
   let isLoose: boolean = false;
   let start: u64 = 0;
   while (true) {
@@ -316,6 +322,42 @@ function choose(loop: u64): u64 {
     }
     waitAll(loop, time);
   }
+}
+
+// The next one of the answer that has to end, or who asked for that if none of its own can go on now.
+function chooseUrgent(loop: u64): u64 {
+  gather(loop);
+  let before: u64 = 0;
+  let fiber = word(loop + L_FIRST);
+  while (fiber !== 0) {
+    const next = word(fiber + F_QUEUE);
+    if (word(hereOf(fiber) + ANSWER) === word(loop + L_URGENT)) {
+      put(before === 0 ? loop + L_FIRST : before + F_QUEUE, next);
+      if (next === 0) {
+        put(loop + L_LAST, before);
+      }
+      return fiber;
+    }
+    before = fiber;
+    fiber = next;
+  }
+  return word(loop + L_ASKER);
+}
+
+// The answer that started in this fiber, with this context, ends now, while the one that runs is in the middle of asking for
+// memory, where the others cannot have a turn. All that was waiting in the answer only goes back, and nothing else of the
+// program runs. It can still be there after this, if it waits for a task in another thread. Nothing here asks for memory.
+export function endFiber(fiber: u64, context: u64): void {
+  const mine = here();
+  const loop = word(fiber + F_LOOP);
+  if (word(loop + L_URGENT) !== 0) {
+    return;
+  }
+  put(loop + L_URGENT, word(hereOf(fiber) + ANSWER));
+  put(loop + L_ASKER, mine);
+  cancelFiber(fiber, context);
+  turnTo(loop, mine, choose(loop));
+  put(loop + L_URGENT, 0);
 }
 
 function settle(): void {

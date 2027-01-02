@@ -106,7 +106,10 @@
 %define KNOWN        64                 ; of places that the serial gives, the last one first. A power of two
 %define HP_OUTER     (HP_KNOWN + KNOWN*8) ; in an area that nobody has yet: the one that this thread had opened before, or 0
 %define HP_FIBERS    (HP_OUTER + 8)     ; the `async` tasks that have it, or 0: the collector looks at their stacks too
-%if HP_SIZE != HP_OUTER + 16
+%define HP_MEASURE   (HP_OUTER + 16)    ; once the bytes given out are this many, what the answer that runs here keeps is measured
+%define HP_COUNTS    (HP_OUTER + 24)    ; while one is, count_roots, or 0
+%define HP_KEEPS     (HP_OUTER + 32)    ; and what was found
+%if HP_SIZE != HP_OUTER + 48
   %error "HP_SIZE in layout.inc is not the size of a heap"
 %endif
 
@@ -187,6 +190,7 @@ heap_open:
         mov     qword [rbx+HP_USED], B_MAPS + MAP_SIZE
         mov     rax, 0x7fffffffffffffff
         mov     [rbx+HP_LIMIT], rax
+        mov     [rbx+HP_MEASURE], rax
         mov     eax, MARK_ENTRIES*16
 %if WINDOWS
         mov     edx, MARK_STEP
@@ -460,7 +464,12 @@ gc_refill:
         je      .block
         mov     rax, r13
         call    gc_careful
-.block: mov     rsi, [rbx+HP_CURRENT+r12*8]
+.block: mov     rax, [rbx+HP_GIVEN]
+        add     rax, [rbx+HP_SINCE]
+        cmp     rax, [rbx+HP_MEASURE]
+        jae     .measure
+.run_out:
+        mov     rsi, [rbx+HP_CURRENT+r12*8]
         test    rsi, rsi
         jz      .next
         mov     rax, [rsi+B_CURSOR]
@@ -545,6 +554,11 @@ gc_refill:
         call    gc_collect
         mov     r15d, 1
         jmp     .block
+.measure:
+        xor     eax, eax
+        call    gc_relief
+        jc      .run_out
+        jmp     exhausted
 .got:   mov     [rbx+HP_CURRENT+r12*8], rax
         mov     byte [rdx], BS_SLOTS
         mov     [rax+B_SIZE], r13
@@ -560,17 +574,27 @@ gc_refill:
         mov     qword [r8+B_FRESH], 1
         jmp     .block
 
-; gc_relief: there is no memory for rax bytes. The carry is set if who contains that made some: see std/internal/contains.ty.
+; gc_relief: there is no memory for rax bytes, or the answer that runs here has to be measured, if it is 0. Rbx = heap. The
+; carry is set if who contains what runs made some, or if the answer can go on: see std/internal/contains.ty and
+; std/internal/answers.ty.
 gc_relief:
         THREAD  r10
-        mov     rcx, [r10+TH_CONTEXT]
-        test    rcx, rcx                ; no carry
+        mov     r11, [r10+TH_CONTEXT]
+        test    r11, r11
+        jz      .answer
+        cmp     qword [r11+16], 2
+        je      .ask
+.answer:
+        mov     r11, [r10+TH_ANSWER]
+        test    r11, r11                ; no carry
         jz      .r
-        cmp     qword [rcx+16], 2       ; 0 and 1 set it
-        jne     .no
-        SHARED  45                      ; relieve
-        ret
-.no:    clc
+        cmp     [r11+A_HEAP], rbx       ; not in the area of a `Mutex` or of a `region`
+        clc
+        jne     .r
+        cmp     qword [rbx+HP_COPYING], 0
+        clc
+        jne     .r
+.ask:   SHARED  45                      ; relieve
 .r:     ret
 
 ; gc_large: rax = bytes, more than SMALL_LIMIT; r11 = heap
@@ -590,7 +614,15 @@ gc_large:
         je      .size
         mov     rax, r12
         call    gc_careful
-.size:  lea     r13, [r12+B_DATA+BLOCK-1]
+.size:  mov     rax, [rbx+HP_GIVEN]
+        add     rax, [rbx+HP_SINCE]
+        cmp     rax, [rbx+HP_MEASURE]
+        jb      .blocks
+        xor     eax, eax
+        call    gc_relief
+        jnc     exhausted
+.blocks:
+        lea     r13, [r12+B_DATA+BLOCK-1]
         shr     r13, 16                 ; blocks
         mov     rax, r13
         shl     rax, 16
@@ -904,6 +936,7 @@ gc_collect:
         cmp     qword [rbx+HP_COPYING], 0
         jne     .copying
         IN_TASK 44                      ; stack_room
+.has_room:
         push    rbx
         push    rbp
         push    rsi
@@ -972,7 +1005,10 @@ gc_collect:
         cmp     qword [rbx+HP_SHARES], 0
         je      .mine
         SHARED  0                       ; share_ranges
-.mine:  mov     rax, [rbx+HP_KEPT]
+.mine:  mov     rax, [rbx+HP_COUNTS]
+        test    rax, rax
+        jnz     .counted
+        mov     rax, [rbx+HP_KEPT]
         call    gc_mark
         mov     rdi, rsp
 .root:  mov     rax, [rdi]
@@ -988,6 +1024,7 @@ gc_collect:
         jne     .fibers
 .drain: call    gc_drain
         call    gc_missed
+.marked:
         cmp     qword [rbx+HP_SHARES], 0
         je      .sweep
         SHARED  2                       ; share_sweep
@@ -1043,48 +1080,13 @@ gc_collect:
         jnz     .fiber
         pop     rax
         jmp     .drain
+.counted:
+        call    rax                     ; count_roots
+        jmp     .marked
 .far:   cmp     qword [rbx+HP_RANGED], 0 ; an address of what is shared, if there is any
         je      .not
         SHARED  1                       ; share_mark
         jmp     .not
-
-; gc_root: marks the object at rax, if there is one. Rcx = distance from the first block.
-gc_root:
-        movzx   r8d, ax                 ; offset in the block
-        mov     r10, rcx
-        shr     r10, 16
-        mov     al, [rsi+r10]
-        sub     r8d, B_DATA
-        jb      .no
-        cmp     al, BS_LARGE
-        je      .large
-        cmp     al, BS_SLOTS
-        jne     .no
-        shl     r10, 16
-        add     r10, r12                ; the block
-        mov     eax, r8d
-        xor     edx, edx
-        div     dword [r10+B_SIZE]
-        test    edx, edx
-        jnz     .no
-        lea     rax, [rcx+r12]
-        cmp     rax, [r10+B_CURSOR]
-        jb      gc_mark
-        cmp     rax, [r10+B_END]
-        jae     .no
-        add     r10, [rbx+HP_USED]
-        movzx   ecx, ax
-        shr     ecx, 4
-        mov     edx, ecx
-        shr     edx, 6
-        mov     rdx, [r10+rdx*8]
-        bt      rdx, rcx
-        jc      gc_mark
-.no:    ret
-.large: lea     rax, [rcx+r12]
-        test    r8d, r8d
-        jz      gc_mark
-        ret
 
 gc_collect.copying:
         cmp     qword [rbx+HP_PAGE], 1
@@ -1095,52 +1097,6 @@ gc_collect.copying:
         mov     rsp, [rbx+HP_RANGES]
         SHARED  3                       ; cross_stopped, which does not return
         ud2
-
-; gc_mark: rax = what may be a reference. Marks the object and leaves it on the mark stack if
-; it has references of its own. Changes rcx, rdx, r8 and r9.
-        align   16, db 0xcc
-gc_mark:
-        mov     rcx, rax
-        sub     rcx, r12
-        cmp     rcx, r13                ; also 0, and memory of others, which is not ours to mark
-        jae     .far
-        test    al, 1
-        jnz     .r
-        movzx   edx, ax
-        shr     edx, 4
-        and     rcx, -BLOCK
-        add     rcx, r12
-        add     rcx, r14
-        mov     r8d, edx
-        shr     r8d, 6
-        mov     r9, [rcx+r8*8]
-        bts     r9, rdx
-        jc      .r
-        mov     [rcx+r8*8], r9
-        cmp     byte [rax+OBJ_KIND], KIND_LEAF
-        je      .r
-        cmp     r15, rbp
-        jae     .missed
-        mov     [r15], rax
-        mov     qword [r15+8], 0        ; elements already seen
-        add     r15, 16
-.r:     ret
-.far:   cmp     qword [rbx+HP_RANGED], 0
-        je      .r
-        SHARED  1
-        ret
-.missed:
-%if WINDOWS
-        call    mark_more
-        jc      .full
-        mov     [r15], rax
-        mov     qword [r15+8], 0
-        add     r15, 16
-        ret
-.full:
-%endif
-        mov     qword [rbx+HP_MISSED], 1
-        ret
 
 %if WINDOWS
 ; mark_more: another piece of the mark stack. The carry is set if there is none. Changes rcx and rdx.
@@ -1175,104 +1131,10 @@ mark_more:
         ret
 %endif
 
-; gc_drain: marks everything that is reached from the mark stack
-gc_drain:
-        push    rsi
-        push    rdi
-.pop:   cmp     r15, [rbx+HP_STACKED]
-        je      .r
-        sub     r15, 16
-        mov     rsi, [r15]
-        mov     rdi, [r15+8]
-        cmp     byte [rsi+OBJ_KIND], KIND_OBJECT
-        jne     .array
-        mov     edi, [rsi+OBJ_TRACED]
-        test    edi, edi
-        jz      .pop
-.field: dec     edi
-        jz      .first
-        mov     rax, [rsi+rdi*8+8]
-        call    gc_mark
-        jmp     .field
-.first: mov     rax, [rsi]
-        call    gc_mark
-        jmp     .pop
-.array: mov     r10, [rsi+ARR_STORAGE]
-        test    rdi, rdi
-        jnz     .elements
-        mov     rax, r10
-        call    gc_mark
-        cmp     byte [rsi+OBJ_KIND], KIND_REFS
-        jne     .pop
-.elements:
-        mov     r11, [rsi]
-        lea     rax, [rdi+256]
-        cmp     r11, rax
-        jbe     .few
-        mov     r11, rax                ; the others wait
-        mov     [r15], rsi
-        mov     [r15+8], rax
-        add     r15, 16
-.few:   cmp     rdi, r11
-        jae     .pop
-        mov     rax, [r10+rdi*8+OBJ_DATA]
-        call    gc_mark
-        inc     rdi
-        jmp     .few
-.r:     pop     rdi
-        pop     rsi
-        ret
-gc_drain_end:
-
-; gc_missed: when the mark stack was full, looks again inside everything already marked, until
-; nothing is missing. The mark stack never grows, whatever the shape of the data.
-gc_missed:
-        push    rsi
-        push    rdi
-.again: cmp     qword [rbx+HP_MISSED], 0
-        je      .r
-        mov     qword [rbx+HP_MISSED], 0
-        xor     r10d, r10d
-.block: cmp     r10, [rbx+HP_TOP]
-        jae     .again
-        mov     rcx, [rbx+HP_TABLE]
-        mov     al, [rcx+r10]
-        mov     rsi, r10
-        shl     rsi, 16
-        add     rsi, r12
-        lea     rdi, [rsi+B_DATA]
-        inc     r10
-        cmp     al, BS_LARGE
-        je      .large
-        cmp     al, BS_SLOTS
-        jne     .block
-.slot:  call    .look
-        add     rdi, [rsi+B_SIZE]
-        cmp     rdi, [rsi+B_END]
-        jb      .slot
-        jmp     .block
-.large: call    .look
-        jmp     .block
-.look:  movzx   ecx, di
-        shr     ecx, 4
-        mov     edx, ecx
-        shr     edx, 6
-        lea     rax, [rsi+r14]
-        mov     rdx, [rax+rdx*8]
-        bt      rdx, rcx
-        jnc     .skip
-        cmp     byte [rdi+OBJ_KIND], KIND_LEAF
-        je      .skip
-        mov     [r15], rdi
-        mov     qword [r15+8], 0
-        add     r15, 16
-        push    r10
-        call    gc_drain
-        pop     r10
-.skip:  ret
-.r:     pop     rdi
-        pop     rsi
-        ret
+%define COUNTING 0
+%define GC(name) gc_ %+ name
+%include "mark.inc"
+gc_mark_end:
 
 ; gc_sweep: what has no mark is free. Blocks go to the lists in the order of their addresses.
 gc_sweep:

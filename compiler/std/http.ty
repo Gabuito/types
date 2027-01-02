@@ -14,7 +14,10 @@ import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
 import { CONTAINS, CONTEXT_SIZE, ENDED, enterContext, isContained, leaveContext, passOn, put, recover, RELIEF, RELIEVED, WAS_EXHAUSTED, word } from "std/internal/contains";
 import {
-  arrive, awakeFiber, cancelFiber, closeLoop, giveTurn, here, leaveFiber, openFiber, openLoop, sleptHere, startFiber,
+  answerHere, enterAnswer, forgetKept, giveAnswer, giveTo, goesOn, isMeasuring, keptBy, measureAfter, newAnswer, Relief, startAnswer,
+} from "std/internal/answers";
+import {
+  arrive, awakeFiber, cancelFiber, closeLoop, endFiber, giveTurn, here, hereOf, leaveFiber, openFiber, openLoop, sleptHere, startFiber,
 } from "std/internal/loop";
 import { steadyHere } from "std/internal/stop";
 import { napFor, runThen } from "std/internal/waits";
@@ -57,6 +60,7 @@ export interface ServeOptions {
   readonly idleTimeout?: u32; // 30,000
   readonly writeTimeout?: u32; // 30,000, and one second more for every 16 KiB
   readonly stopTimeout?: u32; // 10,000
+  readonly answerMemoryLimit?: usize; // of what one answer keeps alive, without alloc: 503. None
   readonly containDefects?: boolean; // a defect in an answer ends only it, with 500, or 503 if memory is missing: true, and false in simulate
 }
 
@@ -88,6 +92,7 @@ interface Limits {
   readonly idleTime: u32;
   readonly writeTime: u32;
   readonly stopTime: u32;
+  readonly answer: u64; // what one can keep, or 0
 }
 
 function limitsOf(options: ServeOptions): Limits {
@@ -95,10 +100,10 @@ function limitsOf(options: ServeOptions): Limits {
     target: options.targetLimit ?? 8192, head: options.headerLimit ?? 16384, body: options.bodyLimit ?? 0x100000,
     memory: options.memoryLimit ?? 0x10000000, connections: options.connectionLimit ?? 10_000, headTime: options.headerTimeout ?? 10_000,
     bodyTime: options.bodyTimeout ?? 30_000, idleTime: options.idleTimeout ?? 30_000, writeTime: options.writeTimeout ?? 30_000,
-    stopTime: options.stopTimeout ?? 10_000,
+    stopTime: options.stopTimeout ?? 10_000, answer: u64(options.answerMemoryLimit ?? 0),
   };
   if (limits.target === 0 || limits.head === 0 || limits.body === 0 || limits.memory === 0 || limits.connections === 0 || limits.headTime === 0
-    || limits.bodyTime === 0 || limits.idleTime === 0 || limits.writeTime === 0 || limits.stopTime === 0) {
+    || limits.bodyTime === 0 || limits.idleTime === 0 || limits.writeTime === 0 || limits.stopTime === 0 || options.answerMemoryLimit === 0) {
     #misuse(8);
   }
   return limits;
@@ -710,15 +715,30 @@ function written(t: Talk, response: Response | null, limits: Limits, date: strin
 const GO_AHEAD: string = "HTTP/1.1 100 Continue\r\n\r\n";
 
 // Calls answer with the request that is whole. Null if a defect ended it, and then t has the status to send. Without a
-// context, it ends also what is around.
-function answerTo<F extends Effect>(ref t: Talk, server: ServerControl, context: u64, answer: (request: Request, server: ServerControl) => Response uses F): Response | null uses io.err, F {
+// context, it ends also what is around. Record is of what the answer keeps, or 0.
+function answerTo<F extends Effect>(ref t: Talk, server: ServerControl, context: u64, record: u64, limits: Limits, answer: (request: Request, server: ServerControl) => Response uses F): Response | null uses io.err, F {
   const request = takeRequest(ref t);
+  const around = record === 0 ? 0 : answerHere();
   if (context === 0) {
-    return answer(request, server);
+    if (record === 0) {
+      return answer(request, server);
+    }
+    startAnswer(record, limits.answer);
+    const response = answer(request, server);
+    enterAnswer(around);
+    return response;
   }
-  const run: () => Response uses F = () => answer(request, server);
+  const run: () => Response uses F = () => {
+    if (record !== 0) {
+      startAnswer(record, limits.answer);
+    }
+    return answer(request, server);
+  };
   enterContext(context, CONTAINS);
   const failed = #tryRun(run);
+  if (record !== 0) {
+    enterAnswer(around);
+  }
   leaveContext(context);
   if (failed !== ENDED) {
     return #result();
@@ -761,7 +781,11 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
   talk.held = input;
   talk.end = input.length;
   const context = newContext(options.containDefects === true);
+  const records: u64[] = [0];
+  const relief: Relief = { run: () => goesOn(records[0], limits.answer) };
+  const around = answerHere();
   const all: () => void uses io.err, F = () => {
+    records[0] = limits.answer === 0 ? 0 : newAnswer(limits.answer, relief);
     let isLast: boolean = false; // talk.stays changes before the body of the last one is here
     while (!isLast) {
       const what = advance(ref talk, limits);
@@ -771,7 +795,7 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
       if (what === GO_ON) {
         parts.push(GO_AHEAD);
       } else if (what === WHOLE) {
-        const response = answerTo(ref talk, server, context, answer);
+        const response = answerTo(ref talk, server, context, records[0], limits, answer);
         talk.stays = talk.stays && !stops;
         const parcel = written(talk, response, limits, date);
         parts.push(parcel.head);
@@ -783,7 +807,11 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
       }
     }
   };
-  runThen(all, () => giveContext(context));
+  runThen(all, () => {
+    enterAnswer(around);
+    giveAnswer(records[0]);
+    giveContext(context);
+  });
   return parts.join("");
 }
 
@@ -896,6 +924,9 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
   const inside = #inside(listener);
   const hall = try openHall(inside.handle, inside.address, limits);
   const contexts: u64[] = [0, 0]; // of an answer, and of what is outside of them
+  const records: u64[] = [0];
+  const relief: Relief = { run: () => goesOn(records[0], limits.answer) };
+  const around = answerHere();
   const server: ServerControl = {
     stop: () => {
       hall.isAsked = true;
@@ -903,6 +934,9 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
   };
   const waits: (ms: u64) => usize = (ms) => waitAny(ref hall.poller, ms);
   const rounds: () => void throws NetFailed uses io.err, net.listen, F = () => {
+    if (limits.answer !== 0 && records[0] === 0) {
+      records[0] = newAnswer(limits.answer, relief);
+    }
     let goes: boolean = true;
     while (goes) {
       while (hall.at < hall.ones.length) {
@@ -912,7 +946,7 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
         let count: u32 = 0;
         while (step(ref hall, ref client)) {
           const before = steady();
-          const response = answerTo(ref client.talk, server, contexts[0], answer);
+          const response = answerTo(ref client.talk, server, contexts[0], records[0], limits, answer);
           hall.lost += steady() - before;
           hall.stops = hall.stops || hall.isAsked;
           hall.shortAt = response === null ? hall.shortAt : NOTHING;
@@ -933,6 +967,8 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
     }
   };
   try keepServing(ref hall, ref contexts, options, rounds, () => {
+    enterAnswer(around);
+    giveAnswer(records[0]);
     inside.handle = hall.door; // it is closed
   });
 }
@@ -986,11 +1022,6 @@ function keepServing<F extends Effect>(ref hall: Hall, ref contexts: u64[], opti
     giveContext(contexts[0]);
     giveContext(contexts[1]);
   });
-}
-
-// What the runtime calls before it says that there is no memory, in RELIEF of a context: true if it can try again.
-interface Relief {
-  readonly run: () => boolean;
 }
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {
@@ -1601,7 +1632,9 @@ interface Running {
   readonly client: Client;
   readonly talk: Talk; // that of the client, which can be closed meanwhile
   context: u64;
+  record: u64; // of what it keeps
   fiber: u64; // or 0
+  isChosen: boolean; // it ends because there is no memory
   place: usize; // in all
   next: Running | null; // the one that ended after it
   response: Response | null;
@@ -1633,20 +1666,26 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
       awakeFiber(mine);
     },
   };
+  const relief: Relief = { run: () => chooses(ref answers, limits.answer, isAlone) };
   const starts: (ref client: Client) => void uses io.err, F = (ref client) => {
     const request = takeRequest(ref client.talk);
     keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
     const run: () => Response uses F = () => answer(request, server);
-    const one: Running = { client, talk: client.talk, context: 0, fiber: 0, place: answers.all.length, next: null, response: null, why: 0 };
+    const one: Running = { client, talk: client.talk, context: 0, record: 0, fiber: 0, isChosen: false, place: answers.all.length, next: null, response: null, why: 0 };
     const all: (fiber: u64) => void uses io.err, F = (_fiber) => {
       arrive();
       enterContext(one.context, contains ? CONTAINS : 0);
       const failed = #publish(0) ? ENDED : #tryRun(run);
+      enterAnswer(0);
       if (failed !== ENDED) {
         one.response = #result();
       }
-      const why = failed === ENDED ? recover() : 0;
+      let why = failed === ENDED ? recover() : 0;
       leaveContext(one.context);
+      if (why === 0 && failed === ENDED && one.isChosen) {
+        why = WAS_EXHAUSTED;
+        writeError("memory exhausted\n");
+      }
       if (why !== 0) {
         tellDefect(ref one.talk, why, one.context);
         one.why = isAlone ? 0 : why;
@@ -1662,7 +1701,9 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     };
     answers.all.push(one);
     one.context = #take(CONTEXT_SIZE);
+    one.record = newAnswer(limits.answer, relief);
     one.fiber = openFiber(all, ANSWER_STACK); // the last that asks for memory
+    giveTo(hereOf(one.fiber), one.record);
     client.stage = "answering";
     client.deadline = NOTHING;
     startFiber(one.fiber);
@@ -1735,6 +1776,7 @@ function dropUnstarted(ref answers: Answers): void {
   const count = answers.all.length;
   if (count > 0 && answers.all[count - 1].fiber === 0) {
     giveContext(answers.all[count - 1].context);
+    giveAnswer(answers.all[count - 1].record);
     answers.all.pop();
   }
 }
@@ -1752,7 +1794,42 @@ function takeEnded(ref answers: Answers): Running {
     last.place = one.place;
   }
   giveContext(one.context);
+  giveAnswer(one.record);
   return one;
+}
+
+// Called in an answer, or in an `async` task that one started, when it is time to measure it or when there is no memory.
+// True if it can go on. Without memory, the one that keeps the most ends. Nothing here asks for memory.
+function chooses(ref answers: Answers, limit: u64, isAlone: boolean): boolean {
+  const mine = answerHere();
+  const isAsked = isMeasuring(mine);
+  if (!isAsked && !isAlone) {
+    return false;
+  }
+  for (const one of answers.all) {
+    if (one.record !== 0) {
+      forgetKept(one.record);
+    }
+  }
+  #measure();
+  if (isAsked) {
+    measureAfter(mine, limit);
+    return keptBy(mine) <= limit;
+  }
+  let chosen: Running | null = null;
+  let most: u64 = 0;
+  for (const one of answers.all) {
+    if (one.fiber !== 0 && !one.isChosen && keptBy(one.record) > most) {
+      chosen = one;
+      most = keptBy(one.record);
+    }
+  }
+  if (chosen === null || chosen.record === mine) {
+    return false;
+  }
+  chosen.isChosen = true;
+  endFiber(chosen.fiber, chosen.context);
+  return true;
 }
 
 // If there is no memory for the line, the message of the defect is there without it.

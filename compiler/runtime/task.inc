@@ -323,7 +323,7 @@ stay:
         mov     rsp, [r10+TH_RECOVER]   ; the system has to know that the signal or the exception was handled
 .r:     ret
 
-; relieve: rcx = the context that runs here, rax = bytes that there are none of. Calls what it has for that, which asks for
+; relieve: r11 = the context or the answer that runs here, rax = bytes that there are none of. Calls what it has for that, which asks for
 ; no memory. The carry is set if it can be tried again.
 relieve:
         push    rbp
@@ -337,8 +337,7 @@ relieve:
         push    r15
         push    qword [CALLER]
         and     rsp, -16
-        THREAD  r10
-        mov     rbx, [r10+TH_CONTEXT]
+        mov     rbx, r11
         mov     [rbx+32], rax
         mov     r10, [rbx+24]
         lea     rcx, [blob]

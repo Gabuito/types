@@ -283,6 +283,13 @@ for (const { file, debug } of answerers) {
     await ask(port, "/stop");
   }, ({ exit, out, err }) => expect(`end of most ${debug}`, [exit, out.endsWith("stopped\n"), err.split("in the answer to GET /hold").length - 1, clean(debug, err)], [0, true, 3, true], err.slice(-500)), [file, "serve", "0", "true"]);
 }
+// The stack ends, or the limit comes first, or it is time to measure with almost no stack left: about the last, 1.15 to 1.75 MB
+for (let i = 0; i < 4; i++) serving("ends", true, false, i === 3, async (port) => {
+  const ends = [];
+  for (let j = 0; j < 60; j++) ends.push(await ask(port, `/0/5/${draw(1_000_000)}`));
+  expect("ends of the stack", ends.filter((text) => !/^50[03] /.test(text)), []);
+  await ask(port, "/stop");
+}, ({ exit, err }) => expect("end of ends", exit, 0, err), [answerers[i === 3 ? 1 : 0]!.file, "serve", `${1_150_000 + draw(600_000)}`, "true"]);
 // What an answer that waits in a small function takes, with its stack and its request. Wine is not what is measured.
 if (wine === null) serving("parked", true, false, false, async (port) => {
   const idle = await Promise.all(Array.from({ length: 1000 }, () => new Promise<Socket>((done) => { const socket = connect(port, "127.0.0.1", () => done(socket)).on("error", () => {}); })));

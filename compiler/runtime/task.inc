@@ -323,9 +323,13 @@ stay:
         mov     rsp, [r10+TH_RECOVER]   ; the system has to know that the signal or the exception was handled
 .r:     ret
 
-; relieve: r11 = the context or the answer that runs here, rax = bytes that there are none of. Calls what it has for that, which asks for
-; no memory. The carry is set if it can be tried again.
+; relieve: r11 = the context or the answer that runs here, rax = bytes that there are none of. Calls what it has for that,
+; which asks for no memory. The carry is set if it can be tried again. If the stack is about to end, it is before that.
 relieve:
+        sub     rsp, 4096               ; more than #measure asks for, which this calls deeper: see stop_here
+        test    [rsp], eax
+        call    stack_room
+        add     rsp, 4096
         push    rbp
         mov     rbp, rsp
         push    rbx

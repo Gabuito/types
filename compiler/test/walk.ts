@@ -6,7 +6,7 @@
 //      copies of a program must also land at different addresses
 //      node compiler/test/walk.ts --save DIR, which leaves there the programs for Windows, to run elsewhere
 import { type ChildProcess, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -76,6 +76,39 @@ function checkSymbols(name: string, code: Buffer, symbols: Symbol[], source: str
   const placed = written.filter((one) => names.has(one)); // one that nobody calls is in the file too
   expect(`${name}: as funções escritas têm nome`, placed, written);
   return symbols;
+}
+// On Windows the file does not say where a routine of the runtime ends, so a missing one would look like a part of the one before
+// it. The listing of nasm, which build.sh leaves, says which ones there are: of each part, a program has all or none.
+const listing = join(root, "build/seed/runtime.lst");
+const parts: string[][] = []; // of each part, the names of each place
+if (existsSync(listing)) {
+  let isText = false;
+  let isNew = true;
+  for (const line of readFileSync(listing, "latin1").split("\n")) {
+    const source = line.slice(40).trim();
+    const section = /^\[section (\.\w+)/.exec(source);
+    if (section !== null) isText = section[1] === ".text";
+    if (!isText) continue;
+    const label = /^([a-z]\w*):/i.exec(source)?.[1];
+    if (label === undefined) {
+      if (/^ *\d+ [0-9A-F]{8} /.test(line)) isNew = true;
+    } else if (label.startsWith("part_")) {
+      parts.push([]);
+      isNew = true;
+    } else if (parts.length > 0) {
+      if (isNew) parts.at(-1)!.push(label);
+      else parts.at(-1)!.push(`${parts.at(-1)!.pop()} ${label}`);
+      isNew = false;
+    }
+  }
+  expect("partes na listagem do nasm", parts.length, 19);
+}
+function checkRoutines(name: string, symbols: Symbol[]) {
+  const named = new Set(symbols.map((one) => one.name));
+  for (const part of parts) {
+    const missing = part.filter((one) => !one.split(" ").some((label) => named.has(`runtime.${label}`)));
+    expect(`${name}, Windows: rotinas sem nome`, missing.length === part.length ? [] : missing, []);
+  }
 }
 // The place of the first function of the program and those of the routines that end the process.
 interface Places { first: number; ends: string }
@@ -169,6 +202,7 @@ for (const [i, { name, source, input }] of programs.entries()) {
     const pe = new Pe(bytes);
     const place = pe.sections.find((one) => one.name === ".text")!;
     const firstPe = placesOf(checkSymbols(`${name}, Windows`, bytes.subarray(place.offset, place.offset + place.size), pe.symbols(), text), place.address);
+    checkRoutines(name, pe.symbols());
     const entries = frameEntries(pe);
     expect(`${name}: .pdata em ordem`, entries.filter((one, k) => one.start >= one.end || (k > 0 && one.start < entries[k - 1]!.end)), []);
     checkMoved(name, bytes, pe);

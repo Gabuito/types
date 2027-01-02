@@ -361,7 +361,7 @@ defect D0001 index_out_of_bounds at trace.ty:1:47
 
 ## 10. The executable
 
-- **Symbols, on both systems:** each function has its name and address in the file, and on Linux its size, in the form that the debuggers of the system read: `.symtab` and `.eh_frame` in ELF; in PE, the COFF table, `.pdata` and `.xdata`. In PE a function goes until the next one: its size would take 18 more bytes for each, up to 6% of a small program. There is no PDB file.
+- **Symbols, on both systems:** each function has its name and address in the file, and on Linux its size, in the form that the debuggers of the system read: `.symtab` and `.eh_frame` in ELF; in PE, the COFF table, `.pdata` and `.xdata`. In PE the size is not there, because it would be about 6% of a small program: a function ends before the next one, and between them there may be `int3`, also in the place of parts of the runtime that the program does not have. The last one goes until the end of `.text`. There is no PDB file.
 - **Windows places the program at a random address** (ASLR, with 64 bits of address and relocations).
 - **Name and version:** in a project, Windows shows the `name` and `version` of `types.json`. Without a project, the file has none.
 - The same program and the same options still give the same bytes.

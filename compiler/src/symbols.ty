@@ -368,7 +368,7 @@ function pageStack(ref out: u8[], pages: u64): void {
 
 // ---------------------------------------------------------------- Windows
 
-// Two entries for each: the function, and its size.
+// One entry for each: its name and its address.
 function windowsSymbols(named: readonly Named[]): u8[] {
   const out: u8[] = [];
   for (const one of named) {

@@ -169,6 +169,7 @@ function checkElf(name: string, bytes: Buffer) {
   const places = [[0, 344], [Number(bytes.readBigUInt64LE(40)), lists], ...sections.filter((s) => s.size > 0 && s.kind !== 8).map((s) => [s.offset, s.size])].toSorted((a, b) => a[0]! - b[0]!) as [number, number][];
   say("nada sobre outra coisa", places.filter(([at], i) => i > 0 && at < places[i - 1]![0] + places[i - 1]![1]), []);
   const last = Math.ceil((code.offset + code.stored) / 4096) * 4096;
+  say("tudo dentro do arquivo", places.filter(([at, size]) => at + size > bytes.length), []);
   say("só o código nas páginas do código", places.filter(([at, size]) => at < last && at + size > code.offset).map(([at]) => at), [code.offset]);
   const start = Number(bytes.readBigUInt64LE(24));
   say("começo no código", start >= code.address && start < code.address + code.size, true);
@@ -223,6 +224,17 @@ for (const target of ["windows-x64", "linux-x64"]) {
   // What grows is only the code of each use, some 215 bytes, and not one more copy of the 2,000 of the text.
   const growth = (sizeWith(uses, target) - sizeWith(1, target)) / (uses - 1);
   expect(`constante, ${target}: até 400 bytes por uso, e não ${growth}`, growth < 400, true);
+}
+
+// What a program takes, in bytes: about 3% above what it did when this was written (issue 153). Who makes one larger says why.
+for (const [name, linux, windows] of [["fibonacci", 12_800, 14_100], ["merge-sort", 31_900, 34_000]] as const) {
+  for (const [target, most] of [["linux-x64", linux], ["windows-x64", windows]] as const) {
+    const output = join(folder, `tamanho-${name}`);
+    const built = run([compiler, "build", join(root, "tests/programs", name, "main.ty"), "-o", output, "--target", target]);
+    expect(`${name}, ${target}: compilar`, [built.exit, built.stderr], [0, ""]);
+    const size = readFileSync(output).length;
+    expect(`${name}, ${target}: até ${most} bytes, e não ${size}`, size <= most, true);
+  }
 }
 
 const itself = readFileSync(join(root, "build/windows-x64/types.exe"));

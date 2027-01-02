@@ -52,20 +52,31 @@ export class Pe {
     return this.bytes.toString("latin1", start, this.bytes.indexOf(0, start));
   }
   // The functions of the COFF table, with their place in the code. They do not have the size, which would be
-  // 18 more bytes for each in the file of every program: a function goes until the next one, without the int3 between them.
+  // 18 more bytes for each in the file of every program: .pdata says where one of the program ends, and a routine of the runtime goes
+  // until the next symbol, without the int3 between them. Walk.ts checks that no routine is missing.
   symbols(): Symbol[] {
     const table = this.bytes.readUInt32LE(this.header + 12);
     const count = this.bytes.readUInt32LE(this.header + 16);
     const names = table + count * 18;
     const text = this.sections.find((s) => s.name === ".text")!;
     const code = this.bytes.subarray(text.offset, text.offset + text.size);
+    const pieces = frameEntries(this);
     const addresses = Array.from({ length: count }, (_, i) => this.bytes.readUInt32LE(table + i * 18 + 8));
     return Array.from({ length: count }, (_, i) => {
       const at = table + i * 18;
       if (this.bytes[at + 17] !== 0 || this.bytes.readUInt16LE(at + 14) !== 0x20) throw new Error("símbolo que não é de função");
+      const name = textAt(this.bytes, names + this.bytes.readUInt32LE(at + 4));
+      const address = addresses[i]!;
       let end = addresses[i + 1] ?? code.length;
-      while (i < count - 1 && code[end - 1] === 0xcc) end--;
-      return { name: textAt(this.bytes, names + this.bytes.readUInt32LE(at + 4)), address: addresses[i]!, size: end - addresses[i]! };
+      if (name.startsWith("runtime.")) {
+        while (code[end - 1] === 0xcc) end--;
+      } else { // the start can be a piece of its own: see windowsEntries
+        let piece = pieces.findIndex((one) => one.start === text.address + address);
+        if (piece < 0) throw new Error(`${name} sem lugar em .pdata`);
+        while (pieces[piece + 1]?.start === pieces[piece]!.end && !addresses.includes(pieces[piece]!.end - text.address)) piece++;
+        end = pieces[piece]!.end - text.address;
+      }
+      return { name, address, size: end - address };
     });
   }
   // For each address that the system fills in, the library and the function.

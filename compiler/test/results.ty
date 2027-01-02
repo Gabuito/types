@@ -135,10 +135,13 @@ function ended(): void throws ThreadFailed | OutOfMemory uses io.out, thread.sta
   });
 }
 
-export function main(): void uses io.out, io.err, thread.start, time.sleep, memory.read, memory.collect {
+export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep, memory.read, memory.collect {
   try {
     try plain();
     try shared();
+    if (args().length > 0) { // with few addresses, a new heap for the thread can be refused, and the result is copied
+      return;
+    }
     try ended();
     const before = memoryStats().processBytes;
     for (let i: u32 = 0; i < 8; i++) {

@@ -114,6 +114,14 @@ for (const { file, debug } of build("results")) jobs.push(["results", async () =
   expect(`results ${debug}`, [ended.exit, ended.out, ended.err.split("defect D0001 ").length - 1, clean(debug, ended.err)], [0, wanted, 1, true], ended.out + ended.err.slice(-500));
 }]);
 
+// The heaps of main and of the thread take what there is of these addresses, in powers of two, and leave too few for another one, or
+// enough, in KiB.
+if (process.platform === "linux" && !wine) for (const { file, debug } of build("results")) for (const few of [250_000, 500_000, 700_000]) jobs.push(["results", async () => {
+  const ended = await start(["/bin/sh", "-c", `ulimit -v ${few}; exec "$0" few`, file], false).ended;
+  const wanted = "2\n0 0 true true\n60000 another a text beside 2\n60000 a text that is shared another\n";
+  expect(`results ${few} ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, wanted, true], ended.out + ended.err.slice(-500));
+}]);
+
 // The stacks of several tasks end at the same moment, in together.ty: none of them ends the process.
 for (const { file, debug } of build("together")) jobs.push(["together", async () => {
   const ended = await start([file], false).ended;

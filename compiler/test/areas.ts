@@ -44,7 +44,7 @@ interface Place {
 
 const types: Record<Kind, string> = { obj: "Item | null", view: "readonly Item | null", text: "string | null", shared: "Shared<Item> | null", own: "own u8[]", mutex: "Mutex<Item>", cells: "Mutex<string>", cellh: "Mutex<Shared<Item>>" };
 const fixed: Kind[] = ["own", "mutex", "cells", "cellh"];
-const prelude = `import { Atomic, Channel, Mutex, region, scope, Shared, Task, ThreadFailed } from "std/thread";
+const prelude = `import { Atomic, Channel, InvalidCores, Mutex, region, scope, Shared, Task, ThreadFailed } from "std/thread";
 import { collectMemory } from "std/memory";
 
 interface Item { readonly id: u32; o: Item | null; r: readonly Item | null; s: string | null; h: Shared<Item> | null; }
@@ -245,7 +245,21 @@ function program(number: number): Program {
     else if (c === 15) {
       if (!o) return;
       const line = `add(total, u64(${o.text}.length));`;
-      if (canRead(o, place) || canTake(o, place)) { say(line, "use"); sum += o.value as number; if (o.place !== place) { taken(o); } } else refuse(line);
+      if (!canRead(o, place) && !canTake(o, place)) return refuse(line);
+      const [way, inside] = [isHeld(place) ? 3 : rnd(6), `(ref _inner) => { ${line}`];
+      if (way === 0) { // through the body of a scope, and back
+        o.gone = true;
+        sum += o.value as number;
+        declare("own", `scope(${inside} return ${o.text}; })`, o.value, "back");
+      } else if (way === 1) { // the body never runs
+        o.gone = true;
+        say(`try { try scope({ cores: [60_000] }, ${inside} }); } catch (e) { switch (e.kind) { case "InvalidCores": break; } }`, "never");
+      } else {
+        say(line, "use");
+        sum += o.value as number;
+        if (o.place !== place) taken(o);
+        if (way === 2) { say(`free(${o.text});`, "free"); (o.gone ? place.names.at(-1)! : o).gone = true; }
+      }
     } else if (c === 16) say("collectMemory();", "collect");
     else if (c === 17) { // a variable, often from outside, changes
       const to = pick([...all().filter((one) => one.changes), null]);

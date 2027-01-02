@@ -1970,3 +1970,76 @@ bad 4
 1
 2
 3
+=== ok files from outside go to the body of the scope, and from there to a task
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+function write(file: own FileWriter): void throws ThreadFailed | FileFailed uses fs.write, thread.start {
+  try scope((ref tasks) => { try tasks.spawn(() => { try file.write("one"); try closeFile(file); }); });
+}
+function inBody(file: own FileWriter): void throws FileFailed uses fs.write {
+  try scope((ref _tasks) => { try file.write("four"); try closeFile(file); });
+}
+function never(file: own FileWriter): void throws InvalidCores | FileFailed uses fs.write {
+  try scope({ cores: [60_000] }, (ref _tasks) => { try file.write("never"); try closeFile(file); });
+}
+function read(a: own FileReader, b: own FileReader): u64 throws ThreadFailed | FileFailed uses fs.read, thread.start {
+  return try scope((ref tasks) => {
+    const one = try tasks.spawn(() => u64((try a.read(100)).length));
+    const other = try tasks.spawn(() => u64((try b.read(100)).length));
+    return one.join() * 10 + other.join();
+  });
+}
+***
+# more than the system lets a process have open
+for (let i: u32 = 0; i < 3000; i++) { try { try never(try createFile("threads-never.txt")); } catch (e) { switch (e.kind) { case "InvalidCores": break; case "FileFailed": throw e; } } }
+try write(try createFile("threads-one.txt"));
+try inBody(try createFile("threads-four.txt"));
+print(try read(try openRead("threads-one.txt"), try openRead("threads-four.txt")));
+const left = try openRead("threads-never.txt");
+print((try left.read(9)).length);
+---
+34
+0
+=== ok owns from outside: siblings, a loop, a branch, and a function inside
+function maybe(a: own u8[], go: boolean): void throws ThreadFailed uses io.out, thread.start {
+  if (go) { try scope((ref tasks) => { try tasks.spawn(() => { print(a.length); free(a); }); }); } else { free(a); }
+}
+***
+const a = try alloc<u8>(1);
+const b = try alloc<u8>(2);
+const n = try scope((ref tasks) => {
+  const one = try tasks.spawn(() => u32(a.length));
+  const other = try tasks.spawn(() => u32(b.length));
+  return one.join() + other.join();
+});
+print(n);
+const total = new Atomic<u32>(0);
+const c = try alloc<u8>(5);
+try scope((ref tasks) => {
+  for (let i: u32 = 0; i < 4; i++) { const d = try alloc<u8>(3); try tasks.spawn(() => { const size = u32(d.length); total.update((x) => x + size); }); }
+  const size = u32(c.length);
+  total.update((x) => x + size);
+});
+print(total.read());
+try maybe(try alloc<u8>(6), true);
+try maybe(try alloc<u8>(7), false);
+const f: () => usize throws OutOfMemory = () => { const e = try alloc<u8>(8); return scope((ref _tasks) => e.length); };
+print(try f());
+---
+3
+17
+6
+8
+=== T0414 an own from outside of the scope, in a task that starts again and again
+***
+const a = try alloc<u8>(3);
+try scope((ref tasks) => { for (let i: u32 = 0; i < 2; i++) { try tasks.spawn(() => { print(§a.length); }); } });
+=== T0419 a scope in a function kept, with an own from outside of that function
+***
+const a = try alloc<u8>(3);
+const f = () => { scope((ref _tasks) => { print(§a.length); }); };
+f();
+=== T0420 a FileWriter from outside that the body of the scope does not close
+import { FileFailed, FileWriter } from "std/fs";
+function f(file: own FileWriter): void throws FileFailed uses fs.write { try scope((ref _tasks) => { try file.write("x"); §}); }
+***
+print("x");

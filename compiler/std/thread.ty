@@ -984,12 +984,11 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     const refused = #tryRun(opens);
     if (refused !== 0) {
       const fields = #fields();
-      #tryRun(givesOne);
-      #tryRun(run);
-      #tryRun(givesNone);
+      neverRuns(run);
       if (refused === ENDED) {
         #end();
       }
+      recover(); // if there was no memory for that, the error is still what the caller sees
       const again: () => void throws C = #thrower(refused);
       #throwFields(fields);
       try again();
@@ -1165,9 +1164,7 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
   const work: (task: u64) => void uses F = (task) => {
     if (task === 0) {
       if (takes) {
-        #tryRun(givesOne);
-        #tryRun(run);
-        #tryRun(givesNone);
+        neverRuns(run);
       }
       return;
     }
@@ -1218,6 +1215,13 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
 export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => void throws E uses F, takes: boolean): Task<u8> throws ThreadFailed uses thread.start, F {
   const all: () => u8 throws E uses F = () => { try f(); return 0; };
   return try #spawn(tasks, all, takes, null);
+}
+
+// Run has variables with an owner, and never runs: it only lets them go. See #begin.
+function neverRuns<T extends Nullable, E extends Error, F extends Effect>(run: () => #Held<T> throws E uses F): void uses F {
+  #tryRun(givesOne);
+  #tryRun(run);
+  #tryRun(givesNone);
 }
 
 function givesOne(): u64 {

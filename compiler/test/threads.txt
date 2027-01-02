@@ -2660,3 +2660,18 @@ scope(async (ref tasks) => {
 });
 ---
 7
+=== ok simulate with the name of a function, common and async, with one parameter
+import { Request, Response, simulate, textResponse } from "std/http";
+import { sleep } from "std/time";
+function common(request: Request): Response { return textResponse(200, `common ${request.path}`); }
+async function waits(request: Request): Promise<Response> uses time.sleep { await sleep(1); return textResponse(200, `async ${request.path}`); }
+function said(output: string): string { const parts = output.split("\r\n\r\n"); return parts[parts.length - 1]; }
+***
+const input = "GET /a HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+print(said(simulate(input, {}, common)));
+print(said(simulate(input, {}, waits)));
+print(said(simulate(input, {}, input === "" ? waits : async (request) => await waits(request))));
+---
+common /a
+async /a
+async /a

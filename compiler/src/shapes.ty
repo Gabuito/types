@@ -779,10 +779,11 @@ export interface Capture {
   field: Field | null;
   altered: boolean; // the literal changes it, or something reached from it
   taken: Node | null; // it is `own`, and goes to the literal: its first use there
+  lent: boolean; // another literal takes it, and this one only says so: see letter in thread.ty
 }
 
 export function blankCapture(): Capture {
-  return { next: null, symbol: null, field: null, altered: false, taken: null };
+  return { next: null, symbol: null, field: null, altered: false, taken: null, lent: false };
 }
 
 // A type argument whose limit is still to be compared.

@@ -27,6 +27,9 @@ const program = join(folder, `memory${exe}`);
 copyFileSync(join(import.meta.dirname, "memory.ty"), join(folder, "memory.ty"));
 const built = run([compiler, "build", join(folder, "memory.ty"), "-o", program, "--target", target]);
 if (built.exit !== 0) throw new Error(built.stderr);
+const records = join(folder, `records${exe}`);
+const more = run([compiler, "build", join(import.meta.dirname, "records.ty"), "-o", records, "--target", target]);
+if (more.exit !== 0) throw new Error(more.stderr);
 
 interface Ended { code: number | string | null; out: string; errors: string }
 // Starts the program. feed receives whoever started it and what it has already written, at each piece.
@@ -147,6 +150,15 @@ function faked(name: string, own: string, files: Record<string, string>, limit: 
   return () => limited(name, limit, (...args) => ["unshare", "-m", "sh", "-c",
     `mount --bind ${quoted(place)} /sys/fs/cgroup && mount --bind ${quoted(`${place}.txt`)} /proc/$$/cgroup && exec ${args.map(quoted).join(" ")}`]);
 }
+// From 30,000 to 90,000 tasks in the same scope, only the first collection of each of its two threads can still add something.
+// Before, they left from 8 to 23 MB.
+const sums: Record<string, string> = { joined: "4050045000", kept: "4041049950", reversed: "4050045000", alone: "0", cancelled: "0", broken: "0", owned: "4050045000" };
+for (const [way, sum] of Object.entries(sums)) jobs.push(async () => {
+  const ended = await start([records, way]);
+  const [third, last, all] = ended.out.split("\n");
+  const grew = Number(last) - Number(third);
+  expect(`registros das tarefas: ${way}`, [ended.code, all, grew < 4 * MIB || grew], [0, sum, true], ended.errors.slice(0, 300));
+});
 if (!windows) {
   const can = run(["unshare", "-m", "true"]).exit === 0;
   if (!can) notes.push("sem unshare: os grupos de mentira não foram conferidos");

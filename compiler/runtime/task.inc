@@ -544,7 +544,19 @@ own_note:
 ; there is no memory for that.
 own_add:
         THREAD  r10
+        mov     r11, [r10+TH_MARK]
+        mov     r11, [r11+MK_OWNED]
         mov     rcx, [r10+TH_OWNED]
+.top:   cmp     rcx, r11                ; own_forget left holes here if who forgot them was in a later #tryRun
+        jbe     .room
+        mov     rdx, rcx
+        shl     rdx, 4
+        add     rdx, [r10+TH_OWNS]
+        cmp     qword [rdx-16], 0
+        jne     .room
+        dec     rcx
+        jmp     .top
+.room:  mov     [r10+TH_OWNED], rcx
         cmp     rcx, [r10+TH_ROOM]
         jae     .grow
 .put:   shl     rcx, 4

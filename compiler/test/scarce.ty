@@ -1,6 +1,6 @@
 // Missing memory in the steps around what a program writes: what a task returns or throws, what a region or a Mutex copies,
 // and what a repair that fails gives back. The first argument says which. Contain.ts runs it with a limit of 64 MiB.
-import { Atomic, Channel, Mutex, region, scope, ThreadFailed } from "std/thread";
+import { Atomic, Channel, ChannelClosed, Mutex, region, scope, ThreadFailed } from "std/thread";
 import { sleep } from "std/time";
 import { Response, simulate, textResponse } from "std/http";
 
@@ -50,6 +50,43 @@ function queued(takes: boolean): void throws ThreadFailed | OutOfMemory uses io.
     goes.write(true);
     print(other.join());
   });
+}
+
+// What a task returns has an owner, and there is no room even for the small pack with its address: the last block of that size
+// is the value itself.
+function gives(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io.out, thread.start {
+  const held = new Channel<own u8[]>(2_000_000);
+  try scope({ containDefects: true }, (ref tasks) => {
+    try tasks.spawn(() => {
+      takeAll(held);
+      while (true) {
+        const one = try alloc<u8>(100);
+        try {
+          free(try alloc<u8>(100)); // for the pack of send
+        } catch (e) {
+          switch (e.kind) {
+            case "OutOfMemory":
+              return one;
+          }
+        }
+        try held.send(one);
+      }
+    });
+  });
+  held.close();
+  let count: u64 = 0;
+  try {
+    while (true) {
+      free(try held.receive());
+      count++;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "ChannelClosed":
+        break;
+    }
+  }
+  print(count > 10);
 }
 
 // Each time, the area has no room for what it copies. Nothing of it stays
@@ -159,6 +196,7 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
       case "error": try results(true); break;
       case "queued": try queued(false); break;
       case "queued-own": try queued(true); break;
+      case "given": try gives(); break;
       case "region": try areas(0); break;
       case "mutex": try areas(1); break;
       case "thrown": try reserve(true); break;
@@ -172,6 +210,7 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
       case "ThreadFailed": print("no thread"); break;
       case "Large": print("large"); break;
       case "OutOfMemory": print("no memory"); break;
+      case "ChannelClosed": print("closed"); break;
     }
   }
 }

@@ -4,6 +4,10 @@ import { scope, ThreadFailed } from "std/thread";
 import { collectMemory, memoryStats } from "std/memory";
 
 const TASKS: u32 = 2000;
+const FEW: u32 = 8;
+// Scopes before the first measure, always as many, for what grows forever to be seen. On Windows, a process goes from 4.5 MiB to
+// where it stops, between 6.3 and 6.9, in up to 480 of them, and in 120 if the machine is busy.
+const WARM: u32 = 600;
 
 function one(): u32 {
   return 1;
@@ -14,11 +18,11 @@ function deep(n: u64): u64 {
 }
 
 // One scope, in a thread that ends.
-function round(breaks: boolean): void throws ThreadFailed uses thread.start {
+function round(breaks: boolean, count: u32): void throws ThreadFailed uses thread.start {
   try scope({ containDefects: true, stackSize: 131_072 }, (ref outer) => {
     try outer.spawn(() => {
       try scope((ref tasks) => {
-        for (let i: u32 = 0; i < (breaks ? 8 : TASKS); i++) {
+        for (let i: u32 = 0; i < count; i++) {
           const task = try tasks.spawn(() => one());
           task.join();
         }
@@ -32,7 +36,7 @@ function round(breaks: boolean): void throws ThreadFailed uses thread.start {
 
 function measure(breaks: boolean): u64 throws ThreadFailed uses thread.start, memory.read, memory.collect {
   for (let i: u32 = 0; i < 40; i++) {
-    try round(breaks);
+    try round(breaks, breaks ? FEW : TASKS);
   }
   collectMemory();
   return memoryStats().processBytes;
@@ -41,10 +45,14 @@ function measure(breaks: boolean): u64 throws ThreadFailed uses thread.start, me
 export function main(): void uses io.out, thread.start, memory.read, memory.collect {
   for (const breaks of [false, true]) {
     try {
+      for (let i: u32 = 0; i < WARM; i++) {
+        try round(breaks, FEW);
+      }
+      try measure(breaks);
       const before = try measure(breaks);
       try measure(breaks);
       const after = try measure(breaks);
-      print(`${after > before ? after - before : 0}`);
+      print(`${after > before ? after - before : 0} ${after}`);
     } catch (e) {
       switch (e.kind) {
         case "ThreadFailed":

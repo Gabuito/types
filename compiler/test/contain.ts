@@ -103,11 +103,14 @@ for (const { file, debug } of build("edges")) for (const [kind, count] of [["sta
   }]);
 }
 
-// What ended scopes leave, in ended.ty: 80 more of them do not make the process grow.
+// What ended scopes leave, in ended.ty: 80 more of them do not make the process grow by more than its steps, and in the end it has
+// little. On Linux, it stays at 1 MiB, and 400 bytes that each scope left would be noticed. On Windows, the most seen in 528
+// processes was 6.94 MiB, and the limit leaves 1 MiB for the system of another machine. Wine itself takes some 8 MiB more.
+const [step, most] = windows ? [512 * 1024, (wine === null ? 8 : 18) * 1024 * 1024] : [64 * 1024, 2 * 1024 * 1024];
 for (const { file, debug } of build("ended").slice(0, 1)) jobs.push(["ended", async () => {
   const ended = await start([file], false).ended;
-  const grown = ended.out.trimEnd().split("\n").map(Number);
-  expect("memory of ended scopes", [ended.exit, grown.length, grown.every((bytes) => bytes < 2 * 1024 * 1024)], [0, 2, true], ended.out + ended.err.slice(-500));
+  const all = [...ended.out.matchAll(/^(\d+) (\d+)$/gm)].map(([, grown, last]) => [Number(grown) < step!, Number(last) < most!]);
+  expect("memory of ended scopes", [ended.exit, all], [0, [[true, true], [true, true]]], ended.out + ended.err.slice(-500));
 }]);
 
 // The stacks of several tasks end at the same moment, in together.ty: none of them ends the process.

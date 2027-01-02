@@ -2334,3 +2334,25 @@ async function same(list: u32[]): Promise<u32[]> { return list; }
 print(try f());
 ---
 2
+=== ok what was calculated before a body that ends in the middle
+import { sleep } from "std/time";
+class Bad extends Error {}
+function spoil(n: f64): f64 uses time.sleep {
+  let a = n; let b = n * 2.0; let c = n * 3.0;
+  for (let i: u32 = 0; i < 1000; i++) { a = a + b * 0.5; b = b + c; c = c * 0.99; sleep(1); }
+  return a + b + c;
+}
+function keep(n: f64): f64 throws ThreadFailed uses thread.start, time.sleep {
+  let x = n + 1.0; let y = n + 2.0; let z = n + 3.0;
+  for (let i: u32 = 0; i < 3; i++) {
+    try {
+      try scope((ref tasks) => { try tasks.spawn(() => { sleep(5); throw new Bad(); }); if (spoil(7.0) < 0.0) { tasks.cancel(); } });
+    } catch (e) { switch (e.kind) { case "Bad": break; case "ThreadFailed": throw e; } }
+    x = x + 1.0; y = y + 1.0; z = z + 1.0;
+  }
+  return x + y * 100.0 + z * 10000.0;
+}
+***
+print(try keep(1.0));
+---
+70605

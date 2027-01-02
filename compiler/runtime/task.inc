@@ -146,6 +146,11 @@ try_run:
         mov     rax, [r10+TH_OPEN]
         mov     [rsp+MK_OPEN], rax
         mov     [r10+TH_MARK], rsp
+%assign i 6
+%rep 10
+        movups  [rsp+MK_FLOATS+(i-6)*16], xmm %+ i
+  %assign i i+1
+%endrep
         mov     r10, r11
         lea     rcx, [blob]
         add     rcx, [r10]
@@ -229,7 +234,13 @@ try_run:
         jmp     .own
 .close: call    close_resource
         jmp     .own
-.all:   mov     edx, ENDED
+.all:                                   ; what ended did not give these back
+%assign i 6
+%rep 10
+        movups  xmm %+ i, [rsp+MK_FLOATS+(i-6)*16]
+  %assign i i+1
+%endrep
+        mov     edx, ENDED
         xor     eax, eax
         jmp     .back
         HEAP_FAR rbx, .far2, .got2

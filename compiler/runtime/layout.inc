@@ -64,7 +64,8 @@
 %define MK_OWNED     8                  ; TH_OWNED then
 %define MK_HEAP      16
 %define MK_OPEN      24                 ; TH_OPEN then
-%define MK_SIZE      32                 ; and after it, the registers of who called,
+%define MK_FLOATS    32                 ; xmm6 to xmm15 of who called,
+%define MK_SIZE      192                ; and after it, its other registers,
 %define MK_RETURN    (MK_SIZE + 8*8)    ; and where to return to
 
 ; --- data region ---

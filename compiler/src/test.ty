@@ -129,6 +129,7 @@ export function parseTest(ref m: Compiler, s: ref readonly u8[]): void throws Re
   }
   m.lastFunction = f;
   m.parsing = f;
+  m.around = f;
   m.locals = null;
   m.hasRaw = false;
   m.declaresRaw = false;

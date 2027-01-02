@@ -809,3 +809,97 @@ export function main(): void { }
 --- main.ty:2:33 T0102
 --- main.ty:3:33 T0102
 --- main.ty:4:37 T0102
+=== 0 await where it is missing, and not where it is not needed
+//// main.ty
+import { sleep } from "std/time";
+interface Point { readonly x: u32; }
+class Bad extends Error {}
+async function point(x: u32): Promise<Point> throws Bad { if (x > 9) { throw new Bad(); } sleep(x); return { x }; }
+function size(x: u32): u32 { return x; }
+async function f(): Promise<u32> throws Bad {
+  const a = point(1).x;
+  const b = try point(2);
+  const c = (try point(3)).x;
+  return a + b.x + c + await size(1);
+}
+export function main(): void uses time.sleep {
+  try { try await f(); } catch (e) { switch (e.kind) { case "Bad": break; } }
+}
+//// main.ty depois
+import { sleep } from "std/time";
+interface Point { readonly x: u32; }
+class Bad extends Error {}
+async function point(x: u32): Promise<Point> throws Bad { if (x > 9) { throw new Bad(); } await sleep(x); return { x }; }
+function size(x: u32): u32 { return x; }
+async function f(): Promise<u32> throws Bad {
+  const a = (try await point(1)).x;
+  const b = try await point(2);
+  const c = (try await point(3)).x;
+  return a + b.x + c + size(1);
+}
+export function main(): void uses time.sleep {
+  try { try f(); } catch (e) { switch (e.kind) { case "Bad": break; } }
+}
+=== 0 a function that waits becomes async, and its callers wait for it
+//// main.ty
+import { sleep } from "std/time";
+export function deep(): u32 uses time.sleep { sleep(1); return 1; }
+function nothing<T>(_x: T, n: u32): void { sleep(n); }
+async function a(): Promise<u32> { nothing<u32>(1, 2); return deep() + deep(); }
+function b(): u32 {
+  const f: () => Promise<u32> uses time.sleep = deep;
+  const g: () => Promise<u32> uses time.sleep = () => deep();
+  return f() + g() + deep();
+}
+export async function main(): Promise<void> uses time.sleep {
+  const f = async () => { await sleep(1); };
+  f(); await sleep(a() + b());
+}
+//// main.ty depois
+import { sleep } from "std/time";
+export async function deep(): Promise<u32> uses time.sleep { await sleep(1); return 1; }
+async function nothing<T>(_x: T, n: u32): Promise<void> { await sleep(n); }
+async function a(): Promise<u32> { await nothing<u32>(1, 2); return await deep() + await deep(); }
+function b(): u32 {
+  const f: () => Promise<u32> uses time.sleep = deep;
+  const g: () => Promise<u32> uses time.sleep = async () => await deep();
+  return f() + g() + deep();
+}
+export function main(): void uses time.sleep {
+  const f = async () => { await sleep(1); };
+  f(); sleep(a() + b());
+}
+=== 1 a function given to spawn does not become async
+//// main.ty
+import { scope, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
+function rest(): void { sleep(1); }
+async function f(): Promise<void> throws ThreadFailed uses thread.start, time.sleep {
+  try await scope((ref tasks) => { try tasks.spawn(rest); });
+  rest();
+}
+export function main(): void uses thread.start, time.sleep {
+  try { try f(); } catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+}
+--- main.ty:6:3 T0514
+=== 1 a function given to scope does not become async
+//// main.ty
+import { scope, Tasks } from "std/thread";
+import { sleep } from "std/time";
+function body(ref _tasks: Tasks): void uses time.sleep { sleep(1); }
+async function f(): Promise<void> uses time.sleep {
+  await scope(body);
+}
+export function main(): void { }
+--- main.ty:5:15 T0514
+=== 1 after a missing brace, async function starts a declaration
+//// main.ty
+export function main(): void {
+  const a = 1;
+  if (a === 1) {
+
+async function f(): Promise<void> { const x: u32 = "a"; }
+async function g(): Promise<void> { const x: u32 = "a"; }
+--- main.ty:5:7 T0102
+--- main.ty:5:52 T0302
+--- main.ty:6:52 T0302

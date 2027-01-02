@@ -232,6 +232,7 @@ export function become(ref m: Compiler, ref n: Node, ref from: Node): void {
   n.extra = from.extra;
   n.type = from.type;
   n.mask = from.mask;
+  n.awaits = from.awaits;
   n.target = from.target;
   n.detail = from.detail;
 }

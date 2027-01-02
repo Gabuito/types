@@ -134,7 +134,7 @@ const reserved = new Set(
 );
 const words = (
   "Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values Equal Key Ordered Numeric " +
-  "struct Nullable Effect parse checked add trim push sort of kind Overflow DivisionByZero OutOfRange e E T io out"
+  "struct async await Promise Nullable Effect parse checked add trim push sort of kind Overflow DivisionByZero OutOfRange e E T io out"
 ).split(" ");
 
 const file = join(folder, "program.ty");

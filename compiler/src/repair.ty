@@ -1,3 +1,4 @@
+import { startsAwait } from "./async.ty";
 import { declaredAfter } from "./foreign.ty";
 import { errorNumber, firstToken, hasFields, isPredefined, isReading, mayNotFit } from "./check.ty";
 import {
@@ -535,6 +536,9 @@ function isAlmost(s: ref readonly u8[], a: u64, aLength: u64, b: u64, bLength: u
 
 // The last token of the value that starts here, with its .field, [index] and (arguments), or 0.
 export function lastOfValue(ref m: Compiler, first: u64): u64 {
+  if (startsAwait(m, first, false)) {
+    return lastOfValue(ref m, first + 1);
+  }
   const kind: u64 = m.tokens[first].kind;
   let token: u64 = kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD ? closing(m, first)
     : kind === K_NAME
@@ -621,7 +625,13 @@ function lastOfOperand(ref m: Compiler, first: u64, lowest: u64): u64 {
   let token: u64 = first;
   while (true) {
     let kind: u64 = m.tokens[token].kind;
-    while (kind === P_MINUS || kind === P_NOT || kind === P_TILDE || kind === KW_TRY) {
+    while (
+      kind === P_MINUS
+      || kind === P_NOT
+      || kind === P_TILDE
+      || kind === KW_TRY
+      || startsAwait(m, token, false)
+    ) {
       token++;
       kind = m.tokens[token].kind;
     }
@@ -1180,6 +1190,20 @@ export function mendTry(ref m: Compiler, call: Node): void {
   if (m.tryErrors === null && f.kind !== FUNCTION_LITERAL && plain(m, f.name) === W_MAIN) {
     return;
   }
+  if (mendBefore(ref m, call, "try ")) {
+    noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);
+  }
+}
+
+// An await before this call.
+export function mendAwait(ref m: Compiler, call: Node): void {
+  if (!mendBefore(ref m, call, "await ")) {
+    m.repairAt = 0;
+  }
+}
+
+// The word goes before this call, and parentheses around both if something uses the value of the call.
+function mendBefore(ref m: Compiler, call: Node, word: string): boolean {
   const last: u64 = lastOfCall(ref m, call);
   let first: u64 = tokenAt(m, firstToken(m, call)!.at);
   let open: u64 = first;
@@ -1194,11 +1218,14 @@ export function mendTry(ref m: Compiler, call: Node): void {
   }
   const whole: u64 = last === 0 ? 0 : lastOfValue(ref m, first);
   if (whole === 0) {
-    return;
+    return false;
+  }
+  if (call.awaits !== 0) { // try goes before await
+    first = tokenAt(m, call.awaits);
   }
   m.repairAt = m.tokens[first].at;
   if (whole === last && m.tokens[last + 1].kind !== P_NOT) {
-    mend(ref m, [piece("try ", 0)], 0);
+    mend(ref m, [piece(word, 0)], 0);
   } else { // what comes after the call takes its value
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     const after: u64 = m.tokens[last + 1].kind; // outside of the chain, null no longer ends it
@@ -1206,15 +1233,15 @@ export function mendTry(ref m: Compiler, call: Node): void {
     if (chained && after === P_LPAREN) {
       m.repairAt = 0;
       m.repairRemove = 0;
-      return; // nothing calls what may be null
+      return false; // nothing calls what may be null
     }
     const close: string = !chained ? ")"
       : after === P_DOT ? ")?"
       : after === P_LBRACKET ? ")?."
       : ")";
-    mend(ref m, [piece("(try ", 0), written(first, last), piece(close, 0)], 0);
+    mend(ref m, [piece(`(${word}`, 0), written(first, last), piece(close, 0)], 0);
   }
-  noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);
+  return true;
 }
 
 // There is a ?. here, outside of any parentheses or brackets, and no ! after it, which ends what

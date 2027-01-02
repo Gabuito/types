@@ -813,6 +813,7 @@ function wrapFunction(
   f.kind = FUNCTION_LITERAL;
   f.at = n.at;
   f.result = callee.result;
+  f.isAsync = callee.isAsync;
   try nest(ref m, ref f);
   const result: u64 = callee.result;
   const call = try made(ref m, n, E_CALL, result);
@@ -886,7 +887,12 @@ export function checkApply(
   try checkApplied(ref m, n);
   n.kind = E_APPLY;
   n.target = f;
-  n.detail = try noteCall(ref m, f);
+  const entry = try noteCall(ref m, f);
+  entry.place = n.at;
+  entry.shown = name;
+  entry.awaits = n.awaits;
+  entry.node = n;
+  n.detail = entry;
   m.managed = true;
   const list = n.second;
   try checkArguments(ref m, n, f, ref list, name);
@@ -921,6 +927,9 @@ export function demand(ref m: Compiler, found: u64, wanted: u64, at: u64): void 
 function demandLess(ref m: Compiler, from: u64, to: u64, at: u64): void throws Limit {
   const f = functionOf(m, from);
   const g = functionOf(m, to)!;
+  if (g.isAsync && (!f!.isAsync || f!.kind === FUNCTION_JOINED)) { // see waits.ty
+    m.promised.push({ func: f!, by: m.func, at });
+  }
   if (g.kind === FUNCTION_JOINED) { // it does what this one does
     const use = try noteUse(ref m, ref g, f);
     use.at = at;
@@ -1067,14 +1076,24 @@ export function isSettled(m: Compiler, f: Func): boolean {
 }
 
 // A function that may do what either of these does.
-export function joinedType(ref m: Compiler, a: u64, b: u64, at: u64): u64 throws Limit {
+export function joinedType(
+  ref m: Compiler,
+  a: u64,
+  b: u64,
+  first: u64, // where each one is
+  second: u64,
+  at: u64,
+): u64 throws Limit {
   const f = functionOf(m, a)!;
   const g = functionOf(m, b);
   const joined = try joinedFunction(ref m, f);
-  const first = try noteUse(ref m, ref joined, f);
-  const second = try noteUse(ref m, ref joined, g);
-  first.at = 1; // before any other
-  second.at = at;
+  joined.isAsync = f.isAsync || g!.isAsync;
+  const one = try noteUse(ref m, ref joined, f);
+  const other = try noteUse(ref m, ref joined, g);
+  one.at = 1; // before any other
+  one.place = first;
+  other.at = at;
+  other.place = second;
   return try typeOfValue(ref m, ref joined);
 }
 
@@ -1085,6 +1104,7 @@ export function joinedFunction(ref m: Compiler, f: Func): Func throws Limit {
   joined.params = f.params;
   joined.count = f.count;
   joined.result = f.result;
+  joined.isAsync = f.isAsync;
   joined.isAbstract = true;
   appendFunction(ref m, ref joined);
   return joined;

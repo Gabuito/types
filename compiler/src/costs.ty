@@ -1,4 +1,5 @@
 // types build --costs: what the code does besides what the program says, after the optimizer.
+import { isKept } from "./test.ty";
 import {
   COST_ALLOCATES,
   COST_CALLS,
@@ -34,6 +35,7 @@ import {
   TR_INTERFACE,
   TR_UNION,
   TY_STRING,
+  COST_HOLDS,
 } from "./defs.ty";
 import { say, sayNumber, sayPlace, sayPlain, sayType } from "./main.ty";
 import { hasRecord, isLinear, typeRecord, withoutNull } from "./compound.ty";
@@ -128,6 +130,21 @@ function isAllocator(name: u64): boolean {
     || name === L_INPUT_TAKE;
 }
 
+// The async function f calls, at this place, a value whose type does not say if it waits.
+export function noteHolds(ref m: Compiler, f: Func, at: u64): void {
+  if (m.costs) {
+    m.costed.push({
+      kind: COST_HOLDS,
+      at,
+      amount: 0,
+      type: 0,
+      func: f,
+      called: null,
+      aside: false,
+    });
+  }
+}
+
 function mayAllocate(f: Func): boolean {
   return f.allocates || isAllocator(f.name);
 }
@@ -165,7 +182,9 @@ export function writeCosts(
   spreadAllocations(ref m);
   const costs = m.costed.filter((cost) => {
     const func = cost.func;
-    return func === null || mayAllocate(func);
+    return cost.kind === COST_HOLDS
+      ? func!.isAbstract || isKept(m, func!)
+      : func === null || mayAllocate(func);
   });
   costs.sort(inPlace);
   let last: Cost | null = null;
@@ -240,6 +259,8 @@ function sayCost(
     sayReached(ref m, ref r, s, type, json);
   } else if (kind === COST_GROWS) {
     say(ref m, ref r, GROWS);
+  } else if (kind === COST_HOLDS) {
+    say(ref m, ref r, "may hold the thread");
   } else if (kind === COST_CALLS) {
     sayCalled(ref m, ref r, s, cost.called!, cost.at, json);
   } else if (type === TY_STRING) {

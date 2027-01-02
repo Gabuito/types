@@ -101,6 +101,7 @@ export interface Node {
   detail: Detail | null;
   flag: u64;
   mask: u64; // own variables to release where paths meet; of a call, the position of its `try`
+  awaits: u64; // of a call: the position of its `await`, or 0
 }
 
 export function blankNode(): Node {
@@ -122,6 +123,7 @@ export function blankNode(): Node {
     detail: null,
     flag: 0,
     mask: 0,
+    awaits: 0,
   };
 }
 
@@ -262,6 +264,7 @@ export interface Func {
   locks: boolean; // literal: written in lock( or repair(, so its parameter can be of other types
   waits: u64; // it can wait, by itself or by what it calls: the order in which this was found, or 0
   makes: u64; // the same, if it makes a value of a function that can wait
+  isAsync: boolean; // written with async, or a type whose result is a Promise. Its result is what the Promise has
 }
 
 export function blankFunc(): Func {
@@ -361,6 +364,7 @@ export function blankFunc(): Func {
     locks: false,
     waits: 0,
     makes: 0,
+    isAsync: false,
   };
 }
 
@@ -693,6 +697,9 @@ export interface Call {
   maps: boolean; // what the function passes on is of the functions given, and not of the caller
   place: u64; // where it is written, and the name there, if it is not that of func. Or 0
   shown: u64;
+  awaits: u64; // the position of its `await`, or 0
+  node: Node | null; // the same, for the corrections
+  direct: boolean; // the function is given to `spawn`, so it runs in another thread
 }
 
 export function blankCall(): Call {
@@ -708,7 +715,23 @@ export function blankCall(): Call {
     maps: false,
     place: 0,
     shown: 0,
+    awaits: 0,
+    node: null,
+    direct: false,
   };
+}
+
+// A call with await, and the innermost function around it.
+export interface Awaited {
+  readonly func: Func;
+  readonly call: Node;
+}
+
+// A function that becomes a value of a type with Promise, and where.
+export interface Promised {
+  readonly func: Func;
+  readonly by: Func | null; // the function where it does
+  readonly at: u64;
 }
 
 // A function given to a parameter whose type passes on its errors or effects.
@@ -1162,6 +1185,11 @@ export interface Compiler {
   complete: u64; // 1 = every declaration was read
   placed: u64; // how many types already have their fields in place
   parsing: Func | null; // function whose body is being read
+  around: Func | null; // and the innermost literal in it, or itself
+  awaits: u64[]; // the tokens of those in this function, without its literals
+  hasAsync: boolean; // some function of the program is async
+  awaited: Awaited[]; // the calls with await in async functions
+  promised: Promised[]; // functions given where a type with Promise is expected
   start: u64; // first token of the expression being read
   mostCases: u64; // of a union or type of literals
   scan: ScanName | null; // variables in scope, while looking for those that literals use
@@ -1397,6 +1425,11 @@ export function blankCompiler(): Compiler {
     complete: 0,
     placed: 0,
     parsing: null,
+    around: null,
+    awaits: [],
+    hasAsync: false,
+    awaited: [],
+    promised: [],
     start: 0,
     mostCases: 0,
     scan: null,

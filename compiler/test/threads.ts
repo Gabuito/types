@@ -20,7 +20,7 @@ function table(count: usize): i64[][] {
 }
 const parts: readonly usize[] = [0, 500];`;
 // After the first, the same program can have other errors, but not of syntax nor of names.
-const rules = ["T0203", "T0302", "T0311", "T0319", "T0322", "T0323", "T0324", "T0325", "T0411", "T0419", "T0501", "T0514", "T0515"];
+const rules = ["T0203", "T0302", "T0311", "T0319", "T0322", "T0323", "T0324", "T0325", "T0411", "T0419", "T0501", "T0512", "T0513", "T0514", "T0515"];
 
 type Case = { number: number; name: string; code: string; program: string; at: string; output: string };
 // === CODE name, or === ok name; the declarations, a line *** and the body of main. In the accepted ones, --- and the output.

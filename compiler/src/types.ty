@@ -1,3 +1,4 @@
+import { parsePromise, rejectPromise, startsPromise } from "./async.ty";
 import { checkContent, isOfScope, refuseEscape, threadType } from "./thread.ty";
 import { rejectInheriting, rejectMethod, rejectSingle } from "./foreign.ty";
 import { mention } from "./check.ty";
@@ -1105,7 +1106,7 @@ export function parseElement(ref m: Compiler): u64 throws Rejected | Limit {
 }
 
 // This name, of a type that is not declared yet, will be: another file has it, or this one after here.
-function isDeclaredLater(m: Compiler, token: u64): boolean {
+export function isDeclaredLater(m: Compiler, token: u64): boolean {
   const word: u64 = wordAt(m, token);
   if (m.modules[m.module].imported.has(word)) {
     return true;
@@ -1465,6 +1466,9 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     try expect(ref m, P_GT);
     return to | TY_POINTER;
   }
+  if (startsPromise(m, token, false)) {
+    try rejectPromise(ref m);
+  }
   if (!m.inLibrary && resourceNamed(m, name) !== 0) {
     try rejectToken(
       ref m,
@@ -1736,7 +1740,8 @@ function parseFunctionType(ref m: Compiler): u64 throws Rejected | Limit {
     advance(ref m);
   } else {
     const first: u64 = m.token;
-    const result: u64 = try parseType(ref m);
+    f.isAsync = startsPromise(m, first, false);
+    const result: u64 = f.isAsync ? try parsePromise(ref m) : try parseType(ref m);
     if (isLinear(result)) {
       m.token = first;
       try rejectToken(

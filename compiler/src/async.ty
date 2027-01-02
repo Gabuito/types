@@ -1,0 +1,289 @@
+import {
+  E_CHAIN,
+  KW_FUNCTION,
+  KW_TRY,
+  KW_VOID,
+  K_NAME,
+  P_COLON,
+  P_GT,
+  P_LPAREN,
+  P_LT,
+  REPAIR_NONE,
+  REPAIR_WORD,
+  TY_VOID,
+  W_ASYNC,
+  W_AWAIT,
+  W_PROMISE,
+} from "./defs.ty";
+import { Limit, Rejected, describe, rejectToken, reject } from "./memory.ty";
+import { fileOf, wordAt } from "./modules.ty";
+import {
+  advance,
+  expect,
+  isCall,
+  isConversion,
+  parsePostfix,
+  peek,
+  peekNext,
+  skipLast,
+} from "./parser.ty";
+import { isPastBreak, keepRejection } from "./recover.ty";
+import { mend, piece, written, writtenUntil } from "./repair.ty";
+import { Compiler, Func, Node } from "./shapes.ty";
+import { closing, isDeclaredLater, parseType } from "./types.ty";
+
+// ================================================================ async, await and Promise
+// async goes before function and before a literal, await before a call of an async function, and Promise only says that
+// the result of a function comes after a wait. None of them is reserved: in any other place they are names. An async
+// function is compiled as any other. What waits without await, or the other way round, is in waits.ty.
+
+// Here starts async function.
+export function startsAsync(m: Compiler, token: u64): boolean {
+  return wordAt(m, token) === W_ASYNC && m.tokens[token + 1].kind === KW_FUNCTION;
+}
+
+// ---------------------------------------------------------------- Promise
+
+// This is the Promise of the language, and not a type that the program has. Where an async function has its result, it
+// always is.
+export function startsPromise(m: Compiler, token: u64, isAsync: boolean): boolean {
+  if (wordAt(m, token) !== W_PROMISE || m.tokens[token + 1].kind !== P_LT) {
+    return false;
+  }
+  const entry = m.names[m.tokens[token].value];
+  return isAsync
+    || (entry.type === 0 && entry.declared === 0 && !m.inLibrary && !isDeclaredLater(m, token));
+}
+
+// Promise<T>, which gives T.
+export function parsePromise(ref m: Compiler): u64 throws Rejected | Limit {
+  advance(ref m);
+  advance(ref m);
+  let type: u64 = TY_VOID;
+  if (peek(m) === KW_VOID) {
+    advance(ref m);
+  } else {
+    type = try parseType(ref m);
+  }
+  skipLast(ref m, P_GT);
+  try expect(ref m, P_GT);
+  return type;
+}
+
+// What was just described is kept, and the parser goes on.
+function keep(ref m: Compiler): void {
+  m.silent = isPastBreak(m);
+  keepRejection(ref m);
+}
+
+// The result of an async function, which needs the Promise.
+export function parseAsyncResult(ref m: Compiler): u64 throws Rejected | Limit {
+  if (startsPromise(m, m.token, true)) {
+    return try parsePromise(ref m);
+  }
+  const first: u64 = m.token;
+  let type: u64 = TY_VOID;
+  if (peek(m) === KW_VOID) {
+    advance(ref m);
+  } else {
+    type = try parseType(ref m);
+  }
+  const end = m.tokens[m.token - 1];
+  m.repairAt = m.tokens[first].at;
+  m.repairRemove = end.pos + end.len - m.tokens[first].pos;
+  mend(ref m, [piece("Promise<", 0), written(first, m.token - 1), piece(">", 0)], 0);
+  describe(
+    ref m,
+    302,
+    m.tokens[first].at,
+    "the result of an `async` function is written `Promise<T>`, where `T` is what an `await` gives",
+    0,
+    0,
+    0,
+  );
+  keep(ref m);
+  return type;
+}
+
+// Promise<T> as the result of a function that is not async.
+export function parsePromised(ref m: Compiler): u64 throws Rejected | Limit {
+  const at: u64 = m.tokens[m.token].at;
+  const type: u64 = try parsePromise(ref m);
+  m.repair = REPAIR_NONE;
+  describe(
+    ref m,
+    302,
+    at,
+    "only an `async` function has the result `Promise<T>`: write `async` before it, or only `T`, which is what it gives to who calls it",
+    0,
+    0,
+    0,
+  );
+  keep(ref m);
+  return type;
+}
+
+// Promise<T> where there is no result of a function.
+export function rejectPromise(ref m: Compiler): void throws Rejected {
+  m.repair = REPAIR_NONE;
+  try rejectToken(
+    ref m,
+    302,
+    "%1k is only the result of an `async` function, or of the type of a function: nothing else has it, because an `await` gives the value",
+    0,
+  );
+}
+
+// main starts at the token before its name, and its body ends before this one. Its result goes from the first token to
+// the last.
+export function refuseAsyncMain(ref m: Compiler, f: Func, first: u64, last: u64): void {
+  const word: u64 = m.tokens[f.first].kind === KW_FUNCTION || wordAt(m, f.first) === W_ASYNC
+    ? f.first
+    : f.first + 1; // export
+  const pieces = [writtenUntil(word + 1, first)];
+  let next: u64 = last + 1; // the first token that no piece has
+  if (wordAt(m, first) === W_PROMISE) {
+    pieces.push(written(first + 2, last - 1));
+  } else {
+    pieces.push(written(first, last));
+  }
+  let end: u64 = m.tokens[last].pos + m.tokens[last].len;
+  for (const token of m.awaits) {
+    if (next === last + 1) {
+      pieces.push(piece(" ", 0));
+    }
+    if (next < token) {
+      pieces.push(writtenUntil(next, token));
+    }
+    next = token + 1;
+    end = m.tokens[next].pos;
+  }
+  m.repairAt = m.tokens[word].at;
+  m.repairRemove = end - m.tokens[word].pos;
+  mend(ref m, pieces, 0);
+  describe(
+    ref m,
+    302,
+    m.tokens[word].at,
+    "%1n cannot be `async`, because nothing else would run while it waits: write it without `async`, and its calls without `await`",
+    f.name,
+    0,
+    0,
+  );
+  keep(ref m);
+}
+
+// ---------------------------------------------------------------- await
+
+// At this token, await is the word of the language, and not a name. Only an async function has it before a parenthesis.
+export function startsAwait(m: Compiler, token: u64, isAsync: boolean): boolean {
+  const next: u64 = m.tokens[token + 1].kind;
+  return wordAt(m, token) === W_AWAIT
+    && (
+      next === K_NAME || next === KW_TRY || (isAsync && (next === P_LPAREN || isConversion(next)))
+    );
+}
+
+// await f(), which is the call with the position of the word.
+export function parseAwait(ref m: Compiler): Node | null throws Rejected | Limit {
+  const token: u64 = m.token;
+  const at: u64 = m.tokens[token].at;
+  if (peekNext(m) === KW_TRY) {
+    const end = m.tokens[token + 1];
+    m.repairAt = at;
+    m.repairRemove = end.pos + end.len - m.tokens[token].pos;
+    mend(ref m, [piece("try await", 0)], 0);
+    try reject(ref m, 102, at, "`try` comes before `await`: write `try await f()`", 0, 0, 0);
+  }
+  const f = m.around!;
+  if (f.isAsync && f === m.parsing) {
+    m.awaits.push(token);
+  }
+  advance(ref m);
+  const value = (try parsePostfix(ref m))!;
+  const isWaiting: boolean = isCall(m, value);
+  if (!f.isAsync || !isWaiting) {
+    takeAway(ref m, token);
+    describe(
+      ref m,
+      513,
+      at,
+      f.isAsync
+        ? "`await` comes before a call, and this is not one"
+        : "only an `async` function has `await`: here the call alone waits, and gives the value",
+      0,
+      0,
+      0,
+    );
+    keep(ref m);
+    return value;
+  }
+  const call = callIn(value);
+  call.awaits = at;
+  m.awaited.push({ func: f, call });
+  return value;
+}
+
+// The call at the end of a chain, or this one.
+function callIn(n: Node): Node {
+  let call: Node = n;
+  while (call.second !== null && call.awaits === 0 && call.kind === E_CHAIN) {
+    call = call.second!;
+  }
+  return call;
+}
+
+// The correction takes this word out.
+export function takeAway(ref m: Compiler, token: u64): void {
+  m.repair = REPAIR_WORD;
+  m.repairAt = m.tokens[token].at;
+  m.repairRemove = m.tokens[token].len;
+}
+
+// The correction makes this function async, if it is in the same file as what is wrong.
+export function mendAsync(ref m: Compiler, f: Func, at: u64): void {
+  if (f.library || f.rests || f.isRaw || f.parent !== null || fileOf(f.at) !== fileOf(at)) {
+    return;
+  }
+  for (let entry = m.borders; entry !== null; entry = entry.next) {
+    if (entry.func === f) { // what it was given to does not take an async one
+      return;
+    }
+  }
+  const promised = m.promised.filter((one) => one.func === f);
+  for (let by = m.functions; by !== null; by = by.next) {
+    const place = by.at;
+    const isPromised: boolean = promised.some((one) => one.by?.at === place);
+    for (let call = by.calls; call !== null && !isPromised; call = call.next) {
+      if (call.holds && call.func === f) {
+        return; // nor does a type without Promise
+      }
+    }
+  }
+  let word: u64 = f.first;
+  while (m.tokens[word].kind !== KW_FUNCTION) {
+    word++;
+  }
+  let open: u64 = word + 2;
+  while (m.tokens[open].kind !== P_LPAREN) {
+    open++;
+  }
+  const first: u64 = closing(m, open) + 1; // after the :
+  const last: u64 = f.last - 1;
+  if (first === 1 || m.tokens[first - 1].kind !== P_COLON || last < first) {
+    return;
+  }
+  m.repairAt = m.tokens[word].at;
+  m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[word].pos;
+  mend(
+    ref m,
+    [
+      piece("async ", 0),
+      writtenUntil(word, first),
+      piece("Promise<", 0),
+      written(first, last),
+      piece(">", 0),
+    ],
+    0,
+  );
+}

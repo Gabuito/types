@@ -109,9 +109,10 @@ import {
   W_SQRT,
   W_STRING,
   W_WRAP,
+  E_HELD,
 } from "./defs.ty";
 import { hasObject, isReceived } from "./errors.ty";
-import { addLine, sizeShift } from "./generate.ty";
+import { addLine, sizeShift, mayHold } from "./generate.ty";
 import {
   CHECKED,
   CODE_FREE,
@@ -1648,7 +1649,7 @@ function managedExpression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
       if (closure !== null && isSameKind(closure.func, calleeOf(n)!)) {
         const f = closure.func;
         if (becomesPart(ref m, ref g, ref f, b)) {
-          return callPart(ref m, ref g, ref f, ref b, n.at, object, null);
+          return callPart(ref m, ref g, ref f, ref b, n, calleeOf(n)!, object, null);
         }
       }
     }
@@ -1987,6 +1988,21 @@ function takeAllBack(ref g: Graph, passed: Passed): void {
   }
 }
 
+// The arguments come first, and then this, also if what it calls becomes part of the function.
+function checkTasks(m: Compiler, ref g: Graph, f: Func, n: Node): void {
+  if (!mayHold(m, f, n)) {
+    return;
+  }
+  const look = blankNode();
+  look.kind = E_HELD;
+  look.type = TY_VOID;
+  look.at = n.at;
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  const i: u64 = putCode(ref g, ref look, TY_VOID, 0, 0, ref values, ref symbols);
+  changeAll(ref g, i);
+}
+
 // What the runtime has may change arrays: only those that get none do not.
 function onlyReads(f: Func): boolean {
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
@@ -2016,12 +2032,13 @@ function callFunction(ref m: Compiler, ref g: Graph, ref n: Node, into: Place | 
   }
   if (becomesPart(ref m, ref g, ref f, n.first)) {
     const list = n.first;
-    return callPart(ref m, ref g, ref f, ref list, n.at, 0, into);
+    return callPart(ref m, ref g, ref f, ref list, n, f, 0, into);
   }
   const target: u64 = into === null ? 0 : addressOfPlace(ref g, into);
   const lends: boolean = onlyLends(m, f, n.first);
   const list = n.first;
   const passed = passAll(ref m, ref g, f, ref list, lends);
+  checkTasks(m, ref g, f, n);
   const place: u64 = u64(g.functions.length);
   g.functions.push(f);
   const result: u64 = isWhole(f.result) ? TY_VOID : valueType(f.result);
@@ -2198,13 +2215,16 @@ function callPart(
   ref g: Graph,
   ref f: Func,
   ref list: Node | null,
-  at: u64,
+  n: Node,
+  known: Func,
   object: u64,
   into: Place | null,
 ): u64 {
+  const at: u64 = n.at;
   // A function kept as a value can also change what it captured, so it gets copies.
   const lends: boolean = object === 0 && onlyLends(m, f, list);
   const passed = passAll(ref m, ref g, f, ref list, lends);
+  checkTasks(m, ref g, known, n);
 
   const held = g.held;
   const outside = m.func;

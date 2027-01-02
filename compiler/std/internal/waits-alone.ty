@@ -10,7 +10,13 @@ export function isFiber(): boolean {
   return false;
 }
 
+export function isLooseHere(): boolean {
+  return #isLoose();
+}
+
 export function restFor(_socket: u64, _what: u64, _time: u64): void {}
+
+export function napFor(_socket: u64, _what: u64, _time: u64): void {}
 
 export function isOver(): boolean {
   return false;

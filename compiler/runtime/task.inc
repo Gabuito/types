@@ -459,9 +459,75 @@ publish:
         jmp     is_stopped
 
 ; input_begin: before this thread reads from the input, which can take for ever, and input_end, after it. Each ends what
-; runs here if it was cancelled.
+; runs here if it was cancelled. An `async` task only reads once there is something, and the others go on until then.
 input_begin:
         THREAD  r10
+        cmp     qword [r10+TH_FIBER], 0
+        je      .mine
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        sub     rsp, 56
+        and     rsp, -16
+%if WINDOWS
+        mov     ecx, -10
+        SYSTEM  GetStdHandle
+        mov     rbx, rax
+%endif
+.look:
+%if WINDOWS
+        mov     rcx, rbx
+        SYSTEM  GetFileType
+        cmp     eax, 3                  ; FILE_TYPE_PIPE
+        je      .pipe
+        cmp     eax, 2                  ; FILE_TYPE_CHAR, and anything else is ready. A console is so since the first key,
+        jne     .ready                  ; and what reads a line waits for the last one
+        mov     rcx, rbx
+        xor     edx, edx
+        SYSTEM  WaitObject
+        test    eax, eax
+        jz      .ready
+        jmp     .none_yet
+.pipe:  mov     rcx, rbx
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        lea     rax, [rsp+48]
+        mov     [rsp+32], rax
+        mov     [rsp+40], r9
+        mov     [rax], r9
+        SYSTEM  PeekPipe
+        test    eax, eax
+        jz      .ready                  ; it ended, and ReadFile says so
+        cmp     dword [rsp+48], 0
+        jne     .ready
+%else
+        mov     qword [rsp], 0
+        mov     dword [rsp+4], 1        ; POLLIN
+        mov     rdi, rsp
+        mov     esi, 1
+        xor     edx, edx
+        mov     eax, 7                  ; poll
+        syscall
+        test    rax, rax
+        jnz     .ready
+%endif
+.none_yet:
+        xor     r8d, r8d
+        call    publish
+        jnz     .over
+        mov     eax, 1 - WINDOWS
+        call    in_turn
+        jmp     .look
+.over:  jmp     input_end
+.ready: mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        mov     rdi, [rbp-24]
+        leave
+        THREAD  r10
+.mine:
 %if WINDOWS
         mov     eax, [gs:0x48]          ; the number of this thread, for interrupt
         mov     [r10+TH_HERE+32], rax
@@ -546,6 +612,22 @@ input_end:
         xor     r8d, r8d
         call    publish
         jnz     end_here
+        ret
+
+; in_turn: in an `async` task, the others go on until there is input, with rax = 1, or for some time, with 0. It can come
+; back sooner.
+in_turn:
+        push    rbp
+        mov     rbp, rsp
+        and     rsp, -16
+        THREAD  r10
+        mov     r10, [r10+TH_FIBER]
+        mov     r10, [r10+F_LOOP]
+        mov     r10, [r10+L_INPUT]
+        lea     rcx, [blob]
+        add     rcx, [r10]
+        call    rcx
+        leave
         ret
 
 ; ---------------------------------------------------------------- what has an owner
@@ -697,7 +779,16 @@ hold:
         jb      .try
         push    r8
         push    r10
-        call    rest
+        cmp     qword [r10+TH_FIBER], 0
+        je      .rest
+        lea     rax, [D(D_READER)]      ; it can be of another task of this thread, which has to go on to let it go
+        cmp     r8, rax
+        jne     .rest
+        xor     eax, eax
+        call    in_turn
+        jmp     .rested
+.rest:  call    rest
+.rested:
         pop     r10
         pop     r8
         lea     rax, [D(D_READER)]      ; who reads can take for ever, and who writes does not

@@ -1,11 +1,11 @@
 // How std/process runs a program on Windows. launch-linux.ty has the same functions: begin,
 // step and finish.
 import {
-  addressOf, addressOfText, asKind, blankFacts, collect, Collected, DENIED, failed, INVALID_PATH, IS_FILE, newRunning, NOT_FOUND, Order, OTHER,
+  addressOf, addressOfText, asKind, blankFacts, collect, Collected, DENIED, failed, INVALID_PATH, IS_FILE, newRunning, NOT_FOUND, NOTHING, Order, OTHER,
   placeOf, put32, put64, roomOf, Running, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, failure, failureFor, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
-import { isOver, STOPPED } from "std/internal/waits";
+import { isFiber, isOver, restFor, STOPPED } from "std/internal/waits";
 
 // Places in the list of runtime/layout.inc.
 const WRITE_FILE: u64 = 2;
@@ -216,6 +216,10 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
         return true;
       }
       // What the program wrote before it ended is already in the pipes when this says that it ended.
+      if (isFiber() && pause !== 0) { // the other `async` tasks of the thread go on
+        restFor(NOTHING, 0, pause * 1_000_000);
+        pause = 0;
+      }
       const hasEnded: boolean = (#call(#imported(WAIT), process, pause, 0, 0, 0, 0) & 0xffffffff) === 0;
       r.sent = send(ref r.pipes, r.order.input, r.sent, ref some);
       if (!receive(ref r.pipes, 2, ref r.output, r.order.limit, ref some) || !receive(ref r.pipes, 4, ref r.errors, r.order.limit + r.order.more, ref some)) {

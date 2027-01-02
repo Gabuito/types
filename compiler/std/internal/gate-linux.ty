@@ -51,6 +51,9 @@ export function closeGate(gate: u64): void {
   #give(gate, GATE);
 }
 
+// The next watchGate asks for no memory.
+export function readyRoom(_gate: u64): void {}
+
 // The next restGate also waits for this. False if the system refuses, as for a file, which is always ready.
 export function watchGate(gate: u64, socket: u64, what: u64, fiber: u64): boolean {
   put(gate + G_ROOM, what | ONCE | fiber << 32);

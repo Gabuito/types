@@ -5,7 +5,7 @@ import {
   word16, word32, word64, zeros,
 } from "std/internal/bytes";
 import { steady, wideOf } from "std/internal/system";
-import { isInside, isOver, lookAgain, listenHere, NO_BELL, STOPPED, wasStopped } from "std/internal/waits";
+import { isFiber, isInside, isLooseHere, isOver, listenHere, lookAgain, NO_BELL, restFor, STOPPED, wasStopped } from "std/internal/waits";
 
 // Places in the list of src/image.ty: from 59 on, they are from ws2_32.dll.
 const WAIT: u64 = 18; // WaitForSingleObject
@@ -119,11 +119,12 @@ function setOption(socket: u64, level: u64, option: u64): u64 uses memory.raw {
 
 // Waits until this can be read or written, or until a moment. The answers are those of net-linux.ty.
 export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
-  let isLoose: boolean = #isLoose();
+  let isLoose: boolean = isLooseHere();
+  const hasTurns: boolean = isFiber();
   // The system reads and writes in an array that is alive, with the size that it is given.
   raw {
     while (true) {
-      const bell = listenHere();
+      const bell = hasTurns ? isOver() ? STOPPED : NO_BELL : listenHere();
       if (bell === STOPPED) {
         return STOPPED;
       }
@@ -142,17 +143,17 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
       isLoose = isLoose && ms > IDLE;
-      const count = answerOf(#call(#imported(POLL), addressOf(entry), bell === NO_BELL ? 1 : 2, lookAgain(bell, isLoose ? IDLE : ms), 0, 0, 0));
+      const now = hasTurns ? 0 : lookAgain(bell, isLoose ? IDLE : ms);
+      const count = answerOf(#call(#imported(POLL), addressOf(entry), bell === NO_BELL ? 1 : 2, now, 0, 0, 0));
       if (wasStopped(bell)) {
         return STOPPED;
       }
       if (failed(count) || word16(entry, 10) !== 0) {
         return failed(count) ? count : 0;
       }
-      if (count !== 0) {
-        continue;
-      }
-      if (isLoose) {
+      if (hasTurns) {
+        restFor(socket, what, ms === FAILED ? NOTHING : ms * 1_000_000);
+      } else if (count === 0 && isLoose) {
         #settle();
         isLoose = false;
       }
@@ -345,15 +346,26 @@ export function forget(ref p: Poller, id: u64): void {
 // How many of them have something to do, after waiting up to so many milliseconds, or for as long
 // as it takes if it is NOTHING. numberAt says which ones. It can also be none, and sooner, after giving memory back.
 export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
-  const isLoose = ms > IDLE && #isLoose();
+  const isLoose = ms > IDLE && isLooseHere();
+  const hasTurns = isFiber();
+  let pause: u64 = 1;
   let left = isLoose ? IDLE : ms;
   p.ready = [];
   // The system reads and writes in an array that is alive, up to the size that it is given.
   raw {
     while (true) {
-      const now = Math.min(left, LONGEST_WAIT);
+      const now = Math.min(left, hasTurns ? pause : LONGEST_WAIT);
       let count: u64 = 0;
-      if (p.count === 0) {
+      if (hasTurns) { // the others go on between two looks
+        if (isOver()) {
+          break;
+        }
+        count = p.count === 0 ? 0 : #call(#imported(POLL), addressOf(p.entries), u64(p.count), 0, 0, 0, 0) & 0xffffffff;
+        if (count === 0 && now !== 0) {
+          restFor(NOTHING, 0, now * 1_000_000);
+          pause = Math.min(pause * 2, SHORT_WAIT);
+        }
+      } else if (p.count === 0) {
         #call(#imported(SLEEP), now, 0, 0, 0, 0, 0);
       } else {
         if (isOver()) { // cancelled: LONGEST_WAIT is soon enough to see it
@@ -453,7 +465,10 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
         if (time >= end) {
           break;
         }
-        isLate = (#call(#imported(WAIT), event, isInside() ? Math.min(ms, SHORT_WAIT) : ms, 0, 0, 0, 0) & 0xffffffff) !== 0;
+        if (isFiber()) {
+          restFor(NOTHING, 0, 1_000_000);
+        }
+        isLate = (#call(#imported(WAIT), event, isFiber() ? 0 : isInside() ? Math.min(ms, SHORT_WAIT) : ms, 0, 0, 0, 0) & 0xffffffff) !== 0;
       }
       if (isLate) {
         #call(#imported(STOP_NAME), addressOf(request), 0, 0, 0, 0, 0);

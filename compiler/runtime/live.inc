@@ -103,7 +103,7 @@ live_start:
 %endif
 
         CONST
-s_noloader: db  "types: no room to replace functions", 10, 0
+s_noloader: db  "no room for functions", 10, 0
         TEXT
 
 %if WINDOWS

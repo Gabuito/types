@@ -20,6 +20,7 @@ export const UNIT_AT: u64 = 0xc40; // D_UNIT and D_ACTIVE: see runtime/live.inc
 export const ACTIVE_AT: u64 = 0xc48;
 // In the state of a thread, before the address that Linux has in fs and that RT_THREAD gives on Windows.
 export const SITE_BEFORE: u64 = 32; // TH_SITE: where the program last called a function of std
+export const FIBER_BEFORE: u64 = 272; // TH_FIBER: the `async` task that runs, or 0
 export const THROWN_BEFORE: u64 = 24; // TH_THROWN: the fields of the error on its way to a catch
 
 // The constants of the runtime.

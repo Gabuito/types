@@ -10,7 +10,7 @@ import {
   placeOf, put32, put64, roomOf, Running, textAt, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
 import { ask, askPath, closeHandle, listNames, lookAt, openFile, outcome, readFrom, steady, variable } from "std/internal/system";
-import { lookAgain, listenHere, STOPPED, wasStopped } from "std/internal/waits";
+import { isFiber, isOver, listenHere, lookAgain, napFor, NO_BELL, restFor, STOPPED, wasStopped } from "std/internal/waits";
 
 const CALL_WRITE: u64 = 1;
 const CALL_POLL: u64 = 7;
@@ -407,6 +407,24 @@ function receiveRest(ref pipes: u8[], which: usize, ref c: Collected, limit: usi
   return true;
 }
 
+// The same poll until a moment of steady, in an `async` task: the others go on between two looks. The end of the program, in
+// the last pipe, is seen at once.
+function pollInTurns(ref list: u8[], last: u64, end: u64): u64 {
+  let pause: u64 = 1;
+  while (true) {
+    if (isOver()) {
+      return STOPPED;
+    }
+    const ready = ask(CALL_POLL, addressOf(list), 4, 0);
+    const now = steady();
+    if (ready !== 0 || now >= end) {
+      return ready;
+    }
+    restFor(last, 1, Math.min(pause * 1_000_000, end - now));
+    pause = Math.min(pause * 2, 8);
+  }
+}
+
 // Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
 // none. True if it ended, or if there is no more to do with it: then finish must come. It is so when the task that runs it
 // is cancelled.
@@ -425,14 +443,15 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
     put32(ref list, i * 8, i === 0 ? input : readEnd(r.pipes, i));
     put32(ref list, i * 8 + 4, i === 0 ? 4 : 1); // to write or to read
   }
-  const bell = listenHere();
+  const bell = isFiber() ? NO_BELL : listenHere();
   if (bell === STOPPED) {
     r.result = STOPPED;
     return true;
   }
   put32(ref list, 32, bell);
   put32(ref list, 36, 1);
-  const ready = ask(CALL_POLL, addressOf(list), 5, lookAgain(bell, Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff))));
+  const time = Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff));
+  const ready = isFiber() ? pollInTurns(ref list, readEnd(r.pipes, 3), now + time * 1_000_000) : ask(CALL_POLL, addressOf(list), 5, lookAgain(bell, time));
   if (wasStopped(bell) || failed(ready)) {
     r.result = failed(ready) ? ready : STOPPED;
     return true;
@@ -566,7 +585,11 @@ function waitFor(guard: u64, pipes: u8[], isEnding: boolean): void uses memory.r
       }
       ask(CALL_KILL, guard, time < (isEnding ? LONGEST_LEAVE : PATIENCE) ? SIGNAL_CONTINUE : SIGNAL_KILL, 0);
       put32(ref list, 0, readEnd(pipes, 3)); // it closes when the guard leaves, which ends this wait at once
-      ask(CALL_POLL, addressOf(list), 1, 5);
+      if (isFiber()) {
+        napFor(readEnd(pipes, 3), 1, 5_000_000);
+      } else {
+        ask(CALL_POLL, addressOf(list), 1, 5);
+      }
     }
   }
 }

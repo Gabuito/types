@@ -88,6 +88,7 @@ import {
   W_FLOOR,
   W_MIN,
   W_SQRT,
+  E_HELD,
 } from "./defs.ty";
 import {
   CC_A,
@@ -161,6 +162,7 @@ import {
   sizeShift,
   storeElement,
   storeSymbol,
+  refuseHeld,
 } from "./generate.ty";
 import { Limit } from "./memory.ty";
 import {
@@ -1185,6 +1187,8 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     try generateFilled(ref m, ref c, ref n);
   } else if (kind === E_CONCAT) {
     try generateConcat(ref m, ref c, ref n);
+  } else if (kind === E_HELD) {
+    try refuseHeld(ref m, ref c, n.at);
   } else if (kind === E_GROW) {
     try generateGrow(ref m, ref c, ref n);
   } else if (kind === E_KEPT) {

@@ -4,11 +4,11 @@
 //
 // What waits for a number is in the lot, which is of the whole process, because another thread can change it. There each
 // fiber is in the list of one place, by the address of the number, and its state goes from PARKED to AWAKE once: who
-// does that puts it in a queue of its thread. Nothing here asks for memory but openLoop and openFiber.
+// does that puts it in a queue of its thread. Nothing here asks for memory but openLoop, openFiber and the start of park.
 import { IDLE, NOTHING } from "std/internal/bytes";
 import { ENDED, put, recover, word } from "std/internal/contains";
-import { closeGate, forgetGate, openGate, readyGate, restGate, ringGate, watchGate } from "std/internal/gate";
-import { steadyHere } from "std/internal/stop";
+import { closeGate, forgetGate, openGate, readyGate, readyRoom, restGate, ringGate, watchGate } from "std/internal/gate";
+import { eventHere, seenHere, steadyHere } from "std/internal/stop";
 import { waitWhile, wake } from "std/internal/thread";
 
 const FIBER: u64 = 112; // after #here: what runs there, or 0
@@ -110,7 +110,9 @@ export function openLoop(): boolean {
   const loop = #take(LOOP_SIZE);
   const passes: () => void = pass;
   const parks: (address: u64, value: u64, time: u64, socket: u64, what: u64) => void = park;
+  const inputs: (isReady: u64) => void = restInput;
   put(loop + L_PASS, #place(passes));
+  put(loop + L_INPUT, #place(inputs));
   put(loop + L_PARK, #place(parks));
   put(loop + L_LOOKS, LOOKS);
   const body = loop + L_BODY;
@@ -326,6 +328,14 @@ function park(address: u64, value: u64, time: u64, socket: u64, what: u64): void
   const fiber = here();
   const loop = word(fiber + F_LOOP);
   const lot = word(#lot());
+  if (socket !== NOTHING) { // first, as it asks for memory
+    if (word(loop + L_GATE) === 0) {
+      put(loop + L_GATE, openGate());
+    }
+    if (word(loop + L_GATE) !== 0) {
+      readyRoom(word(loop + L_GATE));
+    }
+  }
   put(fiber + F_PARKED, PARKED);
   if (address !== 0 && !enter(lot, fiber, address, value)) {
     put(fiber + F_PARKED, RUNS);
@@ -336,9 +346,6 @@ function park(address: u64, value: u64, time: u64, socket: u64, what: u64): void
   }
   let isWatched: boolean = false;
   if (socket !== NOTHING) {
-    if (word(loop + L_GATE) === 0) {
-      put(loop + L_GATE, openGate());
-    }
     isWatched = word(loop + L_GATE) !== 0 && watchGate(word(loop + L_GATE), socket, what, fiber);
     if (isWatched) {
       put(loop + L_WATCHED, word(loop + L_WATCHED) + 1);
@@ -362,6 +369,20 @@ function park(address: u64, value: u64, time: u64, socket: u64, what: u64): void
 }
 
 const AGAIN: u64 = 1_000_000;
+
+// What runs here waits for the input, which is 1, or for a short time. It can be cancelled in the first one: see input_begin.
+function restInput(what: u64): void {
+  if (what === 0) {
+    park(0, 0, AGAIN * 5, NOTHING, 0);
+    return;
+  }
+  const event = eventHere();
+  const seen = seenHere();
+  if (!#publish(event)) {
+    park(event, seen, NOTHING, 0, 1);
+  }
+  #publish(0);
+}
 
 function placeIn(lot: u64, address: u64): u64 {
   return lot + LOT_PLACES + (address >> 3 ^ address >> 9 ^ address >> 15) % PLACES * PLACE_SIZE;

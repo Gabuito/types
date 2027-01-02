@@ -73,6 +73,11 @@ export function restFor(socket: u64, what: u64, time: u64): void {
   #publish(0);
 }
 
+// The same, also if it was cancelled: for what has to end before that.
+export function napFor(socket: u64, what: u64, time: u64): void {
+  park(word(#here() + FIBER), 0, 0, time, socket, what);
+}
+
 // As wake, and also for the `async` tasks that wait there, of any thread.
 export function rouse(address: u64, all: boolean): void {
   wake(address, all);

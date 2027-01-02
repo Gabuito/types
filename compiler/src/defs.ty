@@ -820,6 +820,8 @@ export const E_WRITE: u64 = 60;
 export const E_COPY: u64 = 61;
 //   E_GROW     room for one more element in the array a, which is full. Only the optimizer makes it
 export const E_GROW: u64 = 62;
+//   E_HELD     a defect if the thread has `async` tasks, before a call without await. Only the optimizer makes it
+export const E_HELD: u64 = 63;
 // after an error in it
 //   S_BROKEN  flag 1 = some path in it ends the function
 export const S_BROKEN: u64 = 58;
@@ -908,6 +910,7 @@ export const DEFECT_ZERO: u64 = 3;
 export const DEFECT_CONVERT: u64 = 4;
 export const DEFECT_SHIFT: u64 = 5;
 export const DEFECT_NULL: u64 = 6;
+export const DEFECT_HELD: u64 = 11;
 // entries of runtime/managed.inc
 export const SPREAD_AT: u64 = 0x100; // in runtime/move.asm
 export const RM_NEW_OBJECT: u64 = 1;

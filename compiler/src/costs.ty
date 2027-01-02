@@ -10,6 +10,7 @@ import {
   COST_REACHES,
   DEFECT_BOUNDS,
   DEFECT_CONVERT,
+  DEFECT_HELD,
   DEFECT_NULL,
   DEFECT_OVERFLOW,
   DEFECT_ZERO,
@@ -232,6 +233,7 @@ function checkName(kind: u64): string {
     : kind === DEFECT_ZERO ? "a division"
     : kind === DEFECT_CONVERT ? "a conversion"
     : kind === DEFECT_NULL ? "a null"
+    : kind === DEFECT_HELD ? "a wait"
     : "a shift";
 }
 

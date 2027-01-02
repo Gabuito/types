@@ -167,6 +167,7 @@ import { plain, valueName } from "./modules.ty";
 import { mendCopy, suggest } from "./repair.ty";
 import {
   Border,
+  Capture,
   Compiler,
   Field,
   Func,
@@ -1380,6 +1381,9 @@ function giveOwner(ref m: Compiler, ref n: Node, type: u64): void throws Limit {
   become(ref m, ref n, ref call);
 }
 
+const MORE: u64 = 0x8000000000000000; // in the size, if another #hold comes right after,
+const LAST: u64 = 0x4000000000000000; // and if this one came after others: see own_note in runtime/task.inc
+
 // #hold(n, size): #end frees it from here on. Size is that of an element, or 0 for a resource.
 function holding(ref m: Compiler, n: Node, size: u64): Node throws Limit {
   const bytes = try made(ref m, n, E_INT, TY_U64);
@@ -1408,7 +1412,7 @@ function asked(ref m: Compiler, n: Node, name: u64, list: Node): Node throws Lim
 }
 
 // n becomes #given(n).
-function give(ref m: Compiler, ref n: Node): void throws Limit {
+export function give(ref m: Compiler, ref n: Node): void throws Limit {
   const inside = blankNode();
   become(ref m, ref inside, ref n);
   const call = try made(ref m, inside, E_CALL, insideOf(m, inside.type));
@@ -1417,19 +1421,21 @@ function give(ref m: Compiler, ref n: Node): void throws Limit {
   become(ref m, ref n, ref call);
 }
 
-// #release(#given(n)): what #end frees does not have it any more.
-export function givenBy(ref m: Compiler, n: Node): Node throws Limit {
-  const call = try made(ref m, n, E_CALL, insideOf(m, n.type));
-  call.value = L_GIVEN;
-  call.first = try link(ref m, n, n, null);
-  return try asked(ref m, call, L_RELEASE, try link(ref m, n, call, null));
+// #release(n): what #end frees does not have it any more. N is what it has inside.
+function released(ref m: Compiler, n: Node): Node throws Limit {
+  return try asked(ref m, n, L_RELEASE, try link(ref m, n, n, null));
 }
 
+// n becomes what the current function returns of something with an owner: #release(#given(n)). That of a task is still of
+// the task until there is a pack with it: see #spawn.
 export function giveAway(ref m: Compiler, ref n: Node): void throws Limit {
-  const inside = blankNode();
-  become(ref m, ref inside, ref n);
-  const given = try givenBy(ref m, inside);
-  become(ref m, ref n, ref given);
+  try give(ref m, ref n);
+  if (m.func!.border !== BORDER_SPAWN && m.func!.border !== BORDER_ASYNC) {
+    const inside = blankNode();
+    become(ref m, ref inside, ref n);
+    const given = try released(ref m, inside);
+    become(ref m, ref n, ref given);
+  }
 }
 
 // The current function is a literal that can return a value with an owner: this one.
@@ -1471,6 +1477,43 @@ function takesOwn(ref m: Compiler, n: Node, value: Node): Node throws Limit {
   const takes = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN);
   takes.value = inner.kind === E_LAMBDA && calleeOf(inner)!.takes !== null ? 1 : 0;
   return takes;
+}
+
+// () => { #release(x); }, of each variable with an owner that is outside of the task and that it takes, or null. Until
+// this runs, they are of who starts the task, and go away with what it has. See #spawn.
+function letter(ref m: Compiler, n: Node, value: Node): Node throws Rejected | Limit {
+  const inner = value.kind === E_KNOWN ? value.first! : value;
+  const taken = inner.kind === E_LAMBDA ? calleeOf(inner)! : null;
+  const literal = try made(ref m, n, taken === null || taken.takes === null ? E_NULL : E_LAMBDA, 0);
+  if (literal.kind === E_NULL) {
+    return literal;
+  }
+  const f = blankFunc();
+  f.kind = FUNCTION_LITERAL;
+  f.at = n.at;
+  f.node = literal;
+  f.parent = m.func;
+  literal.target = f;
+  literal.note = NONE;
+  const body = try made(ref m, n, S_BLOCK, 0);
+  let list: Node | null = null; // known to be right, so nobody has to look at it
+  for (let entry: Capture | null = taken!.captures; entry !== null; entry = entry.next) {
+    if (entry.taken !== null) {
+      const symbol = entry.symbol!;
+      const mine = enterCapture(ref m, ref f, symbol, false);
+      mine.lent = true;
+      const inside = try made(ref m, n, E_NAME, insideOf(m, symbol.type));
+      inside.target = symbol;
+      const gone = try made(ref m, n, S_EXPRESSION, 0);
+      gone.first = try released(ref m, inside);
+      gone.next = list;
+      list = gone;
+    }
+  }
+  f.body = body;
+  try resultOf(ref m, ref literal);
+  body.first = list;
+  return literal;
 }
 
 // (x) => { const a = #owned(x); }, which frees what nobody took, or null if it has no owner.
@@ -1606,7 +1649,6 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
   entry.taken = taken;
   const inside = try made(ref m, n, E_NAME, insideOf(m, type));
   inside.target = symbol;
-  try giveOwner(ref m, ref inside, type);
   const mine = try newLocal(ref m, n.value, type);
   mine.at = symbol.at;
   mine.constant = 1;
@@ -1614,7 +1656,7 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
   declared.value = n.value;
   declared.note = NONE;
   declared.flag = 1;
-  declared.first = inside;
+  declared.first = inside; // beginTaken gives it an owner
   declared.target = mine;
   declared.next = f.takes;
   f.takes = declared;
@@ -1625,8 +1667,25 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
 export function beginTaken(ref m: Compiler, ref f: Func): void throws Limit {
   const body = f.body!;
   let last = f.takes!;
-  while (last.next !== null) {
-    last = last.next!;
+  let holds: Node | null = null;
+  // #hold(#release(x)) of all of them, and only then const x = #owned(x), which can end for lack of memory.
+  for (let one: Node | null = f.takes; one !== null; one = one.next) {
+    last = one;
+    const mine = one.first!;
+    const type: u64 = one.target!.type;
+    const again = try made(ref m, mine, E_NAME, mine.type);
+    again.target = mine.target;
+    const gone = try released(ref m, again); // until here, it was of who has the literal. In another thread, this does nothing
+    const more: u64 = holds !== null ? MORE : one.next !== null ? LAST : 0; // this one comes before those
+    const note = try made(ref m, mine, S_EXPRESSION, 0);
+    note.first = try holding(ref m, gone, (isResource(type) ? 0 : sizeOf(m, heldBy(type))) | more);
+    note.next = holds;
+    holds = note;
+    const owned = try made(ref m, mine, E_CALL, type);
+    owned.value = L_OWNED;
+    owned.extra = type;
+    owned.first = try link(ref m, mine, mine, null);
+    one.first = owned;
   }
   const begin = ofThread(m, L_BEGIN);
   const call = try made(ref m, last, E_CALL, TY_VOID);
@@ -1635,7 +1694,12 @@ export function beginTaken(ref m: Compiler, ref f: Func): void throws Limit {
   call.detail = try noteCall(ref m, begin);
   call.flag = 1;
   last.next = try link(ref m, last, call, body.first);
-  body.first = f.takes;
+  let end = holds!;
+  while (end.next !== null) {
+    end = end.next!;
+  }
+  end.next = f.takes;
+  body.first = holds;
 }
 
 function writtenHere(ref m: Compiler, options: Node): void throws Rejected {
@@ -1826,7 +1890,8 @@ export function checkThreadMethod(
   const isAsync: boolean = given.isAsync;
   const owned: u64 = ownedBy(f);
   const last = result === TY_VOID ? null : try link(ref m, n, try dropper(ref m, n, owned), null);
-  list!.next = try link(ref m, n, try takesOwn(ref m, n, f), last);
+  list!.next = last;
+  all.next = try link(ref m, n, try letter(ref m, n, f), list); // before f, which takes them from where this reads them
   const found: u64 = try call(
     ref m,
     ref n,

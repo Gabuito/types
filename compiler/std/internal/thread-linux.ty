@@ -12,14 +12,16 @@ const WAIT: u64 = 128; // FUTEX_WAIT, only in this process
 const WAKE: u64 = 129; // FUTEX_WAKE
 const MOST_CORES: usize = 1024; // bytes with one bit for each
 
+const TIME: u64 = 80; // after #here: two words of this thread, as in stop-windows.ty. A wait cannot fail for lack of memory
+
 // This thread stops while the number at the address is still this one, or until that many nanoseconds passed.
 export function waitWhile(address: u64, value: u64, time: u64): void uses memory.raw {
-  const limit = zeros(16);
-  put(ref limit, 0, time / 1_000_000_000);
-  put(ref limit, 8, time % 1_000_000_000);
-  // The system reads a number that is there while somebody can wait for it, and an array that is alive.
+  const limit = #here() + TIME;
+  // The system reads a number that is there while somebody can wait for it, and two fields of this thread.
   raw {
-    #call(CALL_FUTEX, address, WAIT, value, time === NOTHING ? 0 : addressOf(limit), 0, 0);
+    ptr<u64>(limit).write(time / 1_000_000_000);
+    ptr<u64>(limit + 8).write(time % 1_000_000_000);
+    #call(CALL_FUTEX, address, WAIT, value, time === NOTHING ? 0 : limit, 0, 0);
   }
 }
 
@@ -28,12 +30,6 @@ export function wake(address: u64, all: boolean): void uses memory.raw {
   // The system uses only the address.
   raw {
     #call(CALL_FUTEX, address, WAKE, all ? 0x7fffffff : 1, 0, 0, 0);
-  }
-}
-
-function put(ref bytes: u8[], at: usize, value: u64): void {
-  for (let i: usize = 0; i < 8; i++) {
-    bytes[at + i] = u8(value >> u64(i * 8) & 255);
   }
 }
 

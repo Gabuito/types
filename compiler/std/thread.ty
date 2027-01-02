@@ -722,9 +722,12 @@ const G_CONTEXT: u64 = 152; // three words, of the body
 const G_OWNER: u64 = 176; // #here of who opened it
 const G_CONTAINS: u64 = 184; // 1 = a defect ends only the task,
 const G_BROKEN: u64 = 192; // and not 0 = one ends the scope, and what is around it, up to what contains it
-const G_LOOP: u64 = 200; // 1 = the thread has `async` tasks since this scope, which ends that
-const GROUP: u64 = 208;
+const G_LISTED: u64 = 200; // how many G_TASKS has,
+const G_SWEEP: u64 = 208; // and with how many of them it is worth looking for those to let go
+const G_LOOP: u64 = 216; // 1 = the thread has `async` tasks since this scope, which ends that
+const GROUP: u64 = 224;
 
+// In a pack, which the scope and the Task<T> have, and a thread while it runs the task.
 const T_GROUP: u64 = 0;
 const T_WORK: u64 = 8; // a pack with the function
 const T_STATE: u64 = 16;
@@ -737,6 +740,8 @@ const T_HERE: u64 = 80; // #here of the thread that runs it, or 0
 const T_ASKED: u64 = 88; // 1 = the program cancelled it, so nobody can join it
 const T_TAKES: u64 = 96; // 1 = what has an owner is in its work
 const TASK: u64 = 104;
+const TASK_WEIGHT: u64 = 384; // with its result, if that is small
+const SWEEP: u64 = 256;
 
 const RUNNING: u64 = 1; // before that, 0
 const FINISHED: u64 = 2;
@@ -826,9 +831,11 @@ function serveTasks(record: u64): void {
       if (word(task + T_CONTEXT) === 0) {
         put(task + T_HERE, #here());
         unlock(group);
+        #count(task - PACK_VALUE, 1);
         enterContext(task + T_CONTEXT, word(task + T_CONTEXT + 16));
         runTask(task);
         leaveContext(task + T_CONTEXT);
+        #drop(task - PACK_VALUE);
       } else {
         unlock(group);
         dropWork(word(task + T_WORK), word(task + T_TAKES) !== 0);
@@ -976,10 +983,15 @@ export interface Tasks {
 //: }
 export interface Task<T extends Nullable> {
   readonly #task: u64;
-  #held: #Result | null; // the #Held<T>, once it was asked for
+  readonly #handle: #Result; // of its pack
+  readonly #held: #Kept; // also of what { ...task } makes
 }
 
 export interface #Result {}
+
+export interface #Kept {
+  value: #Result | null; // the #Held<T>, once it was asked for
+}
 
 // How many of each there are now.
 export interface TaskStats {
@@ -1005,6 +1017,7 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
     }
     try check(options);
     const group = #take(GROUP);
+    put(group + G_SWEEP, SWEEP);
     put(group + G_LIMIT, u64(options.threads ?? 0));
     put(group + G_STACK, u64(options.stackSize ?? STACK));
     const cores = options.cores ?? coresAround();
@@ -1019,14 +1032,14 @@ export function scope<R extends Nullable, E extends Error, F extends Effect, C e
       hasLoop(group);
     }
   };
-  if (takes) { // what body has of outside is of nobody until it runs
+  if (takes) { // what body has of outside goes to it when it starts
     const refused = #tryRun(opens);
+    if (refused === ENDED) { // and until then it is of who called, which ends
+      #end();
+    }
     if (refused !== 0) {
       const fields = #fields();
       neverRuns(run);
-      if (refused === ENDED) {
-        #end();
-      }
       recover(); // if there was no memory for that, the error is still what the caller sees
       const again: () => void throws C = #thrower(refused);
       #throwFields(fields);
@@ -1179,26 +1192,56 @@ function finish(group: u64): u64 {
   let why: u64 = 0;
   let task = word(group + G_TASKS);
   while (task !== 0) {
-    if (word(task + T_DROP) !== 0) {
-      if (word(task + T_STATE) === FINISHED) {
-        put(#here() + PASSED, task);
-        if (#tryRun(freeResult) === ENDED) {
-          why = recover();
-        }
+    if (word(task + T_DROP) !== 0 && word(task + T_STATE) === FINISHED) {
+      put(#here() + PASSED, task);
+      if (#tryRun(freeResult) === ENDED) {
+        why = recover();
       }
-      #drop(word(task + T_DROP));
-    }
-    if (word(task + T_RESULT) !== 0) {
-      #drop(word(task + T_RESULT));
     }
     const next = word(task + T_NEXT);
-    #give(task, TASK);
+    letTaskGo(task);
     task = next;
   }
   if (word(group + G_CORES) !== 0) {
     #drop(word(group + G_CORES));
   }
   return why;
+}
+
+// The scope does not have the task any more.
+function letTaskGo(task: u64): void {
+  if (word(task + T_DROP) !== 0) {
+    #drop(word(task + T_DROP));
+  }
+  if (word(task + T_RESULT) !== 0) {
+    #drop(word(task + T_RESULT));
+  }
+  #drop(task - PACK_VALUE);
+}
+
+// Who has the lock lets go of the tasks that ended and that only the scope has: the collector found no Task<T> of them, so
+// nobody can ask for their results. One with an owner stays for finish, which can wait for memory to free it. Tasks are only
+// started in the thread of the scope, so nobody is looking at one of these. It looks at all of them once for each time that
+// they double.
+function sweepTasks(group: u64): void {
+  let last = group + G_TASKS - T_NEXT; // where the address of the next one is, as if it was a task
+  let left: u64 = 0;
+  let task = word(group + G_TASKS);
+  while (task !== 0) {
+    const next = word(task + T_NEXT);
+    const state = word(task + T_STATE);
+    if (word(task - PACK_VALUE) === 1 && (state > FINISHED || (state === FINISHED && word(task + T_DROP) === 0))) {
+      letTaskGo(task);
+    } else {
+      put(last + T_NEXT, task);
+      last = task;
+      left++;
+    }
+    task = next;
+  }
+  put(last + T_NEXT, 0);
+  put(group + G_LISTED, left);
+  put(group + G_SWEEP, Math.max(left * 2, SWEEP));
 }
 
 // Of the task that finish says
@@ -1215,28 +1258,36 @@ interface Places {
   made: #Result | null; // the Task<T>. With T here, each T would be one more type of the program
 }
 
-// There was no memory for all of it.
+// There was no memory, or no stack, for all of it.
 function forget(task: u64, worker: u64): void {
   if (worker !== 0) {
     #give(worker, WORKER);
   }
   if (task !== 0) {
-    if (word(task + T_DROP) !== 0) {
-      #drop(word(task + T_DROP));
+    if (word(task + T_WORK) !== 0) {
+      #drop(word(task + T_WORK));
     }
-    #give(task, TASK);
+    letTaskGo(task);
   }
 }
 
-// tasks.spawn(f). Takes is true if f takes variables with an owner: then f runs also to let them go, and #begin ends it.
-// Drop is for a result with an owner.
-export function #spawn<T extends Nullable, E extends Error, F extends Effect>(tasks: Tasks, f: () => T throws E uses F, takes: boolean, drop: ((value: T) => void) | null): Task<T> throws ThreadFailed uses thread.start, F {
+function takeTask(): u64 {
+  const pack = #take(PACK_VALUE + TASK);
+  put(pack, 1);
+  put(pack + PACK_END, TASK_WEIGHT);
+  put(pack + PACK_SIZE, PACK_VALUE + TASK);
+  return pack + PACK_VALUE;
+}
+
+// tasks.spawn(f). Lets is for an f that takes variables with an owner: who called does not have them any more. Then f runs also
+// to let them go, and #begin ends it. Drop is for a result with an owner.
+export function #spawn<T extends Nullable, E extends Error, F extends Effect>(tasks: Tasks, lets: (() => void) | null, f: () => T throws E uses F, drop: ((value: T) => void) | null): Task<T> throws ThreadFailed uses thread.start, F {
+  const takes = lets !== null;
+  const gives = drop !== null;
   const run: () => #Held<T> throws E uses F = () => ({ value: try f() });
   const work: (task: u64) => void uses F = (task) => {
-    if (task === 0) {
-      if (takes) {
-        neverRuns(run);
-      }
+    if (task === 0) { // see dropWork
+      neverRuns(run);
       return;
     }
     if (takes) {
@@ -1246,6 +1297,9 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
     if (failed === 0) {
       const held: #Held<T> = #result();
       put(task + T_RESULT, #seal(held));
+      if (gives) { // until here, it was of what runs, which can end for lack of memory
+        #release(held.value);
+      }
       endTask(task, FINISHED);
     } else if (failed === ENDED) {
       #end(); // runTask goes on
@@ -1262,34 +1316,38 @@ export function #spawn<T extends Nullable, E extends Error, F extends Effect>(ta
   #publish(0); // see #closeChannel
   const places: Places = { task: 0, worker: 0, made: null };
   const prepares: () => void = () => {
-    const task = #take(TASK);
+    const task = takeTask();
     const mine: Places = #given(places);
     mine.task = task;
     mine.worker = #take(WORKER);
-    const made: Task<T> = { #task: task, #held: null };
+    #count(task - PACK_VALUE, 1);
+    const made: Task<T> = { #task: task, #handle: #share(task - PACK_VALUE, task), #held: { value: null } };
     mine.made = #given(made);
     if (drop !== null) {
       put(task + T_DROP, #seal(free));
     }
     put(task + T_TAKES, takes ? 1 : 0);
-    put(task + T_WORK, #seal(work)); // the last that asks for memory: what f takes is of the task from here on
+    put(task + T_WORK, #seal(work)); // the last that asks for memory
+    if (takes) {
+      lets!(); // what f takes is of the task from here on
+    }
   };
   if (#tryRun(prepares) === ENDED) {
-    forget(places.task, places.worker);
-    work(0);
+    forget(places.task, places.worker); // what f takes is still of who called, which ends
     #end();
   }
   try start(tasks.#group, places.task, places.worker);
   return #given(places.made!);
 }
 
-export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => void throws E uses F, takes: boolean): Task<u8> throws ThreadFailed uses thread.start, F {
+export function #spawnNothing<E extends Error, F extends Effect>(tasks: Tasks, lets: (() => void) | null, f: () => void throws E uses F): Task<u8> throws ThreadFailed uses thread.start, F {
   const all: () => u8 throws E uses F = () => { try f(); return 0; };
-  return try #spawn(tasks, all, takes, null);
+  return try #spawn(tasks, lets, all, null);
 }
 
 // tasks.spawn(async f). It runs in this thread, so what f has of outside is the same, and so is what it returns or throws.
-export function #spawnAsync<T extends Nullable, E extends Error, F extends Effect>(tasks: Tasks, f: () => Promise<T> throws E uses F, takes: boolean, drop: ((value: T) => void) | null): Task<T> uses F {
+export function #spawnAsync<T extends Nullable, E extends Error, F extends Effect>(tasks: Tasks, lets: (() => void) | null, f: () => Promise<T> throws E uses F, drop: ((value: T) => void) | null): Task<T> uses F {
+  const takes = lets !== null;
   const run: () => #Held<T> throws E uses F = () => ({ value: try f() });
   const places: Places = { task: 0, worker: 0, made: null };
   const inside: () => void uses F = () => {
@@ -1319,20 +1377,24 @@ export function #spawnAsync<T extends Nullable, E extends Error, F extends Effec
     const held: #Held<T> = #result();
     if (drop === null) {
       const made: Task<T> = #given(places.made);
-      made.#held = #given(held);
+      const mine: #Kept = #given(made.#held);
+      mine.value = #given(held);
     } else {
       put(task + T_RESULT, #seal(held)); // if nobody takes it, the scope frees it
+      #release(held.value); // see #spawn
     }
     endTask(task, FINISHED);
   };
   const starts: (fiber: u64) => void uses F = (_fiber) => {
     const task = places.task;
     arrive();
+    #count(task - PACK_VALUE, 1);
     enterContext(task + T_CONTEXT, word(task + T_CONTEXT + 16));
     if (#tryRun(inside) === ENDED) {
       endStopped(task);
     }
     leaveContext(task + T_CONTEXT);
+    #drop(task - PACK_VALUE);
     leaveFiber();
   };
   const free: (task: u64) => void = (task) => {
@@ -1342,31 +1404,42 @@ export function #spawnAsync<T extends Nullable, E extends Error, F extends Effec
   #publish(0); // see #closeChannel
   const group = tasks.#group;
   const prepares: () => void = () => {
-    const task = #take(TASK);
+    const task = takeTask();
     const mine: Places = #given(places);
     mine.task = task;
-    const made: Task<T> = { #task: task, #held: null };
+    #count(task - PACK_VALUE, 1);
+    const made: Task<T> = { #task: task, #handle: #share(task - PACK_VALUE, task), #held: { value: null } };
     mine.made = #given(made);
     if (drop !== null) {
       put(task + T_DROP, #seal(free));
     }
     hasLoop(group);
     mine.worker = openFiber(starts, word(group + G_STACK)); // the last that asks for memory
+    if (takes) {
+      lets!(); // what f takes is of the task from here on
+    }
   };
   if (#tryRun(prepares) === ENDED) {
-    forget(places.task, 0);
-    if (takes) {
-      neverRuns(run);
-    }
+    forget(places.task, 0); // what f takes is still of who called, which ends
     #end();
   }
   add(group, places.task, places.worker);
   return #given(places.made!);
 }
 
-export function #spawnAsyncNothing<E extends Error, F extends Effect>(tasks: Tasks, f: () => Promise<void> throws E uses F, takes: boolean): Task<u8> uses F {
+export function #spawnAsyncNothing<E extends Error, F extends Effect>(tasks: Tasks, lets: (() => void) | null, f: () => Promise<void> throws E uses F): Task<u8> uses F {
   const all: () => Promise<u8> throws E uses F = async () => { try await f(); return 0; };
-  return #spawnAsync(tasks, all, takes, null);
+  return #spawnAsync(tasks, lets, all, null);
+}
+
+// Who has the lock gives the task to the scope.
+function list(group: u64, task: u64): void {
+  if (word(group + G_LISTED) >= word(group + G_SWEEP)) {
+    sweepTasks(group);
+  }
+  put(task + T_NEXT, word(group + G_TASKS));
+  put(group + G_TASKS, task);
+  put(group + G_LISTED, word(group + G_LISTED) + 1);
 }
 
 // This `async` task goes to the list, and has its turn when the body waits.
@@ -1377,8 +1450,7 @@ function add(group: u64, task: u64, fiber: u64): void {
   put(task + T_HERE, hereOf(fiber));
   put(task + T_CONTEXT, word(group + G_CONTEXT)); // the body was already cancelled, and did not see it yet
   put(task + T_CONTEXT + 16, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
-  put(task + T_NEXT, word(group + G_TASKS));
-  put(group + G_TASKS, task);
+  list(group, task);
   put(group + G_RUNNING, word(group + G_RUNNING) + 1);
   unlock(group);
   startFiber(fiber);
@@ -1443,11 +1515,8 @@ function start(group: u64, task: u64, worker: u64): void throws ThreadFailed {
       unlock(group);
       #give(worker, WORKER);
       const work = word(task + T_WORK);
-      if (word(task + T_DROP) !== 0) {
-        #drop(word(task + T_DROP));
-      }
       const takes = word(task + T_TAKES) !== 0;
-      #give(task, TASK);
+      letTaskGo(task);
       dropWork(work, takes);
       throw new ThreadFailed();
     }
@@ -1464,8 +1533,7 @@ function start(group: u64, task: u64, worker: u64): void throws ThreadFailed {
   put(group + G_WAITING, word(group + G_WAITING) + 1);
   put(task + T_CONTEXT, word(group + G_CONTEXT)); // the body was already cancelled, and did not see it yet
   put(task + T_CONTEXT + 16, word(group + G_CONTAINS) | word(group + G_CONTEXT + 16));
-  put(task + T_NEXT, word(group + G_TASKS));
-  put(group + G_TASKS, task);
+  list(group, task);
   if (word(group + G_IDLE) !== 0) {
     tell(group, G_QUEUED);
   }
@@ -1513,7 +1581,7 @@ export function #joinTakenWithin<T extends Nullable>(task: Task<T>, timeout: u32
 }
 
 function known<T extends Nullable>(task: Task<T>): T {
-  const before = task.#held;
+  const before = task.#held.value;
   if (before !== null) {
     const same: #Held<T> = #given(before);
     return same.value;
@@ -1522,8 +1590,10 @@ function known<T extends Nullable>(task: Task<T>): T {
     lost();
   }
   const held: #Held<T> = #unseal(word(task.#task + T_RESULT));
-  const mine: Task<T> = #given(task); // for a parameter to be changed
-  mine.#held = #given(held);
+  const mine: #Kept = #given(task.#held); // for a parameter to be changed
+  mine.value = #given(held);
+  #drop(word(task.#task + T_RESULT)); // the body of the scope, which is where a Task<T> can be, has what it says from here on
+  put(task.#task + T_RESULT, 0);
   return held.value;
 }
 
@@ -1535,8 +1605,8 @@ function resultOf<T extends Nullable>(task: u64): #Held<T> {
   if (state === GIVEN) {
     #misuse(8);
   }
+  const held: #Held<T> = #unseal(word(task + T_RESULT)); // without memory for this, it stays for finish
   put(task + T_STATE, GIVEN);
-  const held: #Held<T> = #unseal(word(task + T_RESULT));
   return held;
 }
 

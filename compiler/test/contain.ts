@@ -129,7 +129,7 @@ for (const { file, debug } of build("scarce")) {
   // When issue 190 closes, this has to be 0 as in the others.
   const isLeft = (kind: string, err: string) => Number(/ live=(\d+) /.exec(err)?.[1]) <= (kind === "queued-own" ? 10 : 0);
   const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
-  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["given-async", "true\nend\n", 0], ["parked", `${"104 waited\n".repeat(8)}true\nend\n`, 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0],
+  if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["given-async", "true\nend\n", 0], ["parked", "4\nend\n", 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0],
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
   for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
     const ended = await start([file, kind], limited !== null).ended;

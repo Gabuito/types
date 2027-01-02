@@ -210,14 +210,16 @@ interface Link {
 }
 
 // A task asks for a little more and waits, until there is none, which a wait does not ask for. It ends, and the others go on.
-// The first round finds how much there is, for the others to wait only in the end of it.
+// The first round finds how much there is, for the others to wait only in the end of it. Until it ends, only it asks for memory.
 function parked(): void throws ThreadFailed | ChannelClosed uses io.out, thread.start, time.sleep {
-  const most = new Atomic<u32>(0);
+  let most: u32 = 0;
   let waits: u32 = 0;
-  for (let round: u32 = 0; round < 8; round++) {
+  for (let round: u32 = 0; round < 40 && waits < 4; round++) {
+    const few = most > 200 ? most - 200 : 0;
     const waited = new Atomic<u32>(0);
     const count = new Atomic<u32>(0);
-    try scope({ containDefects: true }, async (ref tasks) => {
+    const isOver = new Atomic<boolean>(false);
+    try scope(async (ref tasks) => {
       const go = new Channel<u32>(1);
       for (let i: u32 = 0; i < 4; i++) {
         tasks.spawn(async () => {
@@ -228,34 +230,42 @@ function parked(): void throws ThreadFailed | ChannelClosed uses io.out, thread.
         });
       }
       tasks.spawn(async () => {
-        const held = new Channel<own u8[]>(2_000_000);
-        await takeAll(held);
-        const _isOdd = try await fillPairs(held);
-        const few = most.read() > 200 ? most.read() - 200 : 0;
-        let all: Link = { next: null, bytes: [] };
-        while (all.next !== null || waited.read() === 4) {
-          all = { next: all, bytes: new Array<u8>(16).fill(0) };
-          count.update((n) => n + 1);
-          if (few > 0 && count.read() > few) {
-            await sleep(1);
-          }
-        }
+        try await scope({ containDefects: true }, async (ref inside) => {
+          inside.spawn(async () => { try await greedy(few, count); });
+        });
+        isOver.write(true);
       });
-      while (waited.read() < 4 || tasks.stats().finished === 0) {
+      while (!isOver.read()) {
         await sleep(1);
       }
       for (let i: u32 = 0; i < 4; i++) {
         try await go.send(25);
       }
     });
-    if (most.read() > 0 && count.read() > most.read() - 200) {
+    if (few > 0 && count.read() > few) {
       waits++;
-    } else {
-      most.write(count.read());
+    } else if (count.read() > 0) {
+      most = count.read();
     }
-    print(`${waited.read()} waited`);
+    if (waited.read() !== 104) {
+      print(`${waited.read()} waited`);
+    }
   }
-  print(waits > 1);
+  print(waits);
+}
+
+async function greedy(few: u32, count: Atomic<u32>): Promise<void> throws ChannelClosed uses time.sleep {
+  const held = new Channel<own u8[]>(2_000_000);
+  await takeAll(held);
+  const _isOdd = try await fillPairs(held);
+  let all: Link = { next: null, bytes: [] };
+  while (all.bytes.length < 17) {
+    all = { next: all, bytes: new Array<u8>(16).fill(0) };
+    count.update((n) => n + 1);
+    if (few > 0 && count.read() > few) {
+      await sleep(1);
+    }
+  }
 }
 
 // Each time, the area has no room for what it copies. Nothing of it stays

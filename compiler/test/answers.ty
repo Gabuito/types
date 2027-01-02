@@ -2,7 +2,7 @@
 import { Request, Response, serve, ServeOptions, simulate, textResponse } from "std/http";
 import { listen, NetFailed } from "std/net";
 import { scope } from "std/thread";
-import { sleep } from "std/time";
+import { elapsed, sleep } from "std/time";
 
 interface Piece {
   readonly text: string;
@@ -113,7 +113,7 @@ function alone(isAsync: boolean, limit: usize, paths: string): void uses io.out,
   print(output.split("HTTP/1.1 ").slice(1).map((one) => one.slice(0, 3)).join(" "));
 }
 
-function server(limit: usize, contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+function server(limit: usize, contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, time.read, time.sleep {
   let stored = newHeld();
   const listener = try listen({ port: 0 });
   print(`port ${listener.port()}`);
@@ -126,7 +126,27 @@ function server(limit: usize, contains: boolean): void throws NetFailed uses io.
     if (request.path.startsWith("/hold")) { // keeps so much for a while
       let held = newHeld();
       keep(ref held, 0, numbers(request)[1]);
-      await sleep(1500);
+      if (request.path.startsWith("/holdin")) { // in a scope, with two tasks that keep a little
+        await scope(async (ref tasks) => {
+          for (let i: u32 = 0; i < 2; i++) {
+            tasks.spawn(async () => {
+              let other = newHeld();
+              keep(ref other, 1, 100_000);
+              await sleep(1500);
+              return sizeOf(other);
+            });
+          }
+          await sleep(1500);
+        });
+      } else if (request.path.startsWith("/holdon")) { // always with something to do
+        const end = elapsed() + 1_500_000_000;
+        while (elapsed() < end) {
+          await sleep(0);
+          waste(1000);
+        }
+      } else {
+        await sleep(1500);
+      }
       return textResponse(200, `${sizeOf(held)}`);
     }
     return await waiting(request, ref stored);
@@ -134,7 +154,7 @@ function server(limit: usize, contains: boolean): void throws NetFailed uses io.
   print("stopped");
 }
 
-export function main(): void uses io.out, io.err, os.args, net.listen, time.sleep {
+export function main(): void uses io.out, io.err, os.args, net.listen, time.read, time.sleep {
   const a = args();
   const limit = parse<usize>(a[1]) ?? 0;
   try {

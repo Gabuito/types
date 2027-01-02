@@ -1672,6 +1672,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
     const run: () => Response uses F = () => answer(request, server);
     const one: Running = { client, talk: client.talk, context: 0, record: 0, fiber: 0, isChosen: false, place: answers.all.length, next: null, response: null, why: 0 };
+    const telling = newTelling(one.talk);
     const all: (fiber: u64) => void uses io.err, F = (_fiber) => {
       arrive();
       enterContext(one.context, contains ? CONTAINS : 0);
@@ -1687,7 +1688,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
         writeError("memory exhausted\n");
       }
       if (why !== 0) {
-        tellDefect(ref one.talk, why, one.context);
+        tellDefect(ref one.talk, why, one.context, telling);
         one.why = isAlone ? 0 : why;
       }
       if (answers.last === null) {
@@ -1828,22 +1829,32 @@ function chooses(ref answers: Answers, limit: u64, isAlone: boolean): boolean {
     return false;
   }
   chosen.isChosen = true;
-  endFiber(chosen.fiber, chosen.context);
-  return true;
+  chosen.isChosen = endFiber(chosen.fiber, chosen.context); // false if this is already for one that ends
+  return chosen.isChosen;
 }
 
 // If there is no memory for the line, the message of the defect is there without it.
-function tellDefect(ref t: Talk, why: u64, context: u64): void uses io.err {
+function tellDefect(ref t: Talk, why: u64, context: u64, telling: Telling): void uses io.err {
   t.status = why === WAS_EXHAUSTED ? 503 : 500;
-  const never: Relief = { run: () => false };
-  const tells: () => void uses io.err = () => writeError(`  in the answer to ${t.method} ${oneLine(t.path)}
-`);
-  put(context + RELIEF, word(#place(never)));
+  put(context + RELIEF, word(#place(telling.never)));
   enterContext(context, RELIEVED);
-  if (#tryRun(tells) === ENDED) {
+  if (#tryRun(telling.tells) === ENDED) {
     recover();
   }
   leaveContext(context);
+}
+
+// What tellDefect needs: an answer in its own stack has it from before, because it cannot ask for memory then.
+interface Telling {
+  readonly never: Relief;
+  readonly tells: () => void uses io.err;
+}
+
+function newTelling(t: Talk): Telling {
+  return {
+    never: { run: () => false },
+    tells: () => writeError(`  in the answer to ${t.method} ${oneLine(t.path)}\n`),
+  };
 }
 
 // ---------------------------------------------------------------- asking

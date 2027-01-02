@@ -92,6 +92,7 @@ wait_check:
         call    rcx
         mov     rsp, rbp
         pop     rbp
+        STOP_HERE                       ; meanwhile, maybe
 .r:     ret
 
 ; heap_new: makes the state of a thread that has none, with a heap. Rax = end of its stack. Returns the

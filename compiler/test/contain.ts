@@ -274,8 +274,8 @@ for (const { file, debug } of answerers) {
   }, ({ exit, out, err }) => expect(`end of together ${debug}`, [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err.slice(-500)), [file, "serve", "1000000", "true"]);
   // Without memory for all of them, the one that keeps the most ends, and the others go on.
   if (limited !== null) serving("most", true, true, debug, async (port) => {
-    for (let i = 0; i < 3; i++) {
-      const held = [4_000_000, 14_000_000, 6_000_000].map((bytes) => ask(port, `/hold/${bytes}`));
+    for (const how of ["hold", "holdin", "holdon"]) {
+      const held = [4_000_000, 14_000_000, 6_000_000].map((bytes) => ask(port, `/${how}/${bytes}`));
       await pause(400);
       expect("asks for memory", (await ask(port, "/9000000/0/0")).slice(0, 3), "200");
       expect("the one that kept the most", (await Promise.all(held)).map((text) => text.slice(0, 3)).join(" "), "200 503 200");

@@ -347,17 +347,19 @@ function chooseUrgent(loop: u64): u64 {
 // The answer that started in this fiber, with this context, ends now, while the one that runs is in the middle of asking for
 // memory, where the others cannot have a turn. All that was waiting in the answer only goes back, and nothing else of the
 // program runs. It can still be there after this, if it waits for a task in another thread. Nothing here asks for memory.
-export function endFiber(fiber: u64, context: u64): void {
+// False if one of those is who asks.
+export function endFiber(fiber: u64, context: u64): boolean {
   const mine = here();
   const loop = word(fiber + F_LOOP);
   if (word(loop + L_URGENT) !== 0) {
-    return;
+    return false;
   }
   put(loop + L_URGENT, word(hereOf(fiber) + ANSWER));
   put(loop + L_ASKER, mine);
   cancelFiber(fiber, context);
   turnTo(loop, mine, choose(loop));
   put(loop + L_URGENT, 0);
+  return true;
 }
 
 function settle(): void {

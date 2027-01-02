@@ -1,5 +1,6 @@
 // A million answers that end by a defect, in a server with four threads: none of them stops it, and the memory after them is
-// at most 10% above that after the first 10,000, and 2% above that after a tenth of them. It takes minutes, so only who measures asks for all of them.
+// at most 10% above that after the first 10,000, and 1% above that after half of them. That takes two minutes: test.sh
+// asks for 200,000, which come before the peak, so of them only the 10% counts.
 // Usage: node compiler/test/defects.ts [--count N]
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
@@ -53,14 +54,14 @@ async function until(last: number): Promise<void> {
 await until(Math.min(10_000, count / 2));
 const first = await now();
 const start = Date.now();
-await until(Math.max(10_000, count / 10));
-const tenth = await now();
+await until(Math.max(10_000, count / 2));
+const half = await now();
 await until(count);
 const last = await now();
 for (const port of ports) await ask(port, "/stop");
 const exit = await ended;
-const stays = last <= tenth * 1.02; // it does not leak: the first collections of the four threads come after 10,000 answers
+const stays = count < 1_000_000 || last <= half * 1.01; // it does not leak: the peak of each thread, which has more or less connections in the middle when it collects, comes before that
 const good = exit === 0 && out.endsWith("stopped\n") && answers["500"] === count && Object.keys(answers).length === 1 && last <= first * 1.1 && stays;
-console.log(`${good ? "ok" : "FAILED"}: exit ${exit}, answers ${JSON.stringify(answers)}, defects ${JSON.stringify(seen)}, memory ${first}, ${tenth} after a tenth and ${last} at the end (${((last / first - 1) * 100).toFixed(1)}% and ${((last / tenth - 1) * 100).toFixed(1)}%), ${Math.round((Date.now() - start) / 1000)} s`);
+console.log(`${good ? "ok" : "FAILED"}: exit ${exit}, answers ${JSON.stringify(answers)}, defects ${JSON.stringify(seen)}, memory ${first}, ${half} after half and ${last} at the end (${((last / first - 1) * 100).toFixed(1)}% and ${((last / half - 1) * 100).toFixed(1)}%), ${Math.round((Date.now() - start) / 1000)} s`);
 if (good) rmSync(folder, { recursive: true, force: true });
 process.exit(good ? 0 : 1);

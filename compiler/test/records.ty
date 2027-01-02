@@ -1,0 +1,103 @@
+// A long scope that starts tasks all the time: what it has of each one goes away before the scope ends, whatever the program
+// did with the Task. See memory.ts.
+import { memoryStats } from "std/memory";
+import { scope, Shared, Task, ThreadFailed } from "std/thread";
+
+const MOST: u32 = 90_000;
+
+function one(n: u32): u32 {
+  return n;
+}
+
+function list(n: u32): own u32[] throws OutOfMemory {
+  const all = try alloc<u32>(4);
+  all[3] = n;
+  return all;
+}
+
+function tell(n: u32): void uses io.out, memory.read {
+  if (n === MOST / 3 || n === MOST) {
+    print(`${memoryStats().processBytes}`);
+  }
+}
+
+// A result of 1 MB is not in the task any more once it was joined.
+function large(): void throws ThreadFailed uses io.out, thread.start, memory.read {
+  let sum: u64 = 0;
+  try scope({ threads: 1 }, (ref tasks) => {
+    for (let i: u32 = 1; i <= 250; i++) {
+      const t = try tasks.spawn(() => "x".repeat(1_000_000));
+      sum += u64(t.join().length + t.join().length);
+      if (i === 50 || i === 250) {
+        print(`${memoryStats().processBytes}`);
+      }
+    }
+  });
+  print(`${sum}`);
+}
+
+// Each way starts so many tasks. One thread: each new one has up to 4 MiB of its own before its first collection.
+function run(way: string): void throws ThreadFailed | OutOfMemory uses io.out, io.err, thread.start, memory.read {
+  const three: u32[] = [1, 2, 3];
+  const broken = new Shared(copy three);
+  let sum: u64 = 0;
+  try scope({ threads: 1, containDefects: true }, (ref tasks) => {
+    const kept: Task<u32>[] = [];
+    for (let i: u32 = 1; i <= MOST; i++) {
+      const n = i;
+      switch (way) {
+        case "joined":
+          sum += u64((try tasks.spawn(() => one(n))).join());
+          break;
+        case "kept": // for a hundred others
+          const last = try tasks.spawn(() => one(n));
+          if (kept.length < 100) {
+            kept.push(last);
+          } else {
+            sum += u64(kept[n % 100].join());
+            kept[n % 100] = last;
+          }
+          break;
+        case "reversed": // the last one first
+          kept.push(try tasks.spawn(() => one(n)));
+          while (kept.length > 0 && n % 50 === 0) { sum += u64(kept.pop()!.join()); }
+          break;
+        case "alone": // nobody joins it
+          try tasks.spawn(() => one(n));
+          if (n % 50 === 0) { (try tasks.spawn(() => one(n))).join(); }
+          break;
+        case "cancelled":
+          (try tasks.spawn(() => one(n))).cancel();
+          if (n % 50 === 0) { (try tasks.spawn(() => one(n))).join(); }
+          break;
+        case "broken": // a defect ends it
+          try tasks.spawn(() => broken.read()[n]);
+          if (n % 50 === 0) { (try tasks.spawn(() => one(n))).join(); }
+          break;
+        default: // a result with an owner
+          const mine = (try tasks.spawn(() => try list(n))).join();
+          sum += u64(mine[3]);
+      }
+      tell(n);
+    }
+  });
+  print(`${sum}`);
+}
+
+export function main(): 0 | 1 uses io.out, io.err, os.args, thread.start, memory.read {
+  try {
+    if (args()[0] === "large") {
+      try large();
+    } else {
+      try run(args()[0]);
+    }
+    return 0;
+  } catch (error) {
+    switch (error.kind) {
+      case "ThreadFailed":
+      case "OutOfMemory":
+        print(error.kind);
+        return 1;
+    }
+  }
+}

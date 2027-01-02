@@ -6,7 +6,7 @@ import {
   checkBorder,
   checkTaken,
   giveAway,
-  givenBy,
+  give,
   insideOf,
   refuseReturned,
   returnsOwned,
@@ -1226,7 +1226,7 @@ function closureType(ref m: Compiler, ref f: Func): u64 throws Limit {
         const box = (try boxOf(ref m, ref symbol))!;
         field.type = box.type;
       } else {
-        field.type = entry.taken !== null ? insideOf(m, symbol.type) : symbol.type;
+        field.type = entry.taken !== null || entry.lent ? insideOf(m, symbol.type) : symbol.type;
       }
       entry.field = field;
       last!.next = field;
@@ -1556,9 +1556,11 @@ function settleLambda(ref m: Compiler, ref n: Node): void throws Limit {
     const held: u64 = field!.type;
     let value = try made(ref m, n, E_NAME, held);
     value.target = symbol;
-    if (entry.taken !== null) {
+    if (entry.lent) { // as it is: the literal that takes it is made after this one
+      value.type = held;
+    } else if (entry.taken !== null) { // #end still frees it, until the literal runs: see takeOne in thread.ty
       value.type = symbol!.type;
-      value = try givenBy(ref m, value);
+      try give(ref m, ref value);
     } else {
       try settleName(ref m, ref value, true);
     }

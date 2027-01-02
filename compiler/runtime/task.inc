@@ -522,29 +522,59 @@ input_end:
 
 ; ---------------------------------------------------------------- what has an owner
 
-; #own(value, bytes): any. Who called has it from here on: bytes of an element of an array, or 0 for a resource
+; #hold(value, bytes): any. Who called has it from here on: bytes of an element of an array, or 0 for a resource. Bit 63 of
+; bytes says that more of them come right after, and bit 62 that this is the last one of many. Without memory, one with more after
+; it is only freed, and the last one ends. What tells it is #result, which is 0 or 1 when these come: see neverRuns in std/thread.ty.
 own_note:
         mov     r8, rax
         mov     rax, [rsp+8]
         THREAD  r10
         cmp     qword [r10+TH_MARK], 0
         je      .r
+        push    r8
+        shl     r8, 2
+        shr     r8, 2
         call    own_add
+        pop     rcx                     ; the carry stays
         jc      .no
+        bt      rcx, 62
+        jnc     .r
+        THREAD  r10
+        cmp     qword [r10+TH_RESULT], -1
+        je      .ends
 .r:     ret
-.no:    mov     rcx, r8                 ; nobody else knows of it
-        test    rcx, rcx
+.no:    push    rcx                     ; nobody else knows of it
+        shl     rcx, 2
+        shr     rcx, 2
         jz      .close
         call    free.now
-        jmp     exhausted
+        jmp     .freed
 .close: call    close_resource
-        jmp     exhausted
+.freed: pop     rcx
+        test    rcx, rcx
+        jns     .ends
+        THREAD  r10
+        mov     qword [r10+TH_RESULT], -1
+        ret
+.ends:  jmp     exhausted
 
 ; own_add: rax = what #end has to free, r8 = bytes of an element, or 0 for a resource. Preserves rax. The carry is set if
 ; there is no memory for that.
 own_add:
         THREAD  r10
+        mov     r11, [r10+TH_MARK]
+        mov     r11, [r11+MK_OWNED]
         mov     rcx, [r10+TH_OWNED]
+.top:   cmp     rcx, r11                ; own_forget left holes here if who forgot them was in a later #tryRun
+        jbe     .room
+        mov     rdx, rcx
+        shl     rdx, 4
+        add     rdx, [r10+TH_OWNS]
+        cmp     qword [rdx-16], 0
+        jne     .room
+        dec     rcx
+        jmp     .top
+.room:  mov     [r10+TH_OWNED], rcx
         cmp     rcx, [r10+TH_ROOM]
         jae     .grow
 .put:   shl     rcx, 4

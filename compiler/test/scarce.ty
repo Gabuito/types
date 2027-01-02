@@ -1,6 +1,7 @@
 // Missing memory in the steps around what a program writes: what a task returns or throws, what a region or a Mutex copies,
 // and what a repair that fails gives back. The first argument says which. Contain.ts runs it with a limit of 64 MiB.
-import { Atomic, Channel, Mutex, region, scope, ThreadFailed } from "std/thread";
+import { Atomic, Channel, ChannelClosed, Mutex, region, scope, ThreadFailed } from "std/thread";
+import { memoryStats } from "std/memory";
 import { sleep } from "std/time";
 import { Response, simulate, textResponse } from "std/http";
 
@@ -50,6 +51,138 @@ function queued(takes: boolean): void throws ThreadFailed | OutOfMemory uses io.
     goes.write(true);
     print(other.join());
   });
+}
+
+// The list of what has an owner has no room, and there is no memory for a longer one, when the body of a scope takes two values: only
+// the first one finds that, and the second one is not lost. The list has 8176 places before it grows to 262 KB.
+const PLACES: u32 = 8176;
+
+function refused(): void throws OutOfMemory {
+  const first = try alloc<u32>(3);
+  const second = try alloc<u32>(3);
+  try {
+    try scope({ cores: [100_000] }, (ref _tasks) => { first[0] = second[1]; });
+  } catch (error) {
+    switch (error.kind) {
+      case "InvalidCores": break;
+    }
+  }
+}
+
+// Has so many more, and tries with each one.
+function deep(held: u32): void throws OutOfMemory {
+  if (held < PLACES + 10) {
+    const mine = try alloc<u8>(1);
+    try refused();
+    try deep(held + 1);
+    mine[0] = 1;
+  }
+}
+
+// Takes all the memory but what spare has.
+function fill(held: u32, size: usize, spare: Channel<own u8[]>): void throws OutOfMemory | ChannelClosed {
+  let last = false;
+  try {
+    const _filler = try alloc<u8>(size);
+    last = true;
+    try fill(held + 1, size, spare);
+  } catch (error) {
+    switch (error.kind) {
+      case "ChannelClosed": throw error;
+      case "OutOfMemory": // of this filler, or of what came after it
+        if (last) { throw error; }
+    }
+  }
+  if (!last && size > 10_000) {
+    try fill(held, size / 2, spare);
+  } else if (!last) {
+    free(try spare.receive());
+    try deep(held);
+  }
+}
+
+function start(held: u32): void throws OutOfMemory | ChannelClosed {
+  if (held > PLACES - 200) {
+    const spare = new Channel<own u8[]>(1);
+    try spare.send(try alloc<u8>(80_000));
+    try fill(held, 4_000_000, spare);
+    return;
+  }
+  const mine = try alloc<u8>(1);
+  try start(held + 1);
+  mine[0] = 1;
+}
+
+function notes(): void uses io.out, io.err, memory.read {
+  const before = memoryStats().ownBytes;
+  const text = simulate("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", { containDefects: true }, (_request): Response => {
+    try {
+      try refused(); // what it needs of the heap is there from here on
+      try start(0);
+      return textResponse(200, "longer");
+    } catch (error) {
+      switch (error.kind) {
+        case "ChannelClosed": return textResponse(200, "closed");
+        case "OutOfMemory": return textResponse(200, "full");
+      }
+    }
+  });
+  print(`${text.split("\n")[0].trim()} ${text.endsWith("full")} ${memoryStats().ownBytes - before}`);
+}
+
+// Each value and its pack take two blocks of the same size. True if one of them was left at the end, and false if none was, as it
+// depends on the system.
+function fillPairs(held: Channel<own u8[]>): boolean throws ChannelClosed {
+  while (true) {
+    let isOdd = false;
+    try {
+      const one = try alloc<u8>(100);
+      isOdd = true;
+      free(try alloc<u8>(100)); // for the pack of send
+      try held.send(one);
+    } catch (e) {
+      switch (e.kind) {
+        case "ChannelClosed": throw e;
+        case "OutOfMemory": return isOdd;
+      }
+    }
+  }
+}
+
+// What a task returns has an owner, and there is no room even for the small pack with its address: the last block of that size
+// is the value itself.
+function gives(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io.out, thread.start {
+  const held = new Channel<own u8[]>(2_000_000);
+  try scope({ containDefects: true }, (ref tasks) => {
+    try tasks.spawn(() => {
+      const large = try alloc<u8>(5000);
+      const few = new Channel<own u8[]>(1);
+      try few.send(try alloc<u8>(100));
+      takeAll(held);
+      if (try fillPairs(held)) { // one block is left
+        print("one left");
+        return try alloc<u8>(100);
+      }
+      print("none left");
+      free(try few.receive()); // two blocks, and the pack of this one takes one of them
+      try held.send(large);
+      return try alloc<u8>(100);
+    });
+  });
+  held.close();
+  let count: u64 = 0;
+  try {
+    while (true) {
+      free(try held.receive());
+      count++;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "ChannelClosed":
+        break;
+    }
+  }
+  print(count > 10);
 }
 
 // Each time, the area has no room for what it copies. Nothing of it stays
@@ -152,13 +285,15 @@ function simulated(contains: boolean): void uses io.out, io.err {
   print((contains ? simulate(input, { containDefects: true }, () => answer()) : simulate(input, {}, () => answer())).slice(0, 12));
 }
 
-export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep {
+export function main(): void uses io.out, io.err, os.args, thread.start, time.sleep, memory.read {
   try {
     switch (args()[0]) {
       case "result": try results(false); break;
       case "error": try results(true); break;
       case "queued": try queued(false); break;
       case "queued-own": try queued(true); break;
+      case "given": try gives(); break;
+      case "noted": notes(); break;
       case "region": try areas(0); break;
       case "mutex": try areas(1); break;
       case "thrown": try reserve(true); break;
@@ -172,6 +307,7 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
       case "ThreadFailed": print("no thread"); break;
       case "Large": print("large"); break;
       case "OutOfMemory": print("no memory"); break;
+      case "ChannelClosed": print("closed"); break;
     }
   }
 }

@@ -245,6 +245,11 @@ export function mendAsync(ref m: Compiler, f: Func, at: u64): void {
   if (f.library || f.rests || f.isRaw || f.parent !== null || fileOf(f.at) !== fileOf(at)) {
     return;
   }
+  for (let entry = m.borders; entry !== null; entry = entry.next) {
+    if (entry.func === f) { // what it was given to does not take an async one
+      return;
+    }
+  }
   let word: u64 = f.first;
   while (m.tokens[word].kind !== KW_FUNCTION) {
     word++;

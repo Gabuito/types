@@ -176,7 +176,7 @@ print(byLength.size); // -> 1
 ```
 
 - `[]` needs a type: `const a: u32[] = [];`. `new Array<T>(n)` exists only with `.fill(x)`. `a[a.length] = x` is a defect; use `push`.
-- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. A method that takes a function also visits what the function pushes to the array. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
+- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. A method that takes a function also visits what the function pushes to the array. No `concat`, `flat` or `unshift`: use `[...a, ...b]`.
 - `[a[i], a[j]] = [a[j], a[i]];` exchanges two places of the same type. Neither can depend on the other or call a function: `const at = next[i];` comes before it.
 - In `sort`, never subtract unsigned numbers: use `compare(a, b)`, which gives -1, 0 or 1.
 - `Map`: `size get has set delete clear keys values`; `Set`: `size has add delete clear values`. The order is that of insertion. `keys()` and `values()` give arrays. A key is a number, a `boolean` or a `string`; for a pair, make a text or a number of it.
@@ -225,8 +225,8 @@ export function main(): void uses io.out {
 
 - `null` is the only absence: there is no `undefined`. `T | null` allows only `===`, `!==`, `??`, `?.` and `!`, until a test shows that it is not null. `x!` is checked, and is a defect if `x` is null. `if (x)` needs a `boolean`.
 - The only unions are `T | null`, unions of texts, and unions of objects that differ in one `readonly` field with a text, as above.
-- `=` shares an object or array, `{ ...b, x: 3 }` makes a new object whose fields are still shared, and `copy b` duplicates everything it reaches: `const d = copy b;`. It keeps links and cycles inside the copy, and refuses functions, `own` and what `=` already copies.
-- `readonly Item`, of an interface or union, protects everything that it reaches, and not only the first level. An `Item` can be given to it, never the opposite; `copy` makes one that can change: `const mine: Item = copy item;`. An array of them is `readonly (readonly Item)[]`.
+- `=` shares an object or array, `{ ...b, x: 3 }` makes a new object whose fields are still shared, and `copy b` duplicates everything it reaches: `const d = copy b;`. It keeps links and cycles, and refuses functions, `own` and what `=` already copies.
+- `readonly Item`, of an interface or union, protects everything that it reaches. An `Item` can be given to it, never the opposite; `copy` makes one that can change: `const mine: Item = copy item;`. An array of them is `readonly (readonly Item)[]`.
 - An interface is only its name: two with the same fields are different types. An object literal needs a type from its place, and all the fields. There are no methods, classes (other than errors), tuples or `extends` of interfaces: write functions.
 - `const { name, watts } = lamp;` works for objects, not for arrays.
 - A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean`, other structs or arrays of fixed size, as `[f32; 3]`. Use it for many small values in an array:
@@ -305,8 +305,8 @@ export function main(): void uses io.out {
 }
 ```
 
-- Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. There are no default or optional parameters, nor a `function` in another: use an arrow function. An arrow function cannot call itself.
-- A number, `boolean`, `struct` or `[T; N]` can be `ref`, and then assigning changes the variable of the caller. What is passed is a `let` variable, or a part of one or of an `own` array, and never of a `T[]`, which can move: write `a[0] = next(a[0]);`. A function that only gives an answer returns it. A `string` cannot be `ref`: return the new one.
+- Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. No default or optional parameters, nor a `function` in another: use an arrow function. An arrow function cannot call itself.
+- A number, `boolean`, `struct` or `[T; N]` can be `ref`, and then assigning changes the variable of the caller. What is passed is a `let` variable, or a part of one or of an `own` array, and never of a `T[]`, which can move: write `a[0] = next(a[0]);`. A `string` cannot be `ref`: return the new one.
 
 ```ts
 function count(ref total: u32, ref worst: u32, sizes: readonly u32[]): void {
@@ -459,9 +459,9 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
 }
 ```
 
-  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join` or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait. With `{ containDefects: true }`, a defect ends only its task; a `Mutex` it held needs `repair`.
+  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join` or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`. With `{ containDefects: true }`, a defect ends only its task; a `Mutex` it held needs `repair`.
 
-  In `async function f(): Promise<T>`, each call that waits has `await`, and no other. A common function calls `f()` without it. No `then` nor `async` tasks yet.
+  In `async function f(): Promise<T>`, each call that waits has `await`, and no other: `try await f()`. It cannot call a common function that waits; a common one calls `f()` without `await`. No `then`. For now `async` runs nothing at the same time: use `scope`.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.

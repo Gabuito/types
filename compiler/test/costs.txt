@@ -377,3 +377,24 @@ export function main(): void uses io.out {
 --- 
 2:10 may hold the thread
 5:10 may hold the thread
+=== a function of a written type, where the type has Promise
+import { sleep } from "std/time";
+function rest(): void { sleep(1); }
+async function other(): Promise<void> { await sleep(1); }
+function one(): () => Promise<void> uses time.sleep {
+  const f: () => void uses time.sleep = rest;
+  return f;
+}
+function two(isFirst: boolean): () => Promise<void> uses time.sleep {
+  const f: () => void uses time.sleep = rest;
+  return isFirst ? f : other;
+}
+export function main(): void uses time.sleep {
+  one()();
+  two(true)();
+}
+--- 
+2:25 allocates in sleep
+3:47 allocates in sleep
+6:10 may hold the thread
+10:20 may hold the thread

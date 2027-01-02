@@ -2285,3 +2285,52 @@ for (const await of list) { print(await + 1); }
 7 2 3
 2
 3
+=== T0514 a choice of two that wait, where the type has Promise
+import { sleep } from "std/time";
+function one(): void { sleep(1); }
+function two(): void {}
+function chosen(isFirst: boolean): () => Promise<void> uses time.sleep { return isFirst ? §one : two; }
+***
+chosen(true)();
+=== T0514 a choice in a choice, kept before
+import { sleep } from "std/time";
+async function one(): Promise<void> { await sleep(1); }
+function two(): void { sleep(2); }
+function chosen(n: u32): () => Promise<void> uses time.sleep { const f = n === 0 ? one : n === 1 ? () => {} : §two; const g = n === 2 ? f : one; return g; }
+***
+chosen(1)();
+=== T0514 a literal kept before, where the type has Promise
+import { sleep } from "std/time";
+function kept(): () => Promise<void> uses time.sleep { const f = () => { sleep(1); }; return §f; }
+***
+kept()();
+=== T0514 a function that waits in map
+import { sleep } from "std/time";
+function rest(n: u32): u32 { sleep(n); return n; }
+function all(list: u32[]): u32 { return list.map(rest).length === 0 ? 0 : 1; }
+async function f(): Promise<u32> { return await §all([1]); }
+***
+print(f());
+=== T0514 a function that waits in region, and in sort
+import { sleep } from "std/time";
+function one(): string { const r = region(() => { sleep(1); return ["a"]; }); return r.read()[0]; }
+function two(list: u32[]): u32 { [...list].sort((a, b) => { sleep(1); return compare(a, b); }); return list[0]; }
+function both(): void { print(one()); print(two([1])); }
+async function f(): Promise<void> { §both(); }
+***
+f();
+=== ok what spawn and a written type hold does not count
+import { sleep } from "std/time";
+function rest(): void { sleep(1); }
+function kept(): () => Promise<void> uses time.sleep { const f: () => void uses time.sleep = rest; return f; }
+async function f(): Promise<u32> throws ThreadFailed uses thread.start, time.sleep {
+  try await scope((ref tasks) => { try tasks.spawn(rest); });
+  await kept()();
+  const list: u32[] = [1, 2];
+  return (copy await same(list))[1];
+}
+async function same(list: u32[]): Promise<u32[]> { return list; }
+***
+print(try f());
+---
+2

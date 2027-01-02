@@ -1,3 +1,5 @@
+import { plain } from "./modules.ty";
+import { L_SPAWN, L_SPAWN_NOTHING } from "./defs.ty";
 import { noteHolds } from "./costs.ty";
 import { mendAsync, takeAway } from "./async.ty";
 import {
@@ -12,7 +14,7 @@ import {
 import { Rejected, describe, reject, tokenAt } from "./memory.ty";
 import { keepRejection } from "./recover.ty";
 import { mend, mendAwait, piece } from "./repair.ty";
-import { Call, Compiler, Func, Node } from "./shapes.ty";
+import { Call, Compiler, Func, Node, Promised } from "./shapes.ty";
 import { BORDER_LOCK } from "./thread.ty";
 
 // ================================================================ what can wait
@@ -28,6 +30,7 @@ export function checkWaits(ref m: Compiler): void {
     return;
   }
   findWaits(ref m);
+  partPromised(ref m);
   for (let f = m.functions; f !== null && m.hasAsync; f = f.next) {
     if (f.isAsync && !f.library && f.kind !== FUNCTION_JOINED && !isOfInstance(f)) {
       checkAsync(ref m, f);
@@ -73,7 +76,12 @@ function findWaits(ref m: Compiler): void {
       }
       for (let call = f.calls; call !== null; call = call.next) {
         const callee = origin(call.func!);
-        if (f.waits === 0 && !call.holds && !call.direct && canWait(callee)) {
+        if (
+          f.waits === 0
+          && !call.holds
+          && !call.direct
+          && (canWait(callee) || waitingGiven(m, call) !== null)
+        ) {
           order++;
           f.waits = order;
           changed = true;
@@ -92,6 +100,22 @@ function findWaits(ref m: Compiler): void {
 // no calls there, so it says #waits() even if it only calls another that does.
 function origin(f: Func): Func {
   return f.isAbstract && f.template !== null ? f.template! : f;
+}
+
+// The function given to this call of std that can wait, which std calls before it returns: in list.map(f), f. Only spawn
+// calls it in another thread. What a function of the program does with one that it receives is not known.
+function waitingGiven(m: Compiler, call: Call): Func | null {
+  const callee = origin(call.func!);
+  const name: u64 = plain(m, callee.name);
+  if (!callee.library || name === L_SPAWN || name === L_SPAWN_NOTHING) {
+    return null;
+  }
+  for (let given = call.given; given !== null; given = given.next) {
+    if (canWait(given.func!)) {
+      return given.func;
+    }
+  }
+  return null;
 }
 
 // The functions of the runtime are not in the list of functions, so only what they do by themselves is known.
@@ -116,7 +140,7 @@ function checkHeld(ref m: Compiler, f: Func, at: u64): void throws Rejected {
     return;
   }
   const name: u64 = first.shown === 0 ? callee.name : first.shown;
-  m.path = pathFrom(callee, first.holds);
+  m.path = pathFrom(m, callee, first.holds);
   try reject(
     ref m,
     514,
@@ -131,12 +155,13 @@ function checkHeld(ref m: Compiler, f: Func, at: u64): void throws Rejected {
 }
 
 // The names from this function to what waits. What std does inside is left out.
-function pathFrom(start: Func, held: boolean): u64[] {
+function pathFrom(m: Compiler, start: Func, held: boolean): u64[] {
   const names: u64[] = [];
   let f: Func = start;
   let making: boolean = f.waits === 0 && !held;
   while (!f.library && !f.rests && !f.isAsync) {
     let next: Call | null = null;
+    let given: Func | null = null; // it waits in this one, which the call of std makes
     for (let call = f.calls; call !== null; call = call.next) {
       const callee = origin(call.func!);
       const waits: boolean =
@@ -147,14 +172,21 @@ function pathFrom(start: Func, held: boolean): u64[] {
           : !call.holds && waits
       ) {
         next = call;
+        given = null;
+      } else if (!making && !call.holds && !call.direct) {
+        const one = waitingGiven(m, call);
+        if (one !== null && one.waits < f.waits) {
+          next = call;
+          given = one;
+        }
       }
     }
     if (next === null) {
       break;
     }
     making = making && !next.holds;
-    f = origin(next.func!);
-    if (f.parent === null) {
+    f = given ?? origin(next.func!);
+    if (f.parent === null && f.kind !== FUNCTION_JOINED) {
       names.push(next.shown === 0 ? f.name : next.shown);
     }
   }
@@ -200,7 +232,7 @@ function checkAsync(ref m: Compiler, f: Func): void {
     } else if (call.direct) {
       continue; // what it throws is of the scope
     } else if (waits && !callee.isAsync && !callee.library && !callee.rests) {
-      m.path = pathFrom(callee, false);
+      m.path = pathFrom(m, callee, false);
       mendAsync(ref m, callee, call.place);
       tell(
         ref m,
@@ -288,7 +320,7 @@ function refuseValue(ref m: Compiler, f: Func, at: u64, name: u64, promised: boo
   const isWritten: boolean = f.parent !== null && f.at === at;
   m.repair = REPAIR_NONE;
   if (!isWritten) {
-    m.path = pathFrom(f, false);
+    m.path = pathFrom(m, f, false);
     mendAsync(ref m, f, at);
   } else if (promised && f.node !== null && f.node!.note === NONE) {
     m.repairAt = at;
@@ -304,7 +336,9 @@ function refuseValue(ref m: Compiler, f: Func, at: u64, name: u64, promised: boo
         ? "this function can wait, and a type with `Promise` says that its calls let other tasks go on: write `async` before it"
         : "this function can wait, and who calls it would stop every task of the thread: in an `async` function, write a loop with `await`, or give an `async` one where the type has `Promise`"
       : promised
-        ? "%1n can wait, and a type with `Promise` says that its calls let other tasks go on: make it `async`"
+        ? f.parent !== null
+          ? "a function of this value can wait, and a type with `Promise` says that its calls let other tasks go on: write `async` before it"
+          : "%1n can wait, and a type with `Promise` says that its calls let other tasks go on: make it `async`"
       : "%1n can wait, and who calls the value would stop every task of the thread: in an `async` function, only an `async` one that waits can be a value",
     name,
   );
@@ -313,6 +347,41 @@ function refuseValue(ref m: Compiler, f: Func, at: u64, name: u64, promised: boo
 function tell(ref m: Compiler, code: u64, at: u64, text: string, name: u64): void {
   describe(ref m, code, at, text, name, 0, 0);
   keepRejection(ref m);
+}
+
+// A choice between functions, where the type expected has Promise, is each of them: async, as each needs to be. What is
+// of a written type may wait, and nothing says it.
+function partPromised(ref m: Compiler): void {
+  const parted: Promised[] = [];
+  const held: u64[] = [];
+  const entries: Promised[] = [...m.promised].reverse();
+  const joined: Promised[] = [];
+  while (entries.length > 0) {
+    const entry = entries.pop()!;
+    const { func: f, by, at } = entry;
+    if (f.kind === FUNCTION_JOINED) {
+      if (!joined.some((other) => other.func === f && other.by === by)) {
+        joined.push(entry);
+        for (let part = f.calls; part !== null; part = part.next) {
+          if (!part.maps) {
+            entries.push({
+              func: part.func!,
+              by,
+              at: part.place !== 0 ? part.place : part.at > 1 ? part.at : at,
+            });
+          }
+        }
+      }
+    } else if (f.kind === FUNCTION_TYPE) {
+      if (!f.isAsync && by !== null && !held.includes(at)) {
+        held.push(at);
+        noteHolds(ref m, by, at);
+      }
+    } else if (!parted.some((other) => other.func === f && other.by === by)) {
+      parted.push(entry);
+    }
+  }
+  m.promised = parted;
 }
 
 // A common function that can wait, where the type expected has Promise.

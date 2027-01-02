@@ -927,7 +927,7 @@ export function demand(ref m: Compiler, found: u64, wanted: u64, at: u64): void 
 function demandLess(ref m: Compiler, from: u64, to: u64, at: u64): void throws Limit {
   const f = functionOf(m, from);
   const g = functionOf(m, to)!;
-  if (g.isAsync && !f!.isAsync && !isSettled(m, f!)) { // see waits.ty
+  if (g.isAsync && (!f!.isAsync || f!.kind === FUNCTION_JOINED)) { // see waits.ty
     m.promised.push({ func: f!, by: m.func, at });
   }
   if (g.kind === FUNCTION_JOINED) { // it does what this one does
@@ -1076,15 +1076,24 @@ export function isSettled(m: Compiler, f: Func): boolean {
 }
 
 // A function that may do what either of these does.
-export function joinedType(ref m: Compiler, a: u64, b: u64, at: u64): u64 throws Limit {
+export function joinedType(
+  ref m: Compiler,
+  a: u64,
+  b: u64,
+  first: u64, // where each one is
+  second: u64,
+  at: u64,
+): u64 throws Limit {
   const f = functionOf(m, a)!;
   const g = functionOf(m, b);
   const joined = try joinedFunction(ref m, f);
   joined.isAsync = f.isAsync || g!.isAsync;
-  const first = try noteUse(ref m, ref joined, f);
-  const second = try noteUse(ref m, ref joined, g);
-  first.at = 1; // before any other
-  second.at = at;
+  const one = try noteUse(ref m, ref joined, f);
+  const other = try noteUse(ref m, ref joined, g);
+  one.at = 1; // before any other
+  one.place = first;
+  other.at = at;
+  other.place = second;
   return try typeOfValue(ref m, ref joined);
 }
 

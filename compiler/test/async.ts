@@ -14,7 +14,7 @@ const { values: options } = parseArgs({ options: { seed: { type: "string", defau
 const folder = workFolder("async");
 const FUNCTIONS = 24;
 
-type Rule = "await" | "no await" | "common" | "value" | "promise" | "reach";
+type Rule = "await" | "no await" | "common" | "value" | "promise" | "reach" | "given";
 type Made = { text: string; plain: string; wrong: Map<number, string> };
 interface One { isAsync: boolean; waits: boolean; calls: number[]; lines: Line[] }
 // kind: how the function is used, and bad: if the await is where it should not be, or is missing.
@@ -32,7 +32,7 @@ function program(seed: number, broken: Rule | null): Made {
   const all: One[] = [];
   for (let i = 0; i < FUNCTIONS; i++) {
     const lines: Line[] = [];
-    for (let k = below(4); k > 0; k--) lines.push({ kind: below(7), to: below(FUNCTIONS + 2), bad: !isRight && below(5) === 0, late: below(2) === 0, short: below(2) === 0 });
+    for (let k = below(4); k > 0; k--) lines.push({ kind: below(10), to: below(FUNCTIONS + 2), bad: !isRight && below(5) === 0, late: below(2) === 0, short: below(2) === 0 });
     all.push({ isAsync: below(2) === 0, waits: false, calls: [], lines });
   }
   // The last two are of std: lock, which waits, and abs, which does not.
@@ -46,7 +46,7 @@ function program(seed: number, broken: Rule | null): Made {
       changed = false;
       for (const one of all) {
         // later is async, so who calls it waits
-        if (!one.waits && one.lines.some((line) => (isCalled(line.kind) && waits(line.to)) || line.kind >= 5)) { one.waits = true; changed = true; }
+        if (!one.waits && one.lines.some((line) => (isCalled(line.kind) && waits(line.to)) || (line.kind === 7 && waits(line.to) && broken !== "given") || line.kind === 5 || line.kind === 6 || line.kind >= 8)) { one.waits = true; changed = true; }
       }
     }
   };
@@ -76,11 +76,14 @@ function program(seed: number, broken: Rule | null): Made {
       if (waits(to)) return bad && broken !== "await" ? "T0512" : "";
       return bad && broken !== "no await" ? "T0513" : "";
     }
+    if (kind === 7) return one.isAsync && waits(to) && broken !== "value" ? "T0514" : ""; // [n].map((x) => f(x)), which calls it at once
     if (kind === 3) return one.isAsync && waits(to) && broken !== "value" ? "T0514" : ""; // apply((x) => f(x))
     if (kind === 4) return isAsync(to) ? "T0302" : one.isAsync && waits(to) && broken !== "value" ? "T0514" : ""; // apply(f)
     const told: string[] = [];
     if (one.isAsync ? bad && broken !== "await" : bad && broken !== "no await") told.push(one.isAsync ? "T0512" : "T0513"); // of later
-    if (kind === 5 && waits(to) && broken !== "promise") told.push("T0514"); // later((x) => f(x))
+    if ((kind === 5 || kind === 8) && waits(to) && broken !== "promise") told.push("T0514"); // later((x) => f(x)), also in a choice
+    // Of a written type without Promise, nothing says that it waits: only where it is made, as in 3.
+    if (kind === 9 && one.isAsync && waits(to) && broken !== "value") told.push("T0514");
     if (kind === 6 && common && broken !== "common") told.push("T0514"); // later(async (x) => await f(x))
     return told.sort().join();
   }
@@ -94,6 +97,7 @@ function program(seed: number, broken: Rule | null): Made {
       "function apply(f: (x: u32) => u32): u32 { return f(5) % 1000; }",
       `${word("async ")}function later(f: (x: u32) => ${back}): ${back} { return (${word("await ")}f(6)) % 1000; }`,
     ];
+    text.push(`${word("async ")}function one(x: u32): ${back} { return x; }`);
     const call = (to: number, x: string) => (to === FUNCTIONS ? `m.lock((ref v) => { v[0] += 1; return v[0] + ${x}; })` : isOfStd(to) ? `Math.min(u32(${x}), 900)` : `f${to}(m, ${x})`);
     for (const [i, one] of all.entries()) {
       text.push(`${one.isAsync ? word("async ") : ""}function f${i}(m: Mutex<u32[]>, start: u32): ${one.isAsync ? back : "u32"} {`, "  let n = start % 1000;");
@@ -111,11 +115,14 @@ function program(seed: number, broken: Rule | null): Made {
           : kind === 2 ? `[1, n].length === 2 ? ${awaits}${call(to, "2")} : 0`
           : kind === 3 ? `apply((x) => ${body("x", "")})`
           : kind === 4 ? (name === null ? `apply((x) => ${body("x", "")})` : `applyTo(m, ${name})`)
+          : kind === 7 ? `[n].map((x) => ${body("x", "")})[0]`
+          : kind === 8 ? (late ? `${awaits}later(n > 400 ? one : n > 300 ? (x) => ${body("x", "")} : one)` : `${awaits}later(g)`)
+          : kind === 9 ? `${awaits}later(${late ? "g" : "n > 500 ? g : one"})`
           : kind === 5 ? `${awaits}later((x) => ${body("x", "")})`
           : `${awaits}later(${word("async ")}(x) => ${body("x", inner)})`;
         const told = kind === 4 && name === null ? wrongIn(one, { ...line, kind: 3 }) : wrongIn(one, line);
         // Nobody calls forwards, so that it ends, but the compiler does not know.
-        text.push(`  ${!isOfStd(to) && to >= i ? "if (n > 5000000) " : late ? "if (n > 3) " : ""}{ n = (n + (${expression})) % 1000; }`);
+        text.push(`  ${!isOfStd(to) && to >= i ? "if (n > 5000000) " : late ? "if (n > 3) " : ""}{ ${kind === 8 && !late ? `const g = n > 400 ? n > 600 ? (x: u32) => ${body("x", "")} : (x: u32) => x : one; ` : ""}${kind === 9 ? `const g: (x: u32) => u32 = (x) => ${body("x", "")}; ` : ""}n = (n + (${expression})) % 1000; }`);
         if (!isPlain && told !== "") wrong.set(text.length, told);
       }
       text.push("  return n;", "}");
@@ -187,7 +194,7 @@ async function one(seed: number, broken: Rule | null): Promise<boolean> {
 const first = Math.round(Number(options.seed) * 1_000_000);
 const seeds = Array.from({ length: Number(options.count) }, (_, i) => first + i);
 await Promise.all([0, 1, 2, 3].map(async () => { for (let seed = seeds.shift(); seed !== undefined && failures < 5; seed = seeds.shift()) await one(seed, null); }));
-for (const rule of ["await", "no await", "common", "value", "promise", "reach"] as const) {
+for (const rule of ["await", "no await", "common", "value", "promise", "reach", "given"] as const) {
   let noticed = false;
   for (let i = 1; i < 60 && !noticed; i += 2) noticed = !(await one(first + i, rule));
   if (!noticed) { failures++; console.log(`FAILED: the programs do not notice the rule "${rule}" broken`); }

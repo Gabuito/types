@@ -869,3 +869,16 @@ export function main(): void uses time.sleep {
   const f = async () => { await sleep(1); };
   f(); sleep(a() + b());
 }
+=== 1 a function given to spawn does not become async
+//// main.ty
+import { scope, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
+function rest(): void { sleep(1); }
+async function f(): Promise<void> throws ThreadFailed uses thread.start, time.sleep {
+  try await scope((ref tasks) => { try tasks.spawn(rest); });
+  rest();
+}
+export function main(): void uses thread.start, time.sleep {
+  try { try f(); } catch (e) { switch (e.kind) { case "ThreadFailed": break; } }
+}
+--- main.ty:6:3 T0514

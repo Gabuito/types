@@ -2465,7 +2465,8 @@ function parseUnary(ref m: Compiler): Node | null throws Rejected | Limit {
   if (startsCopy(m, m.token)) {
     const node = try newNode(ref m, E_COPY);
     advance(ref m);
-    const operand = try parsePostfix(ref m);
+    const isWaiting: boolean = m.around !== null && startsAwait(m, m.token, m.around!.isAsync);
+    const operand = isWaiting ? try parseAwait(ref m) : try parsePostfix(ref m);
     node.first = operand;
     return node;
   }

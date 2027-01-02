@@ -873,7 +873,7 @@ function readUnary(ref f: Styling): Value throws Rejected {
   const isAwait: boolean = startsAwait(f.m, f.m.token, f.isAsync);
   if (kind === KW_TRY || isAwait || startsCopy(f.m, f.m.token)) {
     const word = take(ref f);
-    const call = kind === KW_TRY && startsAwait(f.m, f.m.token, f.isAsync)
+    const call = !isAwait && startsAwait(f.m, f.m.token, f.isAsync)
       ? try readUnary(ref f)
       : try readPostfix(ref f);
     return valueOf(listPiece([word, breakPiece(D_SPACE), call.piece]), call.shape);

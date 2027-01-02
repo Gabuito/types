@@ -117,14 +117,12 @@ for (const { file, debug } of build("together")) jobs.push(["together", async ()
 for (const { file, debug } of build("taken")) if (debug) jobs.push(["taken", async () => {
   const ended = await start([file, `${HEAP}`], false, undefined, { TYPES_HEAP_LIMIT: `${HEAP}` }).ended;
   const kinds = [...ended.out.matchAll(/^\d+ \d+ (\d+) (\d+)$/gm)].map(([, stopped, lost]) => [Number(stopped) > 50, lost]);
-  expect("taken", [ended.exit, kinds, clean(debug, ended.err)], [0, Array(11).fill([true, "0"]), true], ended.out + ended.err.slice(-500));
+  expect("taken", [ended.exit, kinds, clean(debug, ended.err)], [0, Array(12).fill([true, "0"]), true], ended.out + ended.err.slice(-500));
 }]);
 
 // The steps around what a program writes, in scarce.ty: a result, an error, a region, a Mutex and a repair with no memory for it.
 for (const { file, debug } of build("scarce")) {
-  // The own of a task that cannot be opened is lost, and nothing else: the 10 bytes that it asks for, with no slack.
-  // When issue 190 closes, this has to be 0 as in the others.
-  const isLeft = (kind: string, err: string) => Number(/ live=(\d+) /.exec(err)?.[1]) <= (kind === "queued-own" ? 10 : 0);
+  const isLeft = (err: string) => / live=0 /.test(err);
   const wanted: [string, string, number][] = [["contained", "HTTP/1.1 500\nend\n", 0], ["plain", "", 101]];
   if (limited !== null) wanted.push(["result", "7\nend\n", 0], ["error", "7\nend\n", 0], ["queued", "7\nend\n", 0], ["queued-own", "7\nend\n", 0], ["given", "true\nend\n", 0], ["given-async", "true\nend\n", 0], ["parked", "4\nend\n", 0], ["noted", "HTTP/1.1 200 OK true 0\nend\n", 0], ["region", "40000000\nend\n", 0],
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
@@ -135,7 +133,19 @@ for (const { file, debug } of build("scarce")) {
       console.log(`scarce ${kind} ${debug}: ${left} left`);
       ended.out = left !== undefined && ended.err.includes("memory exhausted") ? ended.out.slice(left.length + 6) : `not tested: ${ended.out}`;
     }
-    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || !debug || isLeft(kind, ended.err)], [exit, out, true], ended.err);
+    expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || !debug || isLeft(ended.err)], [exit, out, true], ended.err);
+  }]);
+  // What a task takes and returns with an owner, with a few blocks left: the memory ends before the task, as it opens, or not at all.
+  if (limited !== null) jobs.push(["scarce", async () => {
+    const found = { 200: 0, 503: 0 };
+    for (const way of ["plain", "broken", "cancelled", "untaken", "many"]) for (const left of [0, 2, 3, 4, 25010]) {
+      const ended = await start([file, "handed", way, `${left}`], true).ended;
+      const status = /^(200|503) 0 true\nend\n$/.exec(ended.out)?.[1] as "200" | "503" | undefined;
+      expect(`scarce handed ${way} ${left} ${debug}`, [ended.exit, status !== undefined, !debug || isLeft(ended.err)], [0, true, true], ended.out + ended.err);
+      if (status !== undefined) found[status]++;
+    }
+    console.log(`scarce handed ${debug}: ${found[200]} started, ${found[503]} did not`);
+    expect(`scarce handed, both ends ${debug}`, found[200] > 0 && found[503] > 0, true);
   }]);
 }
 

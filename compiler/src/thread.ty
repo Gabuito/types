@@ -65,6 +65,9 @@ import {
   L_CLOSE_CHANNEL,
   L_GIVEN,
   L_HOLD,
+  L_LAY,
+  E_BINARY,
+  OP_ADD,
   L_IS_BROKEN,
   L_JOIN_NOTHING,
   L_JOIN_TAKEN,
@@ -1373,7 +1376,7 @@ export function insideOf(m: Compiler, type: u64): u64 {
 function giveOwner(ref m: Compiler, ref n: Node, type: u64): void throws Limit {
   const inside = blankNode();
   become(ref m, ref inside, ref n);
-  const held = try holding(ref m, inside, isResource(type) ? 0 : sizeOf(m, heldBy(type)));
+  const held = try holding(ref m, inside, bytesIn(m, type));
   const call = try made(ref m, inside, E_CALL, type);
   call.value = L_OWNED;
   call.extra = type;
@@ -1382,7 +1385,8 @@ function giveOwner(ref m: Compiler, ref n: Node, type: u64): void throws Limit {
 }
 
 const MORE: u64 = 0x8000000000000000; // in the size, if another #hold comes right after,
-const LAST: u64 = 0x4000000000000000; // and if this one came after others: see own_note in runtime/task.inc
+const LAST: u64 = 0x4000000000000000; // if this one came after others,
+const TAKEN: u64 = 0x2000000000000000; // and in all that a task or the body of a scope takes: see own_note in runtime/task.inc
 
 // #hold(n, size): #end frees it from here on. Size is that of an element, or 0 for a resource.
 function holding(ref m: Compiler, n: Node, size: u64): Node throws Limit {
@@ -1479,8 +1483,8 @@ function takesOwn(ref m: Compiler, n: Node, value: Node): Node throws Limit {
   return takes;
 }
 
-// () => { #release(x); }, of each variable with an owner that is outside of the task and that it takes, or null. Until
-// this runs, they are of who starts the task, and go away with what it has. See #spawn.
+// (place) => { #lay(x, bytes, place); }, of each variable with an owner that is outside of the task and that it takes, or null. Until
+// this runs, they are of who starts the task, and go away with what it has. Each one has its place. See #spawn.
 function letter(ref m: Compiler, n: Node, value: Node): Node throws Rejected | Limit {
   const inner = value.kind === E_KNOWN ? value.first! : value;
   const taken = inner.kind === E_LAMBDA ? calleeOf(inner)! : null;
@@ -1495,6 +1499,8 @@ function letter(ref m: Compiler, n: Node, value: Node): Node throws Rejected | L
   f.parent = m.func;
   literal.target = f;
   literal.note = NONE;
+  const first = try addParameter(ref m, ref f, 0, TY_U64, false);
+  let count: u64 = 0;
   const body = try made(ref m, n, S_BLOCK, 0);
   let list: Node | null = null; // known to be right, so nobody has to look at it
   for (let entry: Capture | null = taken!.captures; entry !== null; entry = entry.next) {
@@ -1505,7 +1511,17 @@ function letter(ref m: Compiler, n: Node, value: Node): Node throws Rejected | L
       const inside = try made(ref m, n, E_NAME, insideOf(m, symbol.type));
       inside.target = symbol;
       const gone = try made(ref m, n, S_EXPRESSION, 0);
-      gone.first = try released(ref m, inside);
+      const base = try made(ref m, n, E_NAME, TY_U64);
+      base.target = first;
+      const place = try made(ref m, n, E_BINARY, TY_U64);
+      place.value = OP_ADD;
+      place.first = base;
+      place.second = try madeNumber(ref m, n, LAID_SIZE * count, TY_U64);
+      count++;
+      const bytes = try madeNumber(ref m, n, bytesIn(m, symbol.type), TY_U64);
+      const all = try link(ref m, n, inside, try link(ref m, n, bytes, try link(ref m, n, place, null)));
+      gone.first = try asked(ref m, inside, L_LAY, all);
+      gone.first!.type = TY_VOID;
       gone.next = list;
       list = gone;
     }
@@ -1514,6 +1530,24 @@ function letter(ref m: Compiler, n: Node, value: Node): Node throws Rejected | L
   try resultOf(ref m, ref literal);
   body.first = list;
   return literal;
+}
+
+const LAID_SIZE: u64 = 24; // as in runtime/task.inc
+
+// How many variables with an owner this function takes, of those that are outside of it
+function countTaken(value: Node): u64 {
+  const inner = value.kind === E_KNOWN ? value.first! : value;
+  let count: u64 = 0;
+  const first = inner.kind === E_LAMBDA ? calleeOf(inner)!.takes : null;
+  for (let entry = first !== null ? calleeOf(inner)!.captures : null; entry !== null; entry = entry.next) {
+    count += entry.taken !== null ? 1 : 0;
+  }
+  return count;
+}
+
+// What #hold and #lay need to know of something with an owner: the bytes of an element, or 0 for a resource.
+function bytesIn(m: Compiler, type: u64): u64 {
+  return isResource(type) ? 0 : sizeOf(m, heldBy(type));
 }
 
 // (x) => { const a = #owned(x); }, which frees what nobody took, or null if it has no owner.
@@ -1663,7 +1697,7 @@ function takeOne(ref m: Compiler, ref f: Func, n: Node, symbol: Symbol): void th
   m.managed = true;
 }
 
-// They come first in the task. If it never runs, it still starts, for them to have an owner, and #begin ends it.
+// They come first in the task. If the body of a scope never runs, it still starts, for them to have an owner, and #begin ends it.
 export function beginTaken(ref m: Compiler, ref f: Func): void throws Limit {
   const body = f.body!;
   let last = f.takes!;
@@ -1678,7 +1712,7 @@ export function beginTaken(ref m: Compiler, ref f: Func): void throws Limit {
     const gone = try released(ref m, again); // until here, it was of who has the literal. In another thread, this does nothing
     const more: u64 = holds !== null ? MORE : one.next !== null ? LAST : 0; // this one comes before those
     const note = try made(ref m, mine, S_EXPRESSION, 0);
-    note.first = try holding(ref m, gone, (isResource(type) ? 0 : sizeOf(m, heldBy(type))) | more);
+    note.first = try holding(ref m, gone, bytesIn(m, type) | TAKEN | more);
     note.next = holds;
     holds = note;
     const owned = try made(ref m, mine, E_CALL, type);
@@ -1889,8 +1923,10 @@ export function checkThreadMethod(
   }
   const isAsync: boolean = given.isAsync;
   const owned: u64 = ownedBy(f);
-  const last = result === TY_VOID ? null : try link(ref m, n, try dropper(ref m, n, owned), null);
-  list!.next = last;
+  // What it returns has: 0 = no owner, or 1 more than what bytesIn says
+  const gives = try madeNumber(ref m, n, owned === 0 ? 0 : bytesIn(m, owned) + 1, TY_U64);
+  const last = result === TY_VOID ? null : try link(ref m, n, gives, null);
+  list!.next = try link(ref m, n, try madeNumber(ref m, n, countTaken(f), TY_U64), last);
   all.next = try link(ref m, n, try letter(ref m, n, f), list); // before f, which takes them from where this reads them
   const found: u64 = try call(
     ref m,

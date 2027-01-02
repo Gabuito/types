@@ -2598,7 +2598,7 @@ import { sleep } from "std/time";
 ***
 const n = scope(async (ref tasks) => {
   await sleep(1);
-  const one = tasks.spawn(async () => { await sleep(1); return 2; });
+  const one = tasks.spawn(async () => { await sleep(1); return u32(2); });
   await sleep(3);
   return 1 + await one.join();
 });

@@ -145,10 +145,10 @@ function ask(port: number, path: string, size = 0): Promise<string> {
   });
 }
 function serving(name: string, contains: boolean, isLimited: boolean, debug: boolean, act: (port: number) => Promise<void>, check: (ended: Ended) => void, command?: string[]): void {
-  jobs.push([name, async () => {
+  for (const isAsync of command === undefined ? [false, true] : [true]) jobs.push([isAsync ? `async ${name}` : name, async () => {
     let found: (port: number) => void = () => {};
     const port = new Promise<number>((done) => (found = done));
-    const { child, ended } = start(command ?? [programs[debug ? 1 : 0]!.file, "serve", `${contains}`], isLimited, (out) => {
+    const { child, ended } = start(command ?? [programs[debug ? 1 : 0]!.file, "serve", `${contains}`, `${isAsync}`], isLimited, (out) => {
       const seen = /port (\d+)\r?\n/.exec(out);
       if (seen !== null) found(Number(seen[1]));
     });
@@ -287,7 +287,7 @@ serving("over", false, false, false, async (port) => expect("without containing"
   expect("exit without containing", [exit, err.includes("memory exhausted\n")], [105, true], err), [answerers[0]!.file, "serve", "1000000", "false"]);
 
 await Promise.all(Array.from({ length: 3 }, async () => {
-  for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) if (only === null || job[0] === only) await job[1]();
+  for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) if (only === null || job[0].endsWith(only)) await job[1]();
 }));
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
 console.log(`${checks} checks, ${failures} failures${limited === null ? "; without a limit of memory here" : ""}`);

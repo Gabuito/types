@@ -1,7 +1,8 @@
 // Defects, overflows and missing memory that do not end the process: what contain.ts asks for, by the first argument.
-import { Response, serve, textResponse } from "std/http";
+import { Request, Response, serve, ServerControl, textResponse } from "std/http";
 import { listen, NetFailed } from "std/net";
 import { Atomic, Channel, Mutex, region, scope, Shared, ThreadFailed } from "std/thread";
+import { sleep } from "std/time";
 import { collectMemory, memoryStats } from "std/memory";
 
 interface Row { n: u64; text: string; }
@@ -163,12 +164,12 @@ function answer(path: string, ref kept: Kept): Response uses io.out {
   return textResponse(200, "ok");
 }
 
-function server(contains: boolean): void throws NetFailed uses io.out, io.err, net.listen, memory.read {
+function server(contains: boolean, isAsync: boolean): void throws NetFailed uses io.out, io.err, net.listen, memory.read, time.sleep {
   let kept: Kept = { first: null };
   const large = new Mutex<string[]>([]);
   const listener = try listen({ port: 0 });
   print(`port ${listener.port()}`);
-  try serve(listener, { containDefects: contains }, (request, control) => {
+  const respond: (request: Request, control: ServerControl) => Response uses io.out, memory.read = (request, control) => {
     if (request.path === "/stop") { control.stop(); }
     if (request.path === "/fill") {
       large.lock((ref all) => { for (let i: u64 = 0; i < 30; i++) { all.push("x".repeat(1_000_000)); } });
@@ -181,7 +182,17 @@ function server(contains: boolean): void throws NetFailed uses io.out, io.err, n
       return textResponse(200, last.length === 100_000 ? `${memoryStats().processBytes}` : "");
     }
     return answer(request.path, ref kept);
-  });
+  };
+  if (isAsync) {
+    try serve(listener, { containDefects: contains }, async (request, control) => {
+      await sleep(0);
+      const response = respond(request, control);
+      await sleep(1);
+      return response;
+    });
+  } else {
+    try serve(listener, { containDefects: contains }, respond);
+  }
   print("stopped");
 }
 
@@ -221,7 +232,7 @@ function servers(): void throws NetFailed | ThreadFailed
   print("stopped");
 }
 
-export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, memory.read, memory.collect {
+export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, memory.read, memory.collect, time.sleep {
   const a = args();
   try {
     switch (a[0]) {
@@ -229,7 +240,7 @@ export function main(): void uses io.out, io.err, os.args, net.listen, thread.st
       case "memories": memories(); break;
       case "repair": try go(parse<u32>(a[1]) ?? 0); break;
       case "servers": try servers(); break;
-      case "serve": try server(a[1] === "true"); break;
+      case "serve": try server(a[1] === "true", a[2] === "true"); break;
       default: break;
     }
   } catch (e) { switch (e.kind) { case "ThreadFailed": case "NetFailed": print(e.kind); break; } }

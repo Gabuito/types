@@ -8,6 +8,9 @@ import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, exe, windows, wine, workFolder } from "./system.ts";
 
+const value = (name: string, other: number) => process.argv.includes(name) ? Number(process.argv[process.argv.indexOf(name) + 1]) : other;
+const seed = value("--seed", 1);
+const count = value("--count", 40);
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const folder = workFolder("contain");
 let [checks, failures] = [0, 0];
@@ -141,11 +144,11 @@ function ask(port: number, path: string, size = 0): Promise<string> {
     if (size) socket.write(Buffer.alloc(size, 65));
   });
 }
-function serving(name: string, contains: boolean, isLimited: boolean, debug: boolean, act: (port: number) => Promise<void>, check: (ended: Ended) => void): void {
+function serving(name: string, contains: boolean, isLimited: boolean, debug: boolean, act: (port: number) => Promise<void>, check: (ended: Ended) => void, command?: string[]): void {
   jobs.push([name, async () => {
     let found: (port: number) => void = () => {};
     const port = new Promise<number>((done) => (found = done));
-    const { child, ended } = start([programs[debug ? 1 : 0]!.file, "serve", `${contains}`], isLimited, (out) => {
+    const { child, ended } = start(command ?? [programs[debug ? 1 : 0]!.file, "serve", `${contains}`], isLimited, (out) => {
       const seen = /port (\d+)\r?\n/.exec(out);
       if (seen !== null) found(Number(seen[1]));
     });
@@ -229,6 +232,59 @@ if (limited !== null) {
     await ask(port, "/stop");
   }, ({ exit, err }) => expect("end of again", exit, 0, err));
 }
+
+// ---------------------------------------------------------------- what each answer keeps, in answers.ty
+// /kept/form/garbage. Form 3 stores it in what the server has, and in form 4 an `async` task of the answer keeps half of it.
+const COSTS = [2.1, 1.1, 1.2, 0, 1.3]; // what the memory of each form takes, by byte asked for
+const answerers = build("answers");
+let state = BigInt(seed) * 2654435761n + 1n;
+const draw = (below: number) => {
+  state = (state * 6364136223846793005n + 1442695040888963407n) & 0xffffffffffffffffn;
+  return Number((state >> 33n) % BigInt(below));
+};
+for (let i = 0; i < count; i++) {
+  const isAsync = draw(2) === 1;
+  const limit = 300_000 + draw(3_000_000);
+  const asked = Array.from({ length: 12 }, () => {
+    const form = draw(isAsync ? 5 : 4);
+    const isOver = draw(2) === 1;
+    const kept = Math.floor(limit * (isOver ? 2.3 + draw(10) / 10 : draw(8) / 10) / (form === 3 ? 1 : COSTS[form]!));
+    return { path: `/${kept}/${form}/${draw(3) * limit}`, wanted: isOver && form !== 3 ? "503" : "200" };
+  });
+  const { file, debug } = answerers[draw(8) === 0 ? 1 : 0]!;
+  jobs.push(["kept", async () => {
+    const ended = await start([file, "alone", `${limit}`, `${isAsync}`, asked.map((one) => one.path).join(",")], false).ended;
+    expect(`kept ${i} ${isAsync} ${limit} ${asked.map((one) => one.path).join(",")}`, [ended.exit, ended.out.trim(), clean(debug, ended.err)], [0, asked.map((one) => one.wanted).join(" "), true], ended.err.slice(-300));
+  }]);
+}
+jobs.push(["zero", async () => {
+  const ended = await start([answerers[0]!.file, "alone", "0", "true", "/0/0/0"], false).ended;
+  expect("zero", [ended.exit, ended.err.includes("defect D0008 ")], [101, true], ended.err);
+}]);
+for (const { file, debug } of answerers) {
+  // Many at a time, each one with its own count
+  serving("together", true, false, debug, async (port) => {
+    const paths = Array.from({ length: 60 }, () => {
+      const isOver = draw(3) === 0;
+      const form = [0, 1, 2, 4][draw(4)]!;
+      return { path: `/${Math.floor((isOver ? 2_400_000 : draw(700_000)) / COSTS[form]!)}/${form}/${draw(3) * 1_000_000}`, isOver };
+    });
+    await Promise.all(paths.map(async ({ path, isOver }) => expect(`together ${path}`, (await ask(port, path)).slice(0, 3), isOver ? "503" : "200")));
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect(`end of together ${debug}`, [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err.slice(-500)), [file, "serve", "1000000", "true"]);
+  // Without memory for all of them, the one that keeps the most ends, and the others go on.
+  if (limited !== null) serving("most", true, true, debug, async (port) => {
+    for (let i = 0; i < 3; i++) {
+      const held = [4_000_000, 14_000_000, 6_000_000].map((bytes) => ask(port, `/hold/${bytes}`));
+      await pause(400);
+      expect("asks for memory", (await ask(port, "/9000000/0/0")).slice(0, 3), "200");
+      expect("the one that kept the most", (await Promise.all(held)).map((text) => text.slice(0, 3)).join(" "), "200 503 200");
+    }
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect(`end of most ${debug}`, [exit, out.endsWith("stopped\n"), err.split("in the answer to GET /hold").length - 1, clean(debug, err)], [0, true, 3, true], err.slice(-500)), [file, "serve", "0", "true"]);
+}
+serving("over", false, false, false, async (port) => expect("without containing", await ask(port, "/2500000/0/0"), "closed"), ({ exit, err }) =>
+  expect("exit without containing", [exit, err.includes("memory exhausted\n")], [105, true], err), [answerers[0]!.file, "serve", "1000000", "false"]);
 
 await Promise.all(Array.from({ length: 3 }, async () => {
   for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) if (only === null || job[0] === only) await job[1]();

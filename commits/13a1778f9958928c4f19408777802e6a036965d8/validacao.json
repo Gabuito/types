@@ -1,0 +1,39 @@
+{
+  "commit": "13a1778f9958928c4f19408777802e6a036965d8",
+  "tree": "f44ce19703ec557945300679c907b54cc1f7a18a",
+  "date": "2027-01-02T04:56:45.122Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "44 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 1286519: 4-quem-chamou-estragado: FALHOU /tmp/types-called-yy0wfX/failed-7.ty: saída 101\n--- esperado\ndefect D0001 index_out_of_bounds at case7.ty:19:33\n  index 9, length 3\n  called by main at case7.ty:16:17\n--- veio\ndefect D0001 index_out_of_bounds at case7.ty:19:33\n  index 9, length 3\n\nFALHOU /tmp/types-called-yy0wfX/failed-14.ty: saída 101"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

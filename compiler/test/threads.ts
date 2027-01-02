@@ -38,7 +38,7 @@ function casesOf(file: string): Case[] {
     // what main can throw
     const thrown = errors.filter((name) =>
       name === "ThreadFailed" || (name === "OutOfMemory" && all.includes("alloc<")) || (name === "FileFailed" && files) || body.includes(`#${name}`));
-    const effects = ["io.out", "thread.start", ...(all.includes("simulate(") ? ["io.err"] : []), ...(files ? ["fs.write"] : []), ...(all.includes("fs.read") ? ["fs.read"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
+    const effects = ["io.out", "thread.start", ...(all.includes("runProgram(") ? ["process.run"] : []), ...(all.includes("simulate(") ? ["io.err"] : []), ...(files ? ["fs.write"] : []), ...(all.includes("fs.read") ? ["fs.read"] : []), ...(all.includes("memoryStats(") ? ["memory.read"] : []), ...(all.includes("collectMemory(") ? ["memory.collect"] : []), ...(all.includes("sleep(") ? ["time.sleep"] : []), ...(/cpuCount|coreGroups/.test(all) ? ["thread.read"] : [])].join(", ");
     const marked = `${declared.filter(isImport).join("\n")}
 import { ${used.join(", ")} } from "std/thread";
 ${helpers}

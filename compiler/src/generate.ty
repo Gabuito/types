@@ -3581,7 +3581,7 @@ function isLock(m: Compiler, f: Func): boolean {
 // of them have it. F is what it calls, or the type of a value.
 export function mayHold(m: Compiler, f: Func, n: Node): boolean {
   return n.awaits === 0
-    && (f.isAsync || (f.library && (f.rests || f.waits !== 0) && !isLock(m, f)))
+    && (f.isAsync || ((f.rests || (f.library && f.waits !== 0)) && !isLock(m, f)))
     && hasTasks(m);
 }
 

@@ -909,6 +909,7 @@ interface Hall {
   at: usize; // from here on
   queue: Client[]; // and of the next one
   held: u64;
+  taken: u64; // the part of it that network.kept counts, of all of them: at most half of memoryLimit
   now: u64;
   lost: u64; // the time that answer took
   checkAt: u64; // no deadline of a client comes before this
@@ -967,7 +968,7 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
           hall.lost += steady() - before;
           hall.stops = hall.stops || hall.isAsked;
           hall.shortAt = response === null ? hall.shortAt : NOTHING;
-          reply(ref hall, ref client, response);
+          reply(ref hall, ref client, response, false);
           count++;
           if (count === MOST_IN_A_ROW) {
             enqueue(ref hall, ref client);
@@ -1055,7 +1056,7 @@ function openHall(door: u64, address: string, limits: Limits): Hall throws NetFa
   hangBell(ref poller);
   return {
     limits, poller, door, address, scratch: #text(READ_AT_ONCE + 1), clients: [null], free: 0, next: [0], count: 0,
-    networks: new Map(), ones: [], at: 0, queue: [], held: 0, now: steady(), lost: 0,
+    networks: new Map(), ones: [], at: 0, queue: [], held: 0, taken: 0, now: steady(), lost: 0,
     checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, isAsked: false, stopAt: NOTHING, second: -1, date: "",
     doing: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING, isEased: false,
   };
@@ -1268,8 +1269,9 @@ function goodbye(ref h: Hall): boolean {
 }
 
 // What this client holds, if its async answer ends, can be let go to make room.
-function endAnswer(ref c: Client): void {
+function endAnswer(ref h: Hall, ref c: Client): void {
   if (c.stage === "answering") {
+    h.taken -= c.holds;
     c.network.kept -= c.holds;
     c.stage = "reading";
   }
@@ -1280,7 +1282,7 @@ function leave(ref h: Hall, ref c: Client): void {
   if (c.stage === "closed") {
     return;
   }
-  endAnswer(ref c);
+  endAnswer(ref h, ref c);
   c.stage = "closed";
   hold(ref h, ref c, 0);
   closeSocketOf(ref h, ref c);
@@ -1448,7 +1450,7 @@ function holdAll(ref h: Hall, ref c: Client, bytes: usize): boolean {
     c.since = h.now;
   }
   hold(ref h, ref c, u64(bytes));
-  return h.held <= u64(h.limits.memory) || makeRoom(ref h, ref c);
+  return makeRoom(ref h, ref c, false);
 }
 
 function hold(ref h: Hall, ref c: Client, holds: u64): void {
@@ -1460,9 +1462,9 @@ function hold(ref h: Hall, ref c: Client, holds: u64): void {
 
 // Closes connections of the network that holds the most, starting with the one that holds much for
 // long. False if that network has only this client, which is who asked for more.
-function makeRoom(ref h: Hall, ref c: Client): boolean {
+function makeRoom(ref h: Hall, ref c: Client, hasTo: boolean): boolean {
   while (h.held > u64(h.limits.memory)) {
-    const chosen = heaviest(h, c.id, false);
+    const chosen = heaviest(h, c, hasTo, hasTo ? c.holds : 0);
     if (chosen === null) {
       return false;
     }
@@ -1471,15 +1473,17 @@ function makeRoom(ref h: Hall, ref c: Client): boolean {
   return true;
 }
 
-// Who makeRoom closes next, which is not the client with this number, nor one with an async answer: that goes on, with the
-// request. Of the network that holds the most or, if one has to be closed, of that with the most that can be. It asks for
-// no memory.
-function heaviest(h: Hall, except: u64, hasTo: boolean): Client | null {
+// Who makeRoom closes next, which is not this client, nor one with an async answer: that goes on, with the request. Of the
+// network that holds the most or, if one has to be closed, of that with the most that can be. Its is what this client
+// holds if that does not count. It asks for no memory.
+function heaviest(h: Hall, asker: Client | null, hasTo: boolean, its: u64): Client | null {
+  const except = asker === null ? 0 : asker.id;
   let network: Network | null = null;
   let most: u64 = 0;
   for (const one of h.clients) {
     if (one !== null) {
-      const holds = one.network.holds - (hasTo ? one.network.kept : 0);
+      const isOfAsker = asker !== null && one.network === asker.network;
+      const holds = one.network.holds - (hasTo ? one.network.kept : 0) - (isOfAsker ? its : 0);
       if (holds > most) {
         network = one.network;
         most = holds;
@@ -1490,10 +1494,10 @@ function heaviest(h: Hall, except: u64, hasTo: boolean): Client | null {
   let weight: f64 = -1.0;
   for (const one of h.clients) {
     if (one !== null && one.network === network && one.id !== except && one.holds > 0 && one.stage !== "answering") {
-      const its = f64(one.holds) * f64(h.now - one.since);
-      if (its > weight) {
+      const product = f64(one.holds) * f64(h.now - one.since);
+      if (product > weight) {
         chosen = one;
-        weight = its;
+        weight = product;
       }
     }
   }
@@ -1508,7 +1512,7 @@ function makeMemory(ref h: Hall, context: u64): boolean {
   const doing = h.doing;
   let freed: u64 = 0;
   while (freed < wanted) {
-    const one = heaviest(h, doing === null ? 0 : doing.id, true);
+    const one = heaviest(h, doing, true, 0);
     if (one === null) {
       break;
     }
@@ -1595,7 +1599,7 @@ function tellNumber(value: u64): void uses io.err {
 
 // ---------------------------------------------------------------- sending
 
-function reply(ref h: Hall, ref c: Client, response: Response | null): void uses io.err {
+function reply(ref h: Hall, ref c: Client, response: Response | null, isAsync: boolean): void uses io.err {
   const t = c.talk;
   t.stays = t.stays && !h.stops;
   c.isLast = !t.stays;
@@ -1604,7 +1608,7 @@ function reply(ref h: Hall, ref c: Client, response: Response | null): void uses
   t.query = "";
   t.authority = null;
   keepRest(ref h, ref c.talk);
-  if (!settle(ref h, ref c)) {
+  if (!settle(ref h, ref c) && !(isAsync && makeRoom(ref h, ref c, true))) { // an async answer is not lost if others can go
     refuse(ref h, ref c, 503, t.isHead);
   }
 }
@@ -1712,9 +1716,10 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
   const relief: Relief = { run: () => chooses(ref answers, limits.answer, isAlone) };
   const starts: (ref client: Client) => void uses io.err, F = (ref client) => {
     const weight = weightOf(client.talk);
+    const hasHalf = fitsHalf(hall, client);
     const request = takeRequest(ref client.talk);
     keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
-    if (!holdAll(ref hall, ref client, weight + client.talk.held.length)) { // the answer has the request until it ends
+    if (!hasHalf || !holdAll(ref hall, ref client, weight + client.talk.held.length)) { // until the answer ends
       refuse(ref hall, ref client, 503, client.talk.isHead);
       enqueue(ref hall, ref client);
       return;
@@ -1756,46 +1761,62 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     giveTo(hereOf(one.fiber), one.record);
     client.stage = "answering";
     client.network.kept += client.holds;
+    hall.taken += client.holds;
     client.deadline = NOTHING;
     startFiber(one.fiber);
+  };
+  const turns: () => void = () => {
+    const before = steady();
+    const slept = sleptHere();
+    giveTurn();
+    lose(ref hall, before, slept);
   };
   const waits: (ms: u64) => usize = (ms) => {
     const before = steady();
     const slept = sleptHere();
     giveTurn();
     const count = waitAny(ref hall.poller, answers.first !== null || (hall.isAsked && !hall.stops) ? 0 : ms);
-    const lost = steady() - before - (sleptHere() - slept); // while others ran
-    hall.lost += lost;
-    hall.stopAt = hall.stopAt === NOTHING ? NOTHING : hall.stopAt - Math.min(lost, hall.stopAt); // that one counts all of the time
+    lose(ref hall, before, slept);
     return count;
+  };
+  const replies: () => void uses io.err, F = () => {
+    while (answers.first !== null) {
+      const one = takeEnded(ref answers);
+      const client = one.client;
+      if (one.why !== 0) {
+        passOn(one.why);
+        #end();
+      }
+      hall.stops = hall.stops || hall.isAsked;
+      hall.shortAt = one.response === null ? hall.shortAt : NOTHING;
+      if (client.stage === "answering") {
+        hall.doing = client;
+        endAnswer(ref hall, ref client);
+        reply(ref hall, ref client, one.response, true);
+        enqueue(ref hall, ref client);
+        hall.doing = null;
+      }
+    }
   };
   const rounds: () => void throws NetFailed uses io.err, net.listen, F = () => {
     dropUnstarted(ref answers);
     let goes: boolean = true;
     while (goes) {
-      while (answers.first !== null) {
-        const one = takeEnded(ref answers);
-        const client = one.client;
-        if (one.why !== 0) {
-          passOn(one.why);
-          #end();
-        }
-        hall.stops = hall.stops || hall.isAsked;
-        hall.shortAt = one.response === null ? hall.shortAt : NOTHING;
-        if (client.stage === "answering") {
-          hall.doing = client;
-          endAnswer(ref client);
-          reply(ref hall, ref client, one.response);
-          enqueue(ref hall, ref client);
-          hall.doing = null;
-        }
-      }
+      replies();
       while (hall.at < hall.ones.length) {
         const client = hall.ones[hall.at];
         hall.at++;
         hall.doing = client;
         if (step(ref hall, ref client)) {
-          starts(ref client);
+          if (!fitsHalf(hall, client) && answers.all.length > 0) { // those that do not wait for anything end now
+            hall.doing = null;
+            turns();
+            replies();
+            hall.doing = client;
+          }
+          if (client.stage === "reading") { // the responses can have closed it
+            starts(ref client);
+          }
         }
         hall.doing = null;
       }
@@ -1827,6 +1848,18 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     }
     inside.handle = hall.door;
   });
+}
+
+// The requests of answers in progress have at most half of memoryLimit. The other one is to read, and for responses.
+function fitsHalf(h: Hall, c: Client): boolean {
+  return h.taken + u64(weightOf(c.talk) + c.talk.held.length) <= u64(h.limits.memory) / 2;
+}
+
+// The time in which others ran, since then, does not count for the deadlines of clients. StopAt counts all of it.
+function lose(ref h: Hall, before: u64, slept: u64): void {
+  const lost = steady() - before - (sleptHere() - slept);
+  h.lost += lost;
+  h.stopAt = h.stopAt === NOTHING ? NOTHING : h.stopAt - Math.min(lost, h.stopAt);
 }
 
 // There was no memory for the last one.

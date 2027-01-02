@@ -162,9 +162,9 @@ for (const { file, debug } of build("scarce")) {
 const over = (port: number) => new Promise<boolean>((done) => {
   const socket = connect(port, "127.0.0.1", () => { socket.destroy(); done(false); }).on("error", () => done(true));
 });
-function ask(port: number, path: string, size = 0): Promise<string> {
+function ask(port: number, path: string, size = 0, localAddress = "127.0.0.1"): Promise<string> {
   return new Promise((done) => {
-    const socket = connect(port, "127.0.0.1");
+    const socket = connect({ port, host: "127.0.0.1", localAddress });
     let text = "";
     socket.on("data", (data) => (text += data));
     socket.on("error", () => {});
@@ -288,7 +288,7 @@ for (let i = 0; i < count; i++) {
   }]);
 }
 // An answer that passes the limit with what comes out of a Mutex, or inside of a lock or a repair, leaves it whole for the next
-for (const { file, debug } of answerers) for (const isAsync of [false, true]) for (const form of [0, 1, 2, 3, 4]) jobs.push(["locked", async () => {
+for (const { file, debug } of answerers) for (const isAsync of [false, true]) for (const form of [0, 1, 2, 3, 4, 5, 6]) jobs.push(["locked", async () => {
   const ended = await start([file, "locked", "1000000", `${isAsync}`, `/2/${form},/40/${form},/2/${form},/1/0,/1/3`], false).ended;
   const wanted = `200 ${form === 2 ? "200" : "503."} 200 200 200`;
   expect(`locked ${form} ${isAsync} ${debug}`, [ended.exit, ended.out.trim(), clean(debug, ended.err)], [0, wanted, true], ended.err.slice(-300));
@@ -345,8 +345,8 @@ serving("over", false, false, false, async (port) => expect("without containing"
 // Servers with `async` answers that end, or that are full, in the middle of something: busy.ty
 for (const { file, debug } of build("busy")) {
   const mib = 1024 * 1024;
-  // Answers that wait, with a body of this size each, and what memoryLimit lets run at a time
-  for (const [size, limit, most] of [[900_000, 4 * mib, 4], [50_000, mib, 20]] as const) serving("bodies", true, false, debug, async (port) => {
+  // Answers that wait, with a body of this size each, and what half of memoryLimit lets run at a time
+  for (const [size, limit, most] of [[900_000, 4 * mib, 2], [50_000, mib, 10]] as const) serving("bodies", true, false, debug, async (port) => {
     const all = await Promise.all(Array.from({ length: most * 2 + 6 }, () => ask(port, "/wait", size)));
     const seen = Number((await ask(port, "/most")).slice(4));
     const good = all.filter((text) => text === `200 ${size}`).length;
@@ -365,10 +365,29 @@ for (const { file, debug } of build("busy")) {
     }
     await pause(2500);
     const seen = Number((await ask(port, "/most")).slice(4));
-    expect("who leaves", seen > 1 && seen <= 4 || seen, true);
+    expect("who leaves", seen > 0 && seen <= 2 || seen, true);
     expect("room again", await ask(port, "/wait", 900_000), "200 900000");
     await ask(port, "/stop");
   }, ({ exit, out, err }) => expect("end of who leaves", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${4 * mib}`, "false"]);
+  // With that half full, and the other one with bodies that do not end, a response that is ready goes out, to any address
+  serving("bodies", true, false, debug, async (port) => {
+    for (let round = 0; round < 3; round++) {
+      const held = [ask(port, "/wait", 900_000), ask(port, "/wait", 900_000)];
+      await pause(200);
+      expect("no more of them", (await ask(port, "/wait", 900_000, "127.0.0.2")).slice(0, 3), "503");
+      const readers = [1, 2].map(() => {
+        const socket = connect(port, "127.0.0.1").on("error", () => {});
+        socket.write("POST /wait HTTP/1.1\r\nHost: a\r\nContent-Length: 1000000\r\n\r\n");
+        socket.write(Buffer.alloc(900_000, 65));
+        return socket;
+      });
+      await pause(200);
+      for (const from of ["127.0.0.2", "127.0.0.1"]) expect(`ready for ${from}`, (await ask(port, "/large", 0, from)).length, 1_900_004);
+      expect("the ones that wait", await Promise.all(held), ["200 900000", "200 900000"]);
+      for (const socket of readers) socket.destroy();
+    }
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect("end of ready", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${4 * mib}`, "false"]);
   // stopTimeout also comes with an answer that always has something to do
   serving("forever", true, false, debug, async (port) => {
     const held = ask(port, "/forever");

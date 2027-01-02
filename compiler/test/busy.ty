@@ -34,6 +34,9 @@ async function answer(request: Request, control: ServerControl, ref seen: Seen):
       await sleep(1000);
       seen.now--;
       return textResponse(200, `${request.body.length}`);
+    case "/large":
+      await sleep(0);
+      return textResponse(200, "x".repeat(1_900_000));
     default:
       return textResponse(200, "ok");
   }

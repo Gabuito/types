@@ -42,7 +42,7 @@ export function cut<F extends Effect>(
       const request = takeRequest(ref c.talk);
       kept.push(request);
       before.push(wholeOf(request));
-      reply(ref h, ref c, answer(request));
+      reply(ref h, ref c, answer(request), false);
     }
     for (let i: usize = 0; i < h.scratch.length; i++) {
       #put(h.scratch, i, i % 2 === 0 ? 48 : 10);

@@ -16,6 +16,10 @@ interface Held {
   places: Map<u32, string>;
 }
 
+class Full extends Error {
+  readonly text: string;
+}
+
 struct Two {
   a: u64;
   b: u64;
@@ -179,9 +183,10 @@ function alone(isAsync: boolean, limit: usize, paths: string): void uses io.out,
 }
 
 // Each answer keeps what comes out of the Mutex of the server, or asks for it inside, until it ends. Then others use that one.
-async function locks(request: Request, m: Mutex<Held>, zero: Mutex<Two>): Promise<Response> {
+async function locks(request: Request, m: Mutex<Held>, two: Mutex<Two>): Promise<Response> {
   const n = numbers(request); // how many times, and how
   let all: u64[][][] = [];
+  let texts: string[] = [];
   for (let i: u64 = 0; i < n[0]; i++) {
     switch (n[1]) {
       case 0: all.push(await m.lock((ref held) => copy held.lists)); break;
@@ -193,7 +198,7 @@ async function locks(request: Request, m: Mutex<Held>, zero: Mutex<Two>): Promis
         });
         break;
       case 3: // in the area of the answer, as a struct has none of its own
-        all.push(await zero.lock((ref value) => {
+        all.push(await two.lock((ref value) => {
           const lists: u64[][] = [];
           for (let j: u64 = 0; j < 100; j++) {
             lists.push(new Array<u64>(125).fill(j));
@@ -202,15 +207,45 @@ async function locks(request: Request, m: Mutex<Held>, zero: Mutex<Two>): Promis
           return copy lists;
         }));
         break;
+      case 5: // the error that leaves the lock has it, and it is time to measure
+        try {
+          try await two.lock((ref value) => {
+            value.a += 1;
+            const text = `${value.a}`.repeat(50_000);
+            throw new Full({ text });
+          });
+        } catch (e) {
+          switch (e.kind) {
+            case "Full": all.push([[u64(e.text.length)]]); texts.push(e.text); break;
+          }
+        }
+        break;
+      case 6: // an own value that leaves the lock when it is time to measure is freed, and this also counts
+        try {
+          const mine = try await two.lock((ref value) => {
+            value.a += 1;
+            const bytes = try alloc<u8>(1000);
+            waste(60_000);
+            return bytes;
+          });
+          all.push([new Array<u64>(5000).fill(u64(mine.length))]);
+          free(mine);
+        } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+        break;
       default: // one large object each time
-        all.push(await zero.lock((ref value) => {
+        all.push(await two.lock((ref value) => {
           value.a += 1;
           const list = new Array<u64>(12_500).fill(value.a);
           return [copy list];
         }));
     }
   }
-  return textResponse(200, `${all.length} ${m.isBroken() || zero.isBroken()}`);
+  for (const text of texts) { // each one whole
+    if (text !== text.slice(0, text.length / 50_000).repeat(50_000)) {
+      return textResponse(200, "damaged");
+    }
+  }
+  return textResponse(200, `${all.length} ${m.isBroken() || two.isBroken()}`);
 }
 
 function locked(isAsync: boolean, limit: usize, paths: string): void uses io.out, io.err {
@@ -218,11 +253,11 @@ function locked(isAsync: boolean, limit: usize, paths: string): void uses io.out
   let held = newHeld();
   keep(ref held, 0, 100_000);
   const m = new Mutex<Held>(copy held);
-  const zero = new Mutex<Two>({ a: 0, b: 0 });
+  const two = new Mutex<Two>({ a: 0, b: 0 });
   const options: ServeOptions = { containDefects: true, answerMemoryLimit: limit };
   const output = isAsync
-    ? simulate(input, options, async (request) => await locks(request, m, zero))
-    : simulate(input, options, (request) => locks(request, m, zero));
+    ? simulate(input, options, async (request) => await locks(request, m, two))
+    : simulate(input, options, (request) => locks(request, m, two));
   print(output.split("HTTP/1.1 ").slice(1).map((one) => `${one.slice(0, 3)}${one.endsWith("false") ? "" : "."}`).join(" "));
 }
 

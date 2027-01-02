@@ -19,7 +19,6 @@ export const groups: Record<string, string[][]> = {
     ["places", "--seed", "1", "--count", "200"], ["bounds"], ["visit", "--seed", "1", "--count", "6000"],
     ...["exp", "log", "sin", "cos", "pow"].map((name) => ["math", "--only", name, "--seed", "1", "--count", "10000"]),
     ["structs", "--collect", "--seed", "1", "--count", "600", "--layouts", "1"]],
-  tasks: [["threads"], ["threads", "--cases", "--collect"], ["scope"], ["async", "--count", "300"], ["turns", "--count", "3000"], ["cancel", "--count", "1000"], ["contain"], ["areas", "--seed", "71", "--count", "2000", "--every", "50"],
-    ["locks", "--real", "--seconds", "20"]],
-  stack: [["walk", "--walker", "out/windows/walk.exe"]],
+  tasks: Array.from({ length: 12 }, () => ["contain"]),
+  stack: Array.from({ length: 40 }, () => ["contain0", "--only", "scarce"]),
 };

@@ -58,7 +58,9 @@ export function readyRoom(_gate: u64): void {}
 export function watchGate(gate: u64, socket: u64, what: u64, fiber: u64): boolean {
   put(gate + G_ROOM, what | ONCE | fiber << 32);
   put(gate + G_ROOM + 8, fiber >> 32);
-  return !failed(ask(CALL_POLLER_SET, word(gate + G_POLLER), 1, socket, gate + G_ROOM));
+  // To add it, and if it is still there, to change it
+  return !failed(ask(CALL_POLLER_SET, word(gate + G_POLLER), 1, socket, gate + G_ROOM))
+    || !failed(ask(CALL_POLLER_SET, word(gate + G_POLLER), 3, socket, gate + G_ROOM));
 }
 
 // Before the fiber uses it, and nobody else closed it.

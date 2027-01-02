@@ -25,10 +25,33 @@ try scope((ref tasks) => {
   const a = try alloc<u8>(3);
   try { try tasks.spawn(() => { free(a); }); } catch (e) { switch (e.kind) { case "ThreadFailed": free(§a); break; } }
 });
-=== T0323 um own de fora do corpo do scope
+=== T0411 an own from outside, after the scope that used it in a task
 ***
 const a = try alloc<u8>(3);
-try scope((ref tasks) => { try tasks.spawn(() => { free(§a); }); });
+try scope((ref tasks) => { try tasks.spawn(() => { free(a); }); });
+print(§a.length);
+=== T0411 an own from outside, after a scope that only read it
+***
+const a = try alloc<u8>(3);
+const n = scope((ref _tasks) => a.length);
+print(n + §a.length);
+=== T0414 an own from outside, in a scope that runs again
+***
+const a = try alloc<u8>(3);
+for (let i: u32 = 0; i < 2; i++) { scope((ref _tasks) => { print(§a.length); }); }
+=== T0411 an own from outside, used in the body after the task that took it
+***
+const a = try alloc<u8>(3);
+try scope((ref tasks) => { try tasks.spawn(() => { free(a); }); print(§a.length); });
+=== T0419 an own from outside, in a function kept in the body
+***
+const a = try alloc<u8>(3);
+scope((ref _tasks) => { const f = () => §a.length; print(f()); });
+=== T0419 a ref from outside, in the body of a scope
+function f(a: ref u8[]): void { scope((ref _tasks) => { §a[0] = 1; }); }
+***
+const a = try alloc<u8>(1);
+f(ref a);
 === T0323 um own emprestado
 function work(ref a: u8[]): void throws ThreadFailed uses thread.start { try scope((ref tasks) => { try tasks.spawn(() => { §a[0] = 1; }); }); }
 ***
@@ -1874,3 +1897,149 @@ try scope((ref tasks) => {
 });
 ---
 1
+=== ok an own from outside goes to the body of the scope, which frees it once
+class Bad extends Error { readonly n: u32; }
+function made(n: usize): own u32[] throws OutOfMemory { const a = try alloc<u32>(n); a[0] = 7; return a; }
+function spawned(given: own u32[]): void throws ThreadFailed uses thread.start, io.out {
+  try scope((ref tasks) => { try tasks.spawn(() => { print(given[0]); free(given); }); });
+}
+function unused(given: own u32[], n: u32): void throws ThreadFailed uses thread.start, io.out {
+  try scope((ref tasks) => { if (n === 1) { try tasks.spawn(() => { print(given[0]); }); } });
+}
+function onlyRead(given: own u32[]): u32 { return scope((ref _tasks) => given[0] + 1); }
+function back(given: own u32[]): own u32[] {
+  return scope((ref _tasks) => { given[1] = 8; return given; });
+}
+function refused(given: own u32[]): void throws InvalidCores {
+  try scope({ cores: [60_000] }, (ref _tasks) => { given[0] = 1; });
+}
+function bodyThrows(given: own u32[], n: u32): void throws Bad {
+  try scope((ref _tasks) => { if (n < 9) { throw new Bad({ n }); } free(given); });
+}
+function nested(given: own u32[], other: own u32[]): void throws ThreadFailed uses thread.start, io.out {
+  try scope((ref a) => {
+    const t = try a.spawn(() => { try scope((ref b) => { try b.spawn(() => { print(given[0]); }); }); });
+    t.join();
+    try scope((ref c) => { try c.spawn(() => { print(other.length); }); });
+  });
+}
+function misuse(given: own u32[], n: u32): void {
+  scope({ threads: n }, (ref _tasks) => { given[0] = 1; });
+}
+function ends(given: own u32[], n: usize): void {
+  scope((ref _tasks) => { given[n] = 1; });
+}
+function cancelled(given: own u32[], q: Channel<u32>): void throws ThreadFailed uses thread.start {
+  try scope((ref tasks) => {
+    const t = try tasks.spawn(() => {
+      try { try q.receive(); } catch (e) { switch (e.kind) { case "ChannelClosed": break; } }
+      scope((ref _b) => { given[0] = 1; });
+    });
+    t.cancel();
+  });
+}
+function inLoop(): void throws ThreadFailed | OutOfMemory uses thread.start, io.out {
+  for (let i: usize = 1; i < 4; i++) { const a = try alloc<u32>(i); try scope((ref tasks) => { try tasks.spawn(() => { print(a.length); }); }); }
+}
+***
+try spawned(try made(3));
+try unused(try made(3), 1);
+try unused(try made(3), 2);
+print(onlyRead(try made(3)));
+const b = back(try made(3));
+print(b[1]);
+free(b);
+try { try refused(try made(3)); } catch (e) { switch (e.kind) { case "InvalidCores": print(`refused ${e.core}`); break; case "OutOfMemory": break; } }
+try { try bodyThrows(try made(3), 4); } catch (e) { switch (e.kind) { case "Bad": print(`bad ${e.n}`); break; case "OutOfMemory": break; } }
+try nested(try made(3), try made(4));
+try inLoop();
+try cancelled(try made(5), new Channel<u32>(1));
+try scope({ containDefects: true }, (ref tasks) => {
+  try tasks.spawn(() => { misuse(try made(3), 0); });
+  try tasks.spawn(() => { ends(try made(3), 9); });
+});
+---
+7
+7
+8
+8
+refused 60000
+bad 4
+7
+4
+1
+2
+3
+=== ok files from outside go to the body of the scope, and from there to a task
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+function write(file: own FileWriter): void throws ThreadFailed | FileFailed uses fs.write, thread.start {
+  try scope((ref tasks) => { try tasks.spawn(() => { try file.write("one"); try closeFile(file); }); });
+}
+function inBody(file: own FileWriter): void throws FileFailed uses fs.write {
+  try scope((ref _tasks) => { try file.write("four"); try closeFile(file); });
+}
+function never(file: own FileWriter): void throws InvalidCores | FileFailed uses fs.write {
+  try scope({ cores: [60_000] }, (ref _tasks) => { try file.write("never"); try closeFile(file); });
+}
+function read(a: own FileReader, b: own FileReader): u64 throws ThreadFailed | FileFailed uses fs.read, thread.start {
+  return try scope((ref tasks) => {
+    const one = try tasks.spawn(() => u64((try a.read(100)).length));
+    const other = try tasks.spawn(() => u64((try b.read(100)).length));
+    return one.join() * 10 + other.join();
+  });
+}
+***
+# more than the system lets a process have open
+for (let i: u32 = 0; i < 3000; i++) { try { try never(try createFile("threads-never.txt")); } catch (e) { switch (e.kind) { case "InvalidCores": break; case "FileFailed": throw e; } } }
+try write(try createFile("threads-one.txt"));
+try inBody(try createFile("threads-four.txt"));
+print(try read(try openRead("threads-one.txt"), try openRead("threads-four.txt")));
+const left = try openRead("threads-never.txt");
+print((try left.read(9)).length);
+---
+34
+0
+=== ok owns from outside: siblings, a loop, a branch, and a function inside
+function maybe(a: own u8[], go: boolean): void throws ThreadFailed uses io.out, thread.start {
+  if (go) { try scope((ref tasks) => { try tasks.spawn(() => { print(a.length); free(a); }); }); } else { free(a); }
+}
+***
+const a = try alloc<u8>(1);
+const b = try alloc<u8>(2);
+const n = try scope((ref tasks) => {
+  const one = try tasks.spawn(() => u32(a.length));
+  const other = try tasks.spawn(() => u32(b.length));
+  return one.join() + other.join();
+});
+print(n);
+const total = new Atomic<u32>(0);
+const c = try alloc<u8>(5);
+try scope((ref tasks) => {
+  for (let i: u32 = 0; i < 4; i++) { const d = try alloc<u8>(3); try tasks.spawn(() => { const size = u32(d.length); total.update((x) => x + size); }); }
+  const size = u32(c.length);
+  total.update((x) => x + size);
+});
+print(total.read());
+try maybe(try alloc<u8>(6), true);
+try maybe(try alloc<u8>(7), false);
+const f: () => usize throws OutOfMemory = () => { const e = try alloc<u8>(8); return scope((ref _tasks) => e.length); };
+print(try f());
+---
+3
+17
+6
+8
+=== T0414 an own from outside of the scope, in a task that starts again and again
+***
+const a = try alloc<u8>(3);
+try scope((ref tasks) => { for (let i: u32 = 0; i < 2; i++) { try tasks.spawn(() => { print(§a.length); }); } });
+=== T0419 a scope in a function kept, with an own from outside of that function
+***
+const a = try alloc<u8>(3);
+const f = () => { scope((ref _tasks) => { print(§a.length); }); };
+f();
+=== T0420 a FileWriter from outside that the body of the scope does not close
+import { FileFailed, FileWriter } from "std/fs";
+function f(file: own FileWriter): void throws FileFailed uses fs.write { try scope((ref _tasks) => { try file.write("x"); §}); }
+***
+print("x");

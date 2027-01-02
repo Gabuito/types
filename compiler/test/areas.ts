@@ -44,7 +44,7 @@ interface Place {
 
 const types: Record<Kind, string> = { obj: "Item | null", view: "readonly Item | null", text: "string | null", shared: "Shared<Item> | null", own: "own u8[]", mutex: "Mutex<Item>", cells: "Mutex<string>", cellh: "Mutex<Shared<Item>>" };
 const fixed: Kind[] = ["own", "mutex", "cells", "cellh"];
-const prelude = `import { Atomic, Channel, Mutex, region, scope, Shared, Task, ThreadFailed } from "std/thread";
+const prelude = `import { Atomic, Channel, InvalidCores, Mutex, region, scope, Shared, Task, ThreadFailed } from "std/thread";
 import { collectMemory } from "std/memory";
 
 interface Item { readonly id: u32; o: Item | null; r: readonly Item | null; s: string | null; h: Shared<Item> | null; }
@@ -123,13 +123,13 @@ function borders(name: Name, place: Place): string[] {
 function canRead(name: Name, place: Place, copied = false): boolean {
   if (name.gone) return false;
   const between = borders(name, place);
-  if (name.kind === "own") return name.place === place; // no literal sees it, except the task that keeps it
+  if (name.kind === "own") return name.place === place; // no literal sees it, except those of canTake
   if (between.length === 0) return true;
   if (between.includes("spawn") && name.changes) return false;
   return (name.kind !== "obj" && name.kind !== "view") || (copied && !between.includes("spawn"));
 }
-// A task keeps what belongs to whoever opened it, in the body of the same scope.
-const canTake = (name: Name, place: Place) => !name.gone && place.kind === "spawn" && name.place === place.outer;
+// A task keeps what belongs to whoever opened it, and the body of a scope what is of outside. It can go through several.
+const canTake = (name: Name, place: Place | null): boolean => !name.gone && place !== null && (place === name.place || ((place.kind === "spawn" || place.kind === "scope") && canTake(name, place.outer)));
 // Who has a Mutex, or is called by who has one, cannot wait.
 const isHeld = (place: Place | null): boolean => place !== null && (place.kind === "lock" || isHeld(place.outer));
 // Two tasks that use the same Mutex would make the sum depend on who runs first.
@@ -245,7 +245,21 @@ function program(number: number): Program {
     else if (c === 15) {
       if (!o) return;
       const line = `add(total, u64(${o.text}.length));`;
-      if (canRead(o, place) || canTake(o, place)) { say(line, "use"); sum += o.value as number; if (o.place !== place) { taken(o); } } else refuse(line);
+      if (!canRead(o, place) && !canTake(o, place)) return refuse(line);
+      const [way, inside] = [isHeld(place) ? 3 : rnd(6), `(ref _inner) => { ${line}`];
+      if (way === 0) { // through the body of a scope, and back
+        o.gone = true;
+        sum += o.value as number;
+        declare("own", `scope(${inside} return ${o.text}; })`, o.value, "back");
+      } else if (way === 1) { // the body never runs
+        o.gone = true;
+        say(`try { try scope({ cores: [60_000] }, ${inside} }); } catch (e) { switch (e.kind) { case "InvalidCores": break; } }`, "never");
+      } else {
+        say(line, "use");
+        sum += o.value as number;
+        if (o.place !== place) taken(o);
+        if (way === 2) { say(`free(${o.text});`, "free"); (o.gone ? place.names.at(-1)! : o).gone = true; }
+      }
     } else if (c === 16) say("collectMemory();", "collect");
     else if (c === 17) { // a variable, often from outside, changes
       const to = pick([...all().filter((one) => one.changes), null]);

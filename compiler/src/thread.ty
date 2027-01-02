@@ -1014,7 +1014,7 @@ export function checkThreadCall(
   let given: Node | null = try link(ref m, n, options, body);
   const checker = try made(ref m, n, E_NAME, 0);
   checker.value = ofThread(m, check).name;
-  const last = try link(ref m, n, checker, null);
+  const last = try link(ref m, n, checker, try link(ref m, n, try takesOwn(ref m, n, value), null));
   if (result === TY_VOID) {
     body.next = last;
     const type: u64 = try call(ref m, ref n, L_SCOPE_NOTHING, ref given, written, name, wanted);
@@ -1419,6 +1419,14 @@ function ownedBy(value: Node): u64 {
   return inner.kind === E_LAMBDA ? calleeOf(inner)!.owns : 0;
 }
 
+// true if this function takes variables with an owner that are outside of it
+function takesOwn(ref m: Compiler, n: Node, value: Node): Node throws Limit {
+  const inner = value.kind === E_KNOWN ? value.first! : value;
+  const takes = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN);
+  takes.value = inner.kind === E_LAMBDA && calleeOf(inner)!.takes !== null ? 1 : 0;
+  return takes;
+}
+
 // (x) => { const a = #owned(x); }, which frees what nobody took, or null if it has no owner.
 function dropper(ref m: Compiler, n: Node, type: u64): Node throws Rejected | Limit {
   const literal = try made(ref m, n, type === 0 ? E_NULL : E_LAMBDA, 0);
@@ -1447,7 +1455,7 @@ function dropper(ref m: Compiler, n: Node, type: u64): Node throws Rejected | Li
   return literal;
 }
 
-// The task f uses variables with an owner that are outside: from here on they are its own. N is the first of some
+// The task or the body f uses variables with an owner that are outside: from here on they are its own. N is the first of some
 // statements or expressions. What they declare hides what is outside.
 export function takeOwned(ref m: Compiler, ref f: Func, n: Node): void throws Limit {
   const hidden: Hidden[] = [];
@@ -1501,7 +1509,19 @@ function takeFrom(ref m: Compiler, ref f: Func, n: Node): void throws Limit {
       try takeOne(ref m, ref f, n, symbol);
     }
   }
-  if (n.kind === E_LAMBDA || n.kind === E_HOLE) { // a hole leads back to the statement
+  if (n.kind === E_HOLE) { // it leads back to the statement
+    return;
+  }
+  if (n.kind === E_LAMBDA) { // what a function inside uses is of f first
+    const inner = calleeOf(n)!;
+    const given: Hidden[] = [];
+    for (let parameter: Symbol | null = inner.params; parameter !== null; parameter = parameter.next) {
+      hideOne(ref m, parameter.name, ref given);
+    }
+    if (inner.body !== null) {
+      try takeOwned(ref m, ref f, inner.body!);
+    }
+    showAgain(ref m, given);
     return;
   }
   // The variables of a for are of all of it but the array of for...of, and that of a catch, of its cases.
@@ -1749,10 +1769,8 @@ export function checkThreadMethod(
   const given: Func = m.borders!.func;
   const result: u64 = try resultOf(ref m, ref f);
   const owned: u64 = ownedBy(f);
-  const takes = try made(ref m, n, E_BOOLEAN, TY_BOOLEAN);
-  takes.value = given.takes === null ? 0 : 1;
   const last = result === TY_VOID ? null : try link(ref m, n, try dropper(ref m, n, owned), null);
-  list!.next = try link(ref m, n, takes, last);
+  list!.next = try link(ref m, n, try takesOwn(ref m, n, f), last);
   const found: u64 = try call(
     ref m,
     ref n,

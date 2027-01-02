@@ -95,7 +95,7 @@ for (const { file, debug } of build("edges")) for (const [kind, count] of [["sta
   if (kind === "memory" && limited === null) continue;
   jobs.push(["edges", async () => {
     const ended = await start([file, kind, `${count}`], kind === "memory").ended;
-    expect(`edges ${kind} ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, `${count * 12} ended\n`, true], ended.err.slice(-500));
+    expect(`edges ${kind} ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, `${count * 14} ended\n`, true], ended.err.slice(-500));
   }]);
 }
 

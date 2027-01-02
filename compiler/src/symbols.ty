@@ -377,12 +377,7 @@ function windowsSymbols(named: readonly Named[]): u8[] {
     push32(ref out, one.address);
     push16(ref out, 3); // .text
     push16(ref out, 0x20); // a function
-    push16(ref out, 0x102); // with one more entry
-    push32(ref out, 0);
-    push32(ref out, one.end - one.address);
-    for (let i: u64 = 0; i < 10; i++) {
-      out.push(0);
-    }
+    push16(ref out, 2); // with no entry for the size
   }
   return out;
 }

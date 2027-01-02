@@ -51,15 +51,21 @@ export class Pe {
     const start = this.at(address);
     return this.bytes.toString("latin1", start, this.bytes.indexOf(0, start));
   }
-  // The functions of the COFF table, with their place in the code. Each one has one more entry, with the size.
+  // The functions of the COFF table, with their place in the code. They do not have the size, which would be
+  // 18 more bytes for each in the file of every program: a function goes until the next one, without the int3 between them.
   symbols(): Symbol[] {
     const table = this.bytes.readUInt32LE(this.header + 12);
     const count = this.bytes.readUInt32LE(this.header + 16);
     const names = table + count * 18;
-    return Array.from({ length: count / 2 }, (_, i) => {
-      const at = table + i * 36;
-      if (this.bytes[at + 17] !== 1 || this.bytes.readUInt16LE(at + 14) !== 0x20) throw new Error("símbolo que não é de função");
-      return { name: textAt(this.bytes, names + this.bytes.readUInt32LE(at + 4)), address: this.bytes.readUInt32LE(at + 8), size: this.bytes.readUInt32LE(at + 22) };
+    const text = this.sections.find((s) => s.name === ".text")!;
+    const code = this.bytes.subarray(text.offset, text.offset + text.size);
+    const addresses = Array.from({ length: count }, (_, i) => this.bytes.readUInt32LE(table + i * 18 + 8));
+    return Array.from({ length: count }, (_, i) => {
+      const at = table + i * 18;
+      if (this.bytes[at + 17] !== 0 || this.bytes.readUInt16LE(at + 14) !== 0x20) throw new Error("símbolo que não é de função");
+      let end = addresses[i + 1] ?? code.length;
+      while (i < count - 1 && code[end - 1] === 0xcc) end--;
+      return { name: textAt(this.bytes, names + this.bytes.readUInt32LE(at + 4)), address: addresses[i]!, size: end - addresses[i]! };
     });
   }
   // For each address that the system fills in, the library and the function.

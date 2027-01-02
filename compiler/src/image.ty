@@ -55,12 +55,12 @@ export const PLAN_PARTS: u64 = 0x1c;
 export const PART_BASE: u64 = 0;
 export const PART_MEMORY: u64 = 1;
 export const PART_INPUT: u64 = 2;
-export const PART_ENV: u64 = 3;
-export const PART_MANAGED: u64 = 4;
-export const PART_WAIT: u64 = 5;
-export const PART_COPY: u64 = 6;
-export const PART_HASH: u64 = 7;
-export const PART_SYSTEM: u64 = 8;
+export const PART_MANAGED: u64 = 3;
+export const PART_WAIT: u64 = 4;
+export const PART_HASH: u64 = 5;
+export const PART_SYSTEM: u64 = 6;
+export const PART_ENV: u64 = 7;
+export const PART_COPY: u64 = 8;
 export const PART_STOP: u64 = 9;
 export const PART_HOST: u64 = 10;
 export const PART_ARGS: u64 = 11;
@@ -123,7 +123,7 @@ export function imageSize(m: Compiler, tables: Tables): u64 {
       2,
     );
   }
-  return linuxTables(m, tables) + LINUX_SECTIONS * 64;
+  return linuxPlaces(m, tables)[5];
 }
 
 // Fills an array of imageSize bytes, all zero.
@@ -224,30 +224,57 @@ const LINUX_SECTIONS: u64 = 9;
 const SECTION_NAMES: string =
   "\0.runtime\0.bss\0.text\0.rodata\0.eh_frame\0.symtab\0.strtab\0.shstrtab\0";
 
-function linuxFramesAt(m: Compiler): u64 {
-  return alignUp(ELF_HEADER + CONST_SIZE + m.pos, 8);
-}
+const ELF_TABLES: u64 = 344; // after the list of segments, in the page of the header, which is not loaded
 
-// Where the list of the sections goes. Before it: the frames, the symbols and the names.
-function linuxTables(m: Compiler, tables: Tables): u64 {
-  const symbols: u64 = alignUp(linuxFramesAt(m) + u64(tables.walk.length), 8);
-  const names: u64 = symbols + u64(tables.symbols.length) + 1 + u64(tables.names.length);
-  return alignUp(names + u64(SECTION_NAMES.length), 8);
+// Where what the system does not load goes: the frames, the symbols, their names, those of the sections, the list of the
+// sections, and the end of the file. The largest ones that fit go between the header and the constants of the runtime, and the
+// others after the constants of the program. None goes after the text, where it would be executable.
+function linuxPlaces(m: Compiler, tables: Tables): u64[] {
+  const sizes: u64[] = [
+    u64(tables.walk.length),
+    u64(tables.symbols.length),
+    1 + u64(tables.names.length),
+    u64(SECTION_NAMES.length),
+    LINUX_SECTIONS * 64,
+  ];
+  const places: u64[] = [0, 0, 0, 0, 0];
+  let first: u64 = ELF_TABLES;
+  let end: u64 = ELF_HEADER + CONST_SIZE + m.pos;
+  for (const _ of sizes) {
+    let next: usize = 0;
+    let most: u64 = 0;
+    for (let i: usize = 0; i < sizes.length; i++) {
+      if (places[i] === 0 && sizes[i] > most) {
+        most = sizes[i];
+        next = i;
+      }
+    }
+    if (first + most <= ELF_HEADER) {
+      places[next] = first;
+      first = alignUp(first + most, 8);
+    } else {
+      places[next] = alignUp(end, 8);
+      end = places[next] + most;
+    }
+  }
+  places.push(end);
+  return places;
 }
 
 // The system does not read this, and does not load the last four.
 function linuxSections(m: Compiler, tables: Tables, image: ref u8[]): void {
-  const table: u64 = linuxTables(m, tables);
+  const places = linuxPlaces(m, tables);
+  const frames = places[0];
+  const symbols = places[1];
+  const names = places[2];
+  const last = places[3];
+  const table = places[4];
   const text: u64 = ELF_BASE + TEXT_AT;
   const file: u64 = ELF_HEADER + CONST_SIZE;
   const from: u64 = m.readOnlyAt;
-  const frames: u64 = linuxFramesAt(m);
   const framesSize: u64 = u64(tables.walk.length);
-  const symbols: u64 = alignUp(frames + framesSize, 8);
   const symbolsSize: u64 = u64(tables.symbols.length);
-  const names: u64 = symbols + symbolsSize;
   const namesSize: u64 = 1 + u64(tables.names.length);
-  const last: u64 = names + namesSize;
   putBytes(ref image, frames, tables.walk);
   putBytes(ref image, symbols, tables.symbols);
   putBytes(ref image, names + 1, tables.names);

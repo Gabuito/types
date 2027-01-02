@@ -163,6 +163,13 @@ function checkElf(name: string, bytes: Buffer) {
   say("seções", sections.map((s) => s.name), ["", ".runtime", ".bss", ".text", ".rodata", ".eh_frame", ".symtab", ".strtab", ".shstrtab"]);
   say("as que o sistema põe na memória", sections.slice(1, 5).map((s) => [s.address, s.kind === 8 ? 0 : s.offset, s.size]), loaded.map((s) => [s.address, s.stored ? s.offset : 0, s.size]));
   const code = loaded[2]!;
+  // The system puts whole pages of the file in the memory: nothing else may be in those of the code, where it would be executable.
+  // And nothing is over anything else, nor over the headers.
+  const lists = sections.length * 64;
+  const places = [[0, 344], [Number(bytes.readBigUInt64LE(40)), lists], ...sections.filter((s) => s.size > 0 && s.kind !== 8).map((s) => [s.offset, s.size])].toSorted((a, b) => a[0]! - b[0]!) as [number, number][];
+  say("nada sobre outra coisa", places.filter(([at], i) => i > 0 && at < places[i - 1]![0] + places[i - 1]![1]), []);
+  const last = Math.ceil((code.offset + code.stored) / 4096) * 4096;
+  say("só o código nas páginas do código", places.filter(([at, size]) => at < last && at + size > code.offset).map(([at]) => at), [code.offset]);
   const start = Number(bytes.readBigUInt64LE(24));
   say("começo no código", start >= code.address && start < code.address + code.size, true);
   say("constantes no código", [...texts, numbers].filter((value) => bytes.subarray(code.offset, code.offset + code.stored).includes(value)), []);

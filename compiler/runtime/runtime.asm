@@ -47,9 +47,9 @@ consts:
         dd      section..powers.start, powers_end - powers
         dd      section..sites.start, (sites_end - sites) / 4
         dd      host - blob, managed - blob
-        dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
-        dd      part_managed - blob, part_wait - blob, part_copy - blob, part_hash - blob
-        dd      part_system - blob, part_stop - blob, part_host - blob, part_args - blob
+        dd      part_base - blob, part_memory - blob, part_input - blob, part_managed - blob
+        dd      part_wait - blob, part_hash - blob, part_system - blob, part_env - blob
+        dd      part_copy - blob, part_stop - blob, part_host - blob, part_args - blob
         dd      part_files - blob, part_run - blob, part_task - blob, part_stats - blob
         dd      part_live - blob, part_thread - blob, part_async - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
@@ -750,18 +750,18 @@ u64_digits:
 %include "memory.inc"
         PART    input
 %include "input.inc"
-        PART    env
-%include "env.inc"
         PART    managed
 %include "managed.inc"
         PART    wait
 %include "wait.inc"
-        PART    copy
-%include "graph.inc"
         PART    hash
 %include "hash.inc"
         PART    system
 %include "system.inc"
+        PART    env
+%include "env.inc"
+        PART    copy
+%include "graph.inc"
         PART    stop
 %include "stop.inc"
         PART    host

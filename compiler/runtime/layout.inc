@@ -194,12 +194,12 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_BASE    0
 %define PART_MEMORY  1          ; alloc and free, and pages from the system
 %define PART_INPUT   2
-%define PART_ENV     3          ; environment variables, for --debug-alloc
-%define PART_MANAGED 4
-%define PART_WAIT    5          ; to collect because the program asks or is about to wait; needs MANAGED
-%define PART_COPY    6          ; copy
-%define PART_HASH    7          ; keys of Map and Set
-%define PART_SYSTEM  8          ; what the library and the compiler use to ask the system for something
+%define PART_MANAGED 3
+%define PART_WAIT    4          ; to collect because the program asks or is about to wait; needs MANAGED
+%define PART_HASH    5          ; keys of Map and Set
+%define PART_SYSTEM  6          ; what the library and the compiler use to ask the system for something
+%define PART_ENV     7          ; environment variables, for --debug-alloc
+%define PART_COPY    8          ; copy
 %define PART_STOP    9          ; asked to end, for serve
 %define PART_HOST    10          ; table of the host functions, and those that write
 %define PART_ARGS    11

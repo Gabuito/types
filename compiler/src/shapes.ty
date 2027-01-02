@@ -1147,6 +1147,7 @@ export interface Compiler {
   contents: Content[]; // each Atomic<T> and Shared<T> written in the program
   borders: Border | null; // the functions that run in another thread or area
   threadModule: u64; // the number of std/thread, or 0
+  hasTasks: boolean; // something can be cancelled: see addTasks in load.ty
   open: boolean; // the type arguments that come now are those of a Task
   locksAt: u64; // the first token after lock( or repair(, or 0
   telling: Func | null; // the parameter being read can say what its tasks throw, and here it does
@@ -1387,6 +1388,7 @@ export function blankCompiler(): Compiler {
     contents: [],
     borders: null,
     threadModule: 0,
+    hasTasks: false,
     open: false,
     locksAt: 0,
     telling: null,

@@ -1475,7 +1475,7 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   }
   if ((m.inLibrary || m.internal) && wordAt(m, m.token) === L_WAITS) { // see waits.ty
     m.parsing!.rests = true;
-    if (m.threadModule === 0) { // nobody cancels anything
+    if (!m.hasTasks) { // nobody cancels anything
       const nothing = try newNode(ref m, S_BLOCK);
       m.token += 4; // #waits ( ) ;
       return nothing;

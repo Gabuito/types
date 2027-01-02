@@ -2352,6 +2352,9 @@ export function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOf
     if (file.isStandard && file.path === "std/thread") {
       m.threadModule = u64(m.modules.length);
     }
+    if (file.isStandard && (file.path === "std/thread" || file.path === "std/internal/waits-task")) {
+      m.hasTasks = true;
+    }
     m.modules.push(
       blankModule(
         u64(to),

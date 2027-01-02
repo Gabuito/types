@@ -8,6 +8,8 @@ const FEW: u32 = 8;
 // Scopes before the first measure, always as many, for what grows forever to be seen. On Windows, a process goes from 4.5 MiB to
 // where it stops, between 6.3 and 6.9, in up to 480 of them, and in 120 if the machine is busy.
 const WARM: u32 = 600;
+// How many times the growth is measured, for the least of them: see contain.ts.
+const WINDOWS: u32 = 3;
 
 function one(): u32 {
   return 1;
@@ -49,10 +51,15 @@ export function main(): void uses io.out, thread.start, memory.read, memory.coll
         try round(breaks, FEW);
       }
       try measure(breaks);
-      const before = try measure(breaks);
-      try measure(breaks);
-      const after = try measure(breaks);
-      print(`${after > before ? after - before : 0} ${after}`);
+      let before = try measure(breaks);
+      let least = before;
+      for (let i: u32 = 0; i < WINDOWS; i++) {
+        try measure(breaks);
+        const after = try measure(breaks);
+        least = Math.min(least, after > before ? after - before : 0);
+        before = after;
+      }
+      print(`${least} ${before}`);
     } catch (e) {
       switch (e.kind) {
         case "ThreadFailed":

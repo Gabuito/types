@@ -103,10 +103,13 @@ for (const { file, debug } of build("edges")) for (const [kind, count] of [["sta
   }]);
 }
 
-// What ended scopes leave, in ended.ty: 80 more of them do not make the process grow by more than its steps, and in the end it has
-// little. On Linux, it stays at 1 MiB, and 400 bytes that each scope left would be noticed. On Windows, the most seen in 528
-// processes was 6.94 MiB, and the limit leaves 1 MiB for the system of another machine. Wine itself takes some 8 MiB more.
-const [step, most] = windows ? [512 * 1024, (wine === null ? 8 : 18) * 1024 * 1024] : [64 * 1024, 2 * 1024 * 1024];
+// What ended scopes leave, in ended.ty: after 80 more rounds, of two scopes each, the process grew less than a step. That is done
+// three times, and the least counts, on every system: what grows forever does it each time, and a busy machine makes the memory go
+// up once, by up to some 100 KiB, and stop there. Why it does was not proven. On Linux, 400 bytes that each scope left are noticed.
+// What only grows at times can escape this, so the limit for all of it is close: the most seen there was 1,156 KiB, in rounds of 110
+// measures on a busy machine, and 380 KiB are left. On Windows, the most seen in 528 processes was 6.94 MiB, and the limit leaves
+// 1 MiB for the system of another machine. Wine itself takes some 8 MiB more.
+const [step, most] = windows ? [512 * 1024, (wine === null ? 8 : 18) * 1024 * 1024] : [64 * 1024, 1536 * 1024];
 for (const { file, debug } of build("ended").slice(0, 1)) jobs.push(["ended", async () => {
   const ended = await start([file], false).ended;
   const all = [...ended.out.matchAll(/^(\d+) (\d+)$/gm)].map(([, grown, last]) => [Number(grown) < step!, Number(last) < most!]);

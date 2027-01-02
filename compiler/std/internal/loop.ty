@@ -401,7 +401,7 @@ function park(address: u64, value: u64, time: u64, socket: u64, what: u64): void
       put(loop + L_GATE, openGate());
     }
     if (word(loop + L_GATE) !== 0) {
-      readyRoom(word(loop + L_GATE));
+      readyRoom(word(loop + L_GATE), socket, what);
     }
   }
   put(fiber + F_PARKED, PARKED);

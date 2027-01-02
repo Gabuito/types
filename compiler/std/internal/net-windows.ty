@@ -348,23 +348,24 @@ export function forget(ref p: Poller, id: u64): void {
 export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
   const isLoose = ms > IDLE && isLooseHere();
   const hasTurns = isFiber();
-  let pause: u64 = 1;
   let left = isLoose ? IDLE : ms;
   p.ready = [];
   // The system reads and writes in an array that is alive, up to the size that it is given.
   raw {
     while (true) {
-      const now = Math.min(left, hasTurns ? pause : LONGEST_WAIT);
+      const now = Math.min(left, LONGEST_WAIT);
+      let isSooner: boolean = false;
       let count: u64 = 0;
-      if (hasTurns) { // the others go on between two looks
+      if (hasTurns) { // the others go on meanwhile
+        if (now !== 0) {
+          const start = steady();
+          restFor(p.count === 0 ? NOTHING : u64(p.count), p.count === 0 ? 0 : addressOf(p.entries), now * 1_000_000);
+          isSooner = steady() - start < now * 1_000_000; // who awakes this does not wait for more
+        }
         if (isOver()) {
           break;
         }
         count = p.count === 0 ? 0 : #call(#imported(POLL), addressOf(p.entries), u64(p.count), 0, 0, 0, 0) & 0xffffffff;
-        if (count === 0 && now !== 0) {
-          restFor(NOTHING, 0, now * 1_000_000);
-          pause = Math.min(pause * 2, SHORT_WAIT);
-        }
       } else if (p.count === 0) {
         #call(#imported(SLEEP), now, 0, 0, 0, 0, 0);
       } else {
@@ -375,7 +376,7 @@ export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
       }
       p.rang = p.rang || #stops() !== 0;
       left = left === NOTHING ? left : left - now;
-      if (count !== 0 || left === 0 || p.rang) {
+      if (count !== 0 || left === 0 || p.rang || isSooner) {
         if (count === 0 && isLoose) {
           #settle();
         }

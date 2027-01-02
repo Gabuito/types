@@ -16,9 +16,13 @@ const G_LIST: u64 = 8; // 24 bytes each: what WSAPoll reads and writes, and then
 const G_COUNT: u64 = 16;
 const G_ROOM: u64 = 24;
 const G_BYTE: u64 = 32; // what rings
-const GATE: u64 = 48;
+const G_MORE: u64 = 48; // the address of the list of a server, which goes after the others, or 0: see watchGate,
+const G_MORES: u64 = 56; // how many it has,
+const G_SERVER: u64 = 64; // and its fiber
+const GATE: u64 = 72;
 const ENTRY: u64 = 16;
 const FIRST_ROOM: u64 = 16;
+const MOST_WHAT: u64 = 0xffff;
 
 const F_WATCH: u64 = 152; // in a fiber: where it is in the list
 
@@ -74,22 +78,24 @@ export function closeGate(gate: u64): void {
   #give(gate, GATE);
 }
 
-// The next watchGate asks for no memory.
-export function readyRoom(gate: u64): void {
+// The next watchGate, with the same two, asks for no memory.
+export function readyRoom(gate: u64, socket: u64, what: u64): void {
+  const old = word(gate + G_LIST);
   const room = word(gate + G_ROOM);
   const count = word(gate + G_COUNT);
-  if (count < room) {
+  const needed = count + 1 + (what > MOST_WHAT ? socket : word(gate + G_MORES));
+  if (needed <= room) {
     return;
   }
-  const old = word(gate + G_LIST);
-  const list = #take(room * 2 * (ENTRY + 8));
+  const larger = Math.max(room * 2, needed);
+  const list = #take(larger * (ENTRY + 8));
   for (let i: u64 = 0; i < count; i++) {
     put(list + i * ENTRY, word(old + i * ENTRY));
     put(list + i * ENTRY + 8, word(old + i * ENTRY + 8));
-    put(list + room * 2 * ENTRY + i * 8, word(old + room * ENTRY + i * 8));
+    put(list + larger * ENTRY + i * 8, word(old + room * ENTRY + i * 8));
   }
   put(gate + G_LIST, list);
-  put(gate + G_ROOM, room * 2);
+  put(gate + G_ROOM, larger);
   #give(old, room * (ENTRY + 8));
 }
 
@@ -101,8 +107,15 @@ function setEntry(gate: u64, place: u64, socket: u64, what: u64, fiber: u64): vo
   put(fiber + F_WATCH, place);
 }
 
-// The next restGate also waits for this. Always true.
+// The next restGate also waits for this. Always true. A server waits for many: then what is the address of a list as WSAPoll
+// reads it, which does not change meanwhile, and socket is how many it has. Only one at a time does this.
 export function watchGate(gate: u64, socket: u64, what: u64, fiber: u64): boolean {
+  if (what > MOST_WHAT) {
+    put(gate + G_MORE, what);
+    put(gate + G_MORES, socket);
+    put(gate + G_SERVER, fiber);
+    return true;
+  }
   const count = word(gate + G_COUNT);
   setEntry(gate, count, socket, what, fiber);
   put(gate + G_COUNT, count + 1);
@@ -111,6 +124,11 @@ export function watchGate(gate: u64, socket: u64, what: u64, fiber: u64): boolea
 
 // The last one takes its place.
 export function forgetGate(gate: u64, _socket: u64, fiber: u64): void {
+  if (word(gate + G_SERVER) === fiber) {
+    put(gate + G_MORES, 0);
+    put(gate + G_SERVER, 0);
+    return;
+  }
   const place = word(fiber + F_WATCH);
   const last = word(gate + G_COUNT) - 1;
   put(gate + G_COUNT, last);
@@ -123,8 +141,15 @@ export function forgetGate(gate: u64, _socket: u64, fiber: u64): void {
 // Waits up to so many nanoseconds. Returns for how many readyGate has an answer.
 export function restGate(gate: u64, time: u64): u64 {
   const ms = time === NOTHING ? NOTHING : Math.min(time / 1_000_000 + (time % 1_000_000 === 0 ? 0 : 1), 0x7fffffff);
-  const count = word(gate + G_COUNT);
-  const ready = poll(word(gate + G_LIST), count, ms);
+  const own = word(gate + G_COUNT);
+  const count = own + word(gate + G_MORES);
+  const list = word(gate + G_LIST);
+  for (let i: u64 = own; i < count; i++) {
+    const from = word(gate + G_MORE) + (i - own) * ENTRY;
+    put(list + i * ENTRY, word(from));
+    put(list + i * ENTRY + 8, word(from + 8));
+  }
+  const ready = poll(list, count, ms);
   return ready === 0 || ready > count ? 0 : count;
 }
 
@@ -138,7 +163,7 @@ export function readyGate(gate: u64, i: u64): u64 {
     receive(word(gate + G_BELL), gate + G_BYTE + 8);
     return 0;
   }
-  return word(list + word(gate + G_ROOM) * ENTRY + i * 8);
+  return i < word(gate + G_COUNT) ? word(list + word(gate + G_ROOM) * ENTRY + i * 8) : word(gate + G_SERVER);
 }
 
 // From another thread, which keeps the gate open: that one does not wait any more, or not the next time.

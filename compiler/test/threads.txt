@@ -2648,3 +2648,15 @@ scope({ containDefects: true }, async (ref tasks) => {
 });
 ---
 1000
+=== ok the name of an async function where the type has more parameters
+import { sleep } from "std/time";
+async function half(n: u32): Promise<u32> uses time.sleep { await sleep(1); return n / 2; }
+async function one(): Promise<u32> { return 1; }
+async function both(f: (n: u32, m: u32) => Promise<u32>  uses time.sleep): Promise<u32> uses time.sleep { return await f(8, 2); }
+***
+scope(async (ref tasks) => {
+  const held: (n: u32, m: u32) => Promise<u32> uses time.sleep = half;
+  print(await held(4, 1) + await both(half) + await both(one));
+});
+---
+7

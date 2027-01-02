@@ -130,25 +130,39 @@ function notes(): void uses io.out, io.err, memory.read {
   print(`${text.split("\n")[0].trim()} ${text.endsWith("full")} ${memoryStats().ownBytes - before}`);
 }
 
+// Each value and its pack take two blocks of the same size. True if one of them was left at the end, and false if none was, as it
+// depends on the system.
+function fillPairs(held: Channel<own u8[]>): boolean throws ChannelClosed {
+  while (true) {
+    let isOdd = false;
+    try {
+      const one = try alloc<u8>(100);
+      isOdd = true;
+      free(try alloc<u8>(100)); // for the pack of send
+      try held.send(one);
+    } catch (e) {
+      switch (e.kind) {
+        case "ChannelClosed": throw e;
+        case "OutOfMemory": return isOdd;
+      }
+    }
+  }
+}
+
 // What a task returns has an owner, and there is no room even for the small pack with its address: the last block of that size
 // is the value itself.
 function gives(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io.out, thread.start {
   const held = new Channel<own u8[]>(2_000_000);
   try scope({ containDefects: true }, (ref tasks) => {
     try tasks.spawn(() => {
+      const large = try alloc<u8>(5000);
       takeAll(held);
-      while (true) {
-        const one = try alloc<u8>(100);
-        try {
-          free(try alloc<u8>(100)); // for the pack of send
-        } catch (e) {
-          switch (e.kind) {
-            case "OutOfMemory":
-              return one;
-          }
-        }
-        try held.send(one);
+      if (try fillPairs(held)) { // one block is left
+        return try alloc<u8>(100);
       }
+      free(try held.receive()); // two blocks, and the pack of this one takes one of them
+      try held.send(large);
+      return try alloc<u8>(100);
     });
   });
   held.close();

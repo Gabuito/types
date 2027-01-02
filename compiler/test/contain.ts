@@ -11,7 +11,7 @@ import { compiler, exe, windows, wine, workFolder } from "./system.ts";
 const value = (name: string, other: number) => process.argv.includes(name) ? Number(process.argv[process.argv.indexOf(name) + 1]) : other;
 const seed = value("--seed", 1);
 const count = value("--count", 40);
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1]! : null;
 const folder = workFolder("contain");
 let [checks, failures] = [0, 0];
 function expect(name: string, actual: unknown, wanted: unknown, more = "") {
@@ -335,6 +335,21 @@ for (const { file, debug } of build("busy")) {
     expect("after them", await ask(port, "/"), "200 ok");
     await ask(port, "/stop");
   }, ({ exit, out, err }) => expect("end of bodies", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${limit}`, "false"]);
+  // The same, also if the clients leave meanwhile: their answers go on, with their bodies
+  serving("bodies", true, false, debug, async (port) => {
+    for (let round = 0; round < 4; round++) {
+      await Promise.all(Array.from({ length: 6 }, () => new Promise<void>((done) => {
+        const socket = connect(port, "127.0.0.1").on("error", () => {}).on("close", () => done());
+        socket.write("POST /wait HTTP/1.1\r\nHost: a\r\nContent-Length: 900000\r\n\r\n");
+        socket.write(Buffer.alloc(900_000, 65), () => setTimeout(() => socket.destroy(), 50));
+      })));
+    }
+    await pause(2500);
+    const seen = Number((await ask(port, "/most")).slice(4));
+    expect("who leaves", seen > 1 && seen <= 4 || seen, true);
+    expect("room again", await ask(port, "/wait", 900_000), "200 900000");
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect("end of who leaves", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${4 * mib}`, "false"]);
   // stopTimeout also comes with an answer that always has something to do
   serving("forever", true, false, debug, async (port) => {
     const held = ask(port, "/forever");
@@ -360,7 +375,7 @@ for (const { file, debug } of build("busy")) {
       await ask(port, "/stop");
     };
     const { exit, out, err } = await start([file, kind], false, (text) => {
-      const seen = [...text.matchAll(/port (\d+)\r?\n/g)].map(([, port]) => Number(port));
+      const seen = [...text.matchAll(/port (\d+)\r?\n/g)].map((found) => Number(found[1]));
       for (const port of seen.slice(ports.length)) { ports.push(port); all.push(use(port)); }
     }).ended;
     await Promise.all(all);

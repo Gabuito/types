@@ -28,6 +28,7 @@ import {
   DEFECT_BOUNDS,
   DEFECT_CONVERT,
   DEFECT_OVERFLOW,
+  DEFECT_HELD,
   DEFECT_SHIFT,
   DEFECT_ZERO,
   ERROR_MEMORY,
@@ -52,6 +53,7 @@ import {
   E_TRY,
   E_UNARY,
   E_WRITE,
+  FIBER_FUNCTIONS,
   FIRST_MANAGED,
   HOST_FUNCTIONS,
   K_NAME,
@@ -63,6 +65,7 @@ import {
   L_ENTER,
   L_ENVIRONMENT,
   L_FAILURE,
+  L_FIBER_OPEN,
   L_FLUSH,
   L_GIVEN,
   L_HASH_NUMBER,
@@ -75,6 +78,7 @@ import {
   L_INSIDE,
   L_IS_LOOSE,
   L_LET_OUTPUT,
+  L_LOT,
   L_MEMORY,
   L_MISUSE,
   L_ON_STOP,
@@ -178,6 +182,9 @@ import {
   W_RUN_PROGRAM,
   W_STRING,
   W_WRAP,
+  L_LOCK,
+  L_LOCK_NOTHING,
+  L_FIBER_ROOT,
 } from "./defs.ty";
 import {
   CC_A,
@@ -249,6 +256,7 @@ import {
   PAGE,
   PARTS,
   PART_ARGS,
+  PART_ASYNC,
   PART_BASE,
   PART_COPY,
   PART_ENV,
@@ -273,6 +281,7 @@ import {
   PLAN_POWERS,
   PLAN_SITES,
   PLAN_TEXT,
+  FIBER_BEFORE,
   SITE_BEFORE,
   TEXT_AT,
   alignUp,
@@ -295,7 +304,7 @@ import {
   storeAs,
 } from "./managed.ty";
 import { LIMIT_EXPRESSION, LIMIT_PROGRAM, Limit, Rejected, globalSymbol, limit } from "./memory.ty";
-import { columnOf, fileOf, lineOf } from "./modules.ty";
+import { columnOf, fileOf, lineOf, plain } from "./modules.ty";
 import { isHarmless, isPlain } from "./plain.ty";
 import { generateRaw } from "./raw.ty";
 import {
@@ -730,7 +739,8 @@ function inLibrary(m: Compiler): boolean {
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
 // not use are filled with int3, and those after the last that it uses are not there at all.
-const INNER_ENTRIES: u64 = 9; // of runtime/task.inc, before those with a name here
+const INNER_ENTRIES: u64 = 9; // of runtime/task.inc, before those with a name here,
+const LOT_ENTRY: u64 = 47; // and the place of the last one
 
 export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const live: boolean = m.live !== null;
@@ -778,6 +788,11 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
       const f = globalSymbol(m, L_ENTER + i)!.func!;
       f.address = partStart(m, PART_TASK) + RT_ENTRY * (INNER_ENTRIES + i);
     }
+    for (let i: u64 = 0; i < FIBER_FUNCTIONS; i++) {
+      const f = globalSymbol(m, L_FIBER_OPEN + i)!.func!;
+      f.address = partStart(m, PART_ASYNC) + RT_ENTRY * i;
+    }
+    globalSymbol(m, L_LOT)!.func!.address = partStart(m, PART_TASK) + RT_ENTRY * LOT_ENTRY;
   }
 }
 
@@ -833,6 +848,12 @@ export function partsUsed(m: Compiler): u64 {
       parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
       parts = isOfTask(L_ENTER + i) ? parts : parts | 1 << PART_THREAD | 1 << PART_COPY;
     }
+  }
+  if (isPartUsed(m, L_LOT)) {
+    parts = parts | 1 << PART_TASK | 1 << PART_MANAGED | 1 << PART_MEMORY;
+  }
+  if (isPartUsed(m, L_FIBER_ROOT)) {
+    parts = parts | 1 << PART_ASYNC;
   }
   if (isPartUsed(m, L_MEMORY)) {
     parts = parts | 1 << PART_STATS;
@@ -3306,6 +3327,9 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     try jumpIf(ref m, ref c, CC_E, label);
   } else if (name === W_READ_INPUT) {
     noteCost(ref m, COST_ALLOCATES, n.at, 0, n.type);
+    if (n.awaits === 0 && hasTasks(m)) {
+      try refuseHeld(ref m, ref c, n.at);
+    }
     callRuntime(ref m, ref c, RT_READ_ALL);
     markCall(ref m, n.at);
     emit4(ref m, ref c, 0x48, 0x83, 0xf8, 0xfe); // cmp rax, -2
@@ -3315,6 +3339,9 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     const failed: u64 = try throwLabel(ref m, ERROR_READ);
     try jumpIf(ref m, ref c, CC_A, failed);
   } else if (name === W_READ_INPUT_PART) {
+    if (n.awaits === 0 && hasTasks(m)) {
+      try refuseHeld(ref m, ref c, n.at);
+    }
     callRuntime(ref m, ref c, RT_READ);
     markCall(ref m, n.at);
     emit3(ref m, ref c, 0x48, 0x85, 0xc0);
@@ -3472,6 +3499,9 @@ export function applyValue(
   if (position > m.outgoing) {
     m.outgoing = position;
   }
+  if (mayHold(m, calleeOf(n)!, n)) {
+    try refuseHeld(ref m, ref c, n.at);
+  }
   if (kept) {
     operandTemp(ref m, temps);
   } else {
@@ -3531,6 +3561,37 @@ function emitSite(ref m: Compiler, c: ref u8[], at: u64): void {
     emit32(ref m, ref c, distance(SITE_BEFORE - half * 4, 0));
     emit32(ref m, ref c, at >> half * 32 & 0xffffffff);
   }
+}
+
+// Who has a Mutex never waits, so this takes no longer than a calculation.
+function isLock(m: Compiler, f: Func): boolean {
+  const name: u64 = plain(m, f.name);
+  return name === L_LOCK || name === L_LOCK_NOTHING;
+}
+
+// Without await, a call that can wait would hold the `async` tasks of the thread, if it has some. In an `async` function all
+// of them have it. F is what it calls, or the type of a value.
+export function mayHold(m: Compiler, f: Func, n: Node): boolean {
+  return n.awaits === 0
+    && (f.isAsync || ((f.rests || (f.library && f.waits !== 0)) && !isLock(m, f)))
+    && hasTasks(m);
+}
+
+function hasTasks(m: Compiler): boolean {
+  return !inLibrary(m) && (m.live !== null || isPartUsed(m, L_FIBER_ROOT));
+}
+
+// A defect if it has. Keeps rax.
+export function refuseHeld(ref m: Compiler, c: ref u8[], at: u64): void throws Limit {
+  if (m.windows === 1) { // cmp qword [the state + there], 0
+    emitThread(ref m, ref c);
+    emit3(ref m, ref c, 0x48, 0x83, 0xb9);
+  } else {
+    emit5(ref m, ref c, 0x64, 0x48, 0x83, 0x3c, 0x25);
+  }
+  emit32(ref m, ref c, distance(FIBER_BEFORE, 0));
+  emit1(ref m, ref c, 0);
+  try defectIf(ref m, ref c, CC_NE, DEFECT_HELD, at);
 }
 
 // The target is for a result that is a struct.
@@ -3600,6 +3661,10 @@ export function callUser(
       }
     }
     parameter = parameter!.next;
+  }
+
+  if (mayHold(m, f, n)) {
+    try refuseHeld(ref m, ref c, n.at);
   }
 
   // then each one goes to its place

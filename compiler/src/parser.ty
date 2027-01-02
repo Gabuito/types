@@ -920,7 +920,7 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
   const isRaw: boolean = peek(m) === KW_RAW;
   if (startsAsync(m, m.token)) {
     f.isAsync = true;
-    m.hasAsync = true;
+    m.hasAsync = m.hasAsync || !m.inLibrary;
     advance(ref m);
   }
   if (isRaw) {
@@ -2278,7 +2278,7 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
   lambda.note = NONE;
   if (wordAt(m, m.token) === W_ASYNC && peekNext(m) !== P_ARROW) {
     f.isAsync = true;
-    m.hasAsync = true;
+    m.hasAsync = m.hasAsync || !m.inLibrary;
     advance(ref m);
   }
   if (peek(m) === K_NAME) {

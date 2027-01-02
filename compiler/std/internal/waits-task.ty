@@ -1,6 +1,6 @@
 // What the modules that wait need to know of the task that runs them. In a program without std/thread, waits-alone.ty is
 // in the place of this, with the same functions: nothing can be cancelled there. See src/load.ty.
-import { IDLE } from "std/internal/bytes";
+import { IDLE, NOTHING } from "std/internal/bytes";
 import { ENDED, put, word } from "std/internal/contains";
 import { eventHere, isInside as isTask, listenHere as listen, seenHere, steadyHere, wasStopped as wasRung } from "std/internal/stop";
 import { waitWhile, wake } from "std/internal/thread";
@@ -15,6 +15,11 @@ export const PACK_VALUE: u64 = 64; // where it is, in its pack
 export const M_BROKEN: u64 = 8;
 
 const WITHOUT_BELL: u64 = 100;
+
+const FIBER: u64 = 112; // after #here. This one and the next three are of std/internal/loop.ty
+const F_LOOP: u64 = 64;
+const L_PARK: u64 = 16;
+const LOT_ROUSE: u64 = 8;
 
 // True in a task and in the body of a scope.
 export function isInside(): boolean {
@@ -32,6 +37,56 @@ export function listenHere(): u64 {
   return listen();
 }
 
+// True in an `async` task, and in the body of a scope that has them: what waits gives its turn to the others.
+export function isFiber(): boolean {
+  return word(#here() + FIBER) !== 0;
+}
+
+// As #isLoose, for what waits alone. Std/internal/loop.ty sees to that for the others.
+export function isLooseHere(): boolean {
+  return !isFiber() && #isLoose();
+}
+
+// As waitWhile, and in an `async` task the others go on meanwhile.
+export function restWhile(address: u64, value: u64, time: u64): void {
+  const fiber = word(#here() + FIBER);
+  if (fiber === 0) {
+    waitWhile(address, value, time);
+  } else {
+    park(fiber, address, value, time, NOTHING, 0);
+  }
+}
+
+function park(fiber: u64, address: u64, value: u64, time: u64, socket: u64, what: u64): void {
+  const parks: (address: u64, value: u64, time: u64, socket: u64, what: u64) => void = #given(word(word(fiber + F_LOOP) + L_PARK));
+  parks(address, value, time, socket, what);
+}
+
+// Only in an `async` task: waits up to so many nanoseconds for the socket, if it is not NOTHING, or until it is cancelled.
+export function restFor(socket: u64, what: u64, time: u64): void {
+  const event = eventHere();
+  const seen = seenHere();
+  if (!#publish(event)) {
+    park(word(#here() + FIBER), event, seen, time, socket, what);
+  }
+  #publish(0);
+}
+
+// The same, also if it was cancelled: for what has to end before that.
+export function napFor(socket: u64, what: u64, time: u64): void {
+  park(word(#here() + FIBER), 0, 0, time, socket, what);
+}
+
+// As wake, and also for the `async` tasks that wait there, of any thread.
+export function rouse(address: u64, all: boolean): void {
+  wake(address, all);
+  const lot = word(#lot());
+  if (lot !== 0 && word(lot) !== 0) {
+    const rouses: (address: u64, all: boolean) => void = #given(word(lot + LOT_ROUSE));
+    rouses(address, all);
+  }
+}
+
 // How many milliseconds to wait at once, of these. If the system refused the bell, nobody can wake who waits, which then
 // looks many times.
 export function lookAgain(bell: u64, ms: u64): u64 {
@@ -42,21 +97,24 @@ export function wasStopped(bell: u64): boolean {
   return wasRung(bell);
 }
 
-// Waits for that moment of steady, or until it is cancelled: who cancels changes the number at eventHere.
+// Waits for that moment of steady, or until it is cancelled: who cancels changes the number at eventHere. In an `async` task
+// the others have a turn, also if it is now.
 export function restHere(end: u64): void {
   const event = eventHere();
-  let isLoose = #isLoose();
+  let isLoose = isLooseHere();
+  let hasTurn = !isFiber();
   while (true) {
     const now = steadyHere();
-    if (now >= end) {
+    if (now >= end && hasTurn) {
       break;
     }
-    const isLong = isLoose && end - now > IDLE * 1_000_000;
+    hasTurn = true;
+    const isLong = isLoose && now < end && end - now > IDLE * 1_000_000;
     const seen = seenHere();
     if (#publish(event)) {
       break;
     }
-    waitWhile(event, seen, isLong ? IDLE * 1_000_000 : end - now);
+    restWhile(event, seen, isLong ? IDLE * 1_000_000 : now >= end ? 0 : end - now);
     if (isLong) {
       isLoose = false;
       #settle();
@@ -82,7 +140,7 @@ export function runThen<E extends Error, F extends Effect>(run: () => void throw
 
 export function unlock(address: u64): void {
   if (#swap(address, FREE) === WANTED) {
-    wake(address, false);
+    rouse(address, false);
   }
 }
 

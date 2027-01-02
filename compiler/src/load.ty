@@ -409,6 +409,7 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
     text === "std/internal/system"
     || text === "std/internal/launch"
     || text === "std/internal/net"
+    || text === "std/internal/gate"
     || text === "std/internal/stop"
     || text === "std/internal/thread";
   const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}`

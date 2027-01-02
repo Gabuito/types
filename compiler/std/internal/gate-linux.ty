@@ -1,0 +1,95 @@
+// Where a thread with `async` tasks waits for their sockets, on Linux: see std/internal/loop.ty. gate-windows.ty has the same
+// functions. A gate is memory of #take.
+import { failed, NOTHING } from "std/internal/bytes";
+import { put, word } from "std/internal/contains";
+
+const CALL_READ: u64 = 0;
+const CALL_WRITE: u64 = 1;
+const CALL_CLOSE: u64 = 3;
+const CALL_POLLER_WAIT: u64 = 232; // epoll_wait
+const CALL_POLLER_SET: u64 = 233; // epoll_ctl
+const CALL_BELL: u64 = 290; // eventfd2
+const CALL_POLLER: u64 = 291; // epoll_create1
+const ONCE: u64 = 0x40000000; // EPOLLONESHOT
+
+const G_POLLER: u64 = 0;
+const G_BELL: u64 = 8;
+const G_ROOM: u64 = 16; // two words that the system reads or writes
+const G_EVENTS: u64 = 32; // 12 bytes each: what, and the fiber
+const MOST: u64 = 64;
+const G_ONE: u64 = 800; // what rings
+const GATE: u64 = 808;
+
+function ask(call: u64, a: u64, b: u64, c: u64, d: u64): u64 uses memory.raw {
+  // The system gets numbers, and addresses in the gate, which is there.
+  raw {
+    return #call(call, a, b, c, d, 0, 0);
+  }
+}
+
+// 0 if the system has no room for it.
+export function openGate(): u64 {
+  const gate = #take(GATE); // first, because this is what can end here
+  const poller = ask(CALL_POLLER, 0x80000, 0, 0, 0);
+  if (!failed(poller)) {
+    const bell = ask(CALL_BELL, 0, 0x80800, 0, 0);
+    put(gate + G_POLLER, poller);
+    put(gate + G_BELL, bell);
+    put(gate + G_ONE, 1);
+    put(gate + G_ROOM, 1); // to read, as often as it rings, and no fiber
+    if (!failed(bell) && !failed(ask(CALL_POLLER_SET, poller, 1, bell, gate + G_ROOM))) {
+      return gate;
+    }
+    if (!failed(bell)) {
+      ask(CALL_CLOSE, bell, 0, 0, 0);
+    }
+    ask(CALL_CLOSE, poller, 0, 0, 0);
+  }
+  #give(gate, GATE);
+  return 0;
+}
+
+export function closeGate(gate: u64): void {
+  ask(CALL_CLOSE, word(gate + G_POLLER), 0, 0, 0);
+  ask(CALL_CLOSE, word(gate + G_BELL), 0, 0, 0);
+  #give(gate, GATE);
+}
+
+// The next watchGate asks for no memory.
+export function readyRoom(_gate: u64): void {}
+
+// The next restGate also waits for this. False if the system refuses, as for a file, which is always ready.
+export function watchGate(gate: u64, socket: u64, what: u64, fiber: u64): boolean {
+  put(gate + G_ROOM, what | ONCE | fiber << 32);
+  put(gate + G_ROOM + 8, fiber >> 32);
+  // To add it, and if it is still there, to change it
+  return !failed(ask(CALL_POLLER_SET, word(gate + G_POLLER), 1, socket, gate + G_ROOM))
+    || !failed(ask(CALL_POLLER_SET, word(gate + G_POLLER), 3, socket, gate + G_ROOM));
+}
+
+// Before the fiber uses it, and nobody else closed it.
+export function forgetGate(gate: u64, socket: u64, _fiber: u64): void {
+  ask(CALL_POLLER_SET, word(gate + G_POLLER), 2, socket, gate + G_ROOM);
+}
+
+// Waits up to so many nanoseconds. Returns for how many readyGate has an answer.
+export function restGate(gate: u64, time: u64): u64 {
+  const ms = time === NOTHING ? NOTHING : Math.min(time / 1_000_000 + (time % 1_000_000 === 0 ? 0 : 1), 0x7fffffff);
+  const count = ask(CALL_POLLER_WAIT, word(gate + G_POLLER), gate + G_EVENTS, MOST, ms);
+  return count > MOST ? 0 : count;
+}
+
+// The fiber that can go on, or 0 for the bell
+export function readyGate(gate: u64, i: u64): u64 {
+  const event = gate + G_EVENTS + i * 12;
+  const fiber = word(event + 4);
+  if (fiber === 0) {
+    ask(CALL_READ, word(gate + G_BELL), gate + G_ROOM, 8, 0);
+  }
+  return fiber;
+}
+
+// From another thread, which keeps the gate open: that one does not wait any more, or not the next time.
+export function ringGate(gate: u64): void {
+  ask(CALL_WRITE, word(gate + G_BELL), gate + G_ONE, 8, 0);
+}

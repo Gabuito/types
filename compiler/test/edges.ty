@@ -66,10 +66,12 @@ function operate(kind: u32, n: u64, q: Channel<u64>, s: Shared<u64[]>, ref tasks
       cells.lock((all) => { all[0] = n; });
       break;
     case 11:
-      const outer = try alloc<u64>(5);
-      try scope((ref inside) => {
-        try inside.spawn(() => { outer[0] = n; });
-      });
+      if (n % 16 === 0) { // each one opens a thread, and the stack that scope asks for is that of many calls of reach
+        const outer = try alloc<u64>(5);
+        try scope((ref inside) => {
+          try inside.spawn(() => { outer[0] = n; });
+        });
+      }
       break;
     case 12:
       const read = try alloc<u64>(5);

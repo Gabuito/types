@@ -2711,6 +2711,26 @@ function fixes(m: Mutex<u32[]>): () => void { return () => { m.repair((ref all) 
 print(m.lock((ref all) => copy all)[0] + other.lock((ref all) => copy all)[0]);
 ---
 403000
+=== ok the stack of an async task ends, and the next tasks have stacks where that one was
+import { sleep } from "std/time";
+function deep(n: u32): u32 { return n === 0 ? 0 : 1 + deep(n - 1) + deep(0); }
+***
+const done = new Atomic<u32>(0);
+for (let round: u32 = 0; round < 3; round++) {
+  scope({ containDefects: true }, async (ref tasks) => {
+    for (let i: u32 = 0; i < 6; i++) {
+      tasks.spawn(async () => { await sleep(0); print(deep(100_000_000)); });
+      while (tasks.stats().finished <= i * 2) { await sleep(0); }
+      const good = tasks.spawn(async () => { await sleep(0); return deep(2000); });
+      const n = await good.join();
+      done.update((all) => all + n);
+      while (tasks.stats().finished <= i * 2 + 1) { await sleep(0); }
+    }
+  });
+}
+print(done.read());
+---
+36000
 === ok the stack of one async task ends several times, and something contains each one
 import { simulate, textResponse } from "std/http";
 import { sleep } from "std/time";

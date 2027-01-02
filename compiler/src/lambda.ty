@@ -861,7 +861,10 @@ function wrapFunction(
   m.func = f;
   m.block = 0;
   m.inTry = 0; // the literal only passes the errors on
-  call.detail = try noteNamed(ref m, n, callee, n.value);
+  const entry = try noteNamed(ref m, n, callee, n.value);
+  call.awaits = callee.isAsync ? n.at : 0; // as if written with await
+  entry.awaits = call.awaits;
+  call.detail = entry;
   m.func = outer;
   m.inTry = inTry;
   m.block = outerBlock;

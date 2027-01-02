@@ -156,11 +156,15 @@ function gives(): void throws ThreadFailed | ChannelClosed | OutOfMemory uses io
   try scope({ containDefects: true }, (ref tasks) => {
     try tasks.spawn(() => {
       const large = try alloc<u8>(5000);
+      const few = new Channel<own u8[]>(1);
+      try few.send(try alloc<u8>(100));
       takeAll(held);
       if (try fillPairs(held)) { // one block is left
+        print("one left");
         return try alloc<u8>(100);
       }
-      free(try held.receive()); // two blocks, and the pack of this one takes one of them
+      print("none left");
+      free(try few.receive()); // two blocks, and the pack of this one takes one of them
       try held.send(large);
       return try alloc<u8>(100);
     });

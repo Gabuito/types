@@ -117,7 +117,7 @@ for (const { file, debug } of build("together")) jobs.push(["together", async ()
 for (const { file, debug } of build("taken")) if (debug) jobs.push(["taken", async () => {
   const ended = await start([file, `${HEAP}`], false, undefined, { TYPES_HEAP_LIMIT: `${HEAP}` }).ended;
   const kinds = [...ended.out.matchAll(/^\d \d+ (\d+) (\d+)$/gm)].map(([, stopped, lost]) => [Number(stopped) > 50, lost]);
-  expect("taken", [ended.exit, kinds, clean(debug, ended.err)], [0, Array(7).fill([true, "0"]), true], ended.out + ended.err.slice(-500));
+  expect("taken", [ended.exit, kinds, clean(debug, ended.err)], [0, Array(8).fill([true, "0"]), true], ended.out + ended.err.slice(-500));
 }]);
 
 // The steps around what a program writes, in scarce.ty: a result, an error, a region, a Mutex and a repair with no memory for it.
@@ -130,6 +130,11 @@ for (const { file, debug } of build("scarce")) {
     ["mutex", "40000000\nend\n", 0], ["thrown", "1500000\nend\n", 0], ["fallen", "1500000\nend\n", 0]);
   for (const [kind, out, exit] of wanted) jobs.push(["scarce", async () => {
     const ended = await start([file, kind], limited !== null).ended;
+    if (kind === "given") { // it says how the memory ended, and the defect is that of its result
+      const left = /^(one|none) left\n/.exec(ended.out)?.[1];
+      console.log(`scarce given ${debug}: ${left} left`);
+      ended.out = left !== undefined && ended.err.includes("memory exhausted") ? ended.out.slice(left.length + 6) : `not tested: ${ended.out}`;
+    }
     expect(`scarce ${kind} ${debug}`, [ended.exit, ended.out, exit !== 0 || !debug || isLeft(kind, ended.err)], [exit, out, true], ended.err);
   }]);
 }

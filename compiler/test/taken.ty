@@ -3,11 +3,12 @@
 // The argument is that limit. Each round leaves 16 bytes less than the one before for what comes after a large text.
 import { Response, simulate, textResponse } from "std/http";
 import { memoryStats } from "std/memory";
-import { InvalidCores, scope, ThreadFailed } from "std/thread";
+import { listen, NetFailed } from "std/net";
+import { Atomic, InvalidCores, scope, ThreadFailed } from "std/thread";
 
 const ROUNDS: usize = 300;
 
-function one(n: u32): u32 throws OutOfMemory | ThreadFailed | InvalidCores uses thread.start {
+function one(n: u32, port: Atomic<u32>): u32 throws OutOfMemory | ThreadFailed | InvalidCores | NetFailed uses thread.start, net.listen {
   const first = try alloc<u32>(5);
   const second = try alloc<u32>(7);
   switch (n) {
@@ -40,6 +41,11 @@ function one(n: u32): u32 throws OutOfMemory | ThreadFailed | InvalidCores uses 
         const few: u32[] = [first[0], second[1]];
         return few[n];
       });
+    case 7: // a resource between two others
+      const listener = try listen({ port: 0 });
+      port.write(u32(listener.port()));
+      try scope({ cores: [100_000] }, (ref _tasks) => { first[0] = u32(listener.port()) + second[1]; });
+      return 2;
     default:
       return try scope((ref tasks) => {
         for (let i: u32 = 0; i < 20; i++) { // the places of those that went away are used again
@@ -53,9 +59,10 @@ function one(n: u32): u32 throws OutOfMemory | ThreadFailed | InvalidCores uses 
 }
 
 
-export function main(): void uses io.out, io.err, os.args, thread.start, memory.read {
+export function main(): void uses io.out, io.err, os.args, thread.start, memory.read, net.listen {
   const limit = parse<usize>(args()[0]) ?? 0;
-  for (let kind: u32 = 0; kind < 7; kind++) {
+  const port = new Atomic<u32>(0);
+  for (let kind: u32 = 0; kind < 8; kind++) {
     let ended: u32 = 0;
     let good: u32 = 0;
     let lost: u64 = 0;
@@ -64,12 +71,13 @@ export function main(): void uses io.out, io.err, os.args, thread.start, memory.
       const text = simulate("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", { containDefects: true }, (_request): Response => {
         const large = "x".repeat(limit - 5_000 + round * 16);
         try {
-          return textResponse(200, `${try one(kind)} ${large.length}`);
+          return textResponse(200, `${try one(kind, port)} ${large.length}`);
         } catch (error) {
           switch (error.kind) {
             case "OutOfMemory":
             case "ThreadFailed":
             case "InvalidCores":
+            case "NetFailed":
               return textResponse(200, "refused");
           }
         }
@@ -80,6 +88,16 @@ export function main(): void uses io.out, io.err, os.args, thread.start, memory.
         ended++;
       }
       lost += memoryStats().ownBytes - before;
+      if (port.read() !== 0) { // it is closed, so there is room for another one
+        try {
+          const _same = try listen({ port: u16(port.read()) });
+        } catch (error) {
+          switch (error.kind) {
+            case "NetFailed": lost++;
+          }
+        }
+        port.write(0);
+      }
     }
     print(`${kind} ${good} ${ended} ${lost}`);
   }

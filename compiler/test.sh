@@ -60,12 +60,14 @@ wait
 # Alone, as it gives run 75 ms after its time limit: with thirty tests beside it, the system alone can take twice that.
 start 5-processos process.ts
 wait
+# Alone, as it gives 6 MB of JSON three seconds: alone it takes a tenth of that, and with thirty tests beside it, all of it.
+start 5-json json.ts --seed "$seed"
+wait
 start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
 start 5-colecoes-coleta collections.ts --seed "$((seed + 100))" --thousands 200 --collect
 start 5-hash hash.ts
 start 5-std std.ts
-start 5-json json.ts --seed "$seed"
 start 5-rede net.ts
 start 5-http http.ts
 start 5-presas inside.ts

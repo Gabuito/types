@@ -3,12 +3,13 @@
 import { NOTHING } from "std/internal/bytes";
 import { put, RELIEF, word } from "std/internal/contains";
 
-export const ANSWER_SIZE: u64 = 48;
+export const ANSWER_SIZE: u64 = 56;
 const LEFT: u64 = 0; // how many bytes it can ask for until it is measured
 const KEEPS: u64 = 8;
 const STACK: u64 = 16; // where it starts in the stack of the server, or 0 if it has one of its own
 const HERE: u64 = 1; // the runtime says it
 const NEEDED: u64 = 32; // after RELIEF: how many bytes there are none of, or 0 if it is time to measure it
+const ASKED: u64 = 48; // and then, the size of the large object that it asks for, or 0
 
 const ANSWER: u64 = 120; // after #here: the one that runs there, or 0
 const STATE: u64 = 384; // from #here to the state
@@ -62,6 +63,11 @@ export function keptBy(answer: u64): u64 {
   return word(answer + KEEPS);
 }
 
+// And if the limit is enough, with what it asks for now
+export function fits(answer: u64, limit: u64): boolean {
+  return word(answer + KEEPS) + word(answer + ASKED) <= limit;
+}
+
 export function forgetKept(answer: u64): void {
   put(answer + KEEPS, 0);
 }
@@ -81,5 +87,5 @@ export function goesOn(answer: u64, limit: u64): boolean {
   forgetKept(answer);
   #measure();
   measureAfter(answer, limit);
-  return keptBy(answer) <= limit;
+  return fits(answer, limit);
 }

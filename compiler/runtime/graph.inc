@@ -51,9 +51,12 @@ graph_copy:
         xor     ebp, ebp
         mov     rax, [rbx+HP_SINCE]     ; if it is time to collect, now is better than in the middle
         cmp     rax, [rbx+HP_TRIGGER]
-        jb      .ready
+        jb      .in_time
         call    gc_collect
-.ready: push    qword [rbx+HP_TRIGGER]
+.in_time:
+        call    gc_due
+        jnc     exhausted
+        push    qword [rbx+HP_TRIGGER]
         push    qword [rbx+HP_STRESS]
         mov     rax, -1
         mov     [rbx+HP_TRIGGER], rax

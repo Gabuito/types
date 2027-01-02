@@ -14,7 +14,7 @@ import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
 import { CONTAINS, CONTEXT_SIZE, ENDED, enterContext, isContained, leaveContext, passOn, put, recover, RELIEF, RELIEVED, WAS_EXHAUSTED, word } from "std/internal/contains";
 import {
-  answerHere, enterAnswer, forgetKept, giveAnswer, giveTo, goesOn, isMeasuring, keptBy, measureAfter, newAnswer, Relief, startAnswer,
+  answerHere, enterAnswer, fits, forgetKept, giveAnswer, giveTo, goesOn, isMeasuring, keptBy, measureAfter, newAnswer, Relief, startAnswer,
 } from "std/internal/answers";
 import {
   arrive, awakeFiber, cancelFiber, closeLoop, endFiber, giveTurn, here, hereOf, leaveFiber, openFiber, openLoop, sleptHere, startFiber,
@@ -890,6 +890,7 @@ interface Client {
 interface Network {
   readonly name: string;
   holds: u64;
+  kept: u64; // the part of it of requests that an async answer has, which cannot be closed: see heaviest
 }
 
 // The whole server. Its clock stops while answer runs.
@@ -1230,7 +1231,7 @@ function networkAt(ref h: Hall, name: string): Network {
     }
     h.networks = all;
   }
-  const network: Network = { name, holds: 0 };
+  const network: Network = { name, holds: 0, kept: 0 };
   h.networks.set(name, network);
   return network;
 }
@@ -1266,11 +1267,20 @@ function goodbye(ref h: Hall): boolean {
   return h.count > 0;
 }
 
+// What this client holds, if its async answer ends, can be let go to make room.
+function endAnswer(ref c: Client): void {
+  if (c.stage === "answering") {
+    c.network.kept -= c.holds;
+    c.stage = "reading";
+  }
+}
+
 // Nothing here asks for memory.
 function leave(ref h: Hall, ref c: Client): void {
   if (c.stage === "closed") {
     return;
   }
+  endAnswer(ref c);
   c.stage = "closed";
   hold(ref h, ref c, 0);
   closeSocketOf(ref h, ref c);
@@ -1425,12 +1435,19 @@ function awaitMore(ref h: Hall, ref c: Client): void {
 
 // Counts again what this client holds. False if there is no place for it.
 function settle(ref h: Hall, ref c: Client): boolean {
-  const t = c.talk;
-  const target = t.path.length + t.query.length + (t.authority ?? "").length;
+  return holdAll(ref h, ref c, weightOf(c.talk) + c.talk.held.length + c.head.length + c.body.length);
+}
+
+// Of the request
+function weightOf(t: Talk): usize {
+  return t.path.length + t.query.length + (t.authority ?? "").length + t.used + t.headers.length * 64 + t.body.length;
+}
+
+function holdAll(ref h: Hall, ref c: Client, bytes: usize): boolean {
   if (c.holds === 0) {
     c.since = h.now;
   }
-  hold(ref h, ref c, u64(t.held.length + target + t.used + t.headers.length * 64 + t.body.length + c.head.length + c.body.length));
+  hold(ref h, ref c, u64(bytes));
   return h.held <= u64(h.limits.memory) || makeRoom(ref h, ref c);
 }
 
@@ -1445,7 +1462,7 @@ function hold(ref h: Hall, ref c: Client, holds: u64): void {
 // long. False if that network has only this client, which is who asked for more.
 function makeRoom(ref h: Hall, ref c: Client): boolean {
   while (h.held > u64(h.limits.memory)) {
-    const chosen = heaviest(h, c.id);
+    const chosen = heaviest(h, c.id, false);
     if (chosen === null) {
       return false;
     }
@@ -1454,18 +1471,25 @@ function makeRoom(ref h: Hall, ref c: Client): boolean {
   return true;
 }
 
-// Who makeRoom closes next, which is not the client with this number. It asks for no memory.
-function heaviest(h: Hall, except: u64): Client | null {
+// Who makeRoom closes next, which is not the client with this number, nor one with an async answer: that goes on, with the
+// request. Of the network that holds the most or, if one has to be closed, of that with the most that can be. It asks for
+// no memory.
+function heaviest(h: Hall, except: u64, hasTo: boolean): Client | null {
   let network: Network | null = null;
+  let most: u64 = 0;
   for (const one of h.clients) {
-    if (one !== null && one.network.holds > (network === null ? 0 : network.holds)) {
-      network = one.network;
+    if (one !== null) {
+      const holds = one.network.holds - (hasTo ? one.network.kept : 0);
+      if (holds > most) {
+        network = one.network;
+        most = holds;
+      }
     }
   }
   let chosen: Client | null = null;
   let weight: f64 = -1.0;
   for (const one of h.clients) {
-    if (one !== null && one.network === network && one.id !== except && one.holds > 0) {
+    if (one !== null && one.network === network && one.id !== except && one.holds > 0 && one.stage !== "answering") {
       const its = f64(one.holds) * f64(h.now - one.since);
       if (its > weight) {
         chosen = one;
@@ -1484,7 +1508,7 @@ function makeMemory(ref h: Hall, context: u64): boolean {
   const doing = h.doing;
   let freed: u64 = 0;
   while (freed < wanted) {
-    const one = heaviest(h, doing === null ? 0 : doing.id);
+    const one = heaviest(h, doing === null ? 0 : doing.id, true);
     if (one === null) {
       break;
     }
@@ -1658,6 +1682,7 @@ interface Running {
 }
 
 interface Answers {
+  isOver: boolean; // the server is, so server.stop() does nothing
   all: Running[];
   first: Running | null; // those that ended, and the server did not see it yet
   last: Running | null;
@@ -1675,17 +1700,25 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
   const contains = isAlone || isContained();
   const opened = openLoop();
   const mine = here();
-  const answers: Answers = { all: [], first: null, last: null };
+  const answers: Answers = { isOver: false, all: [], first: null, last: null };
   const server: ServerControl = {
     stop: () => {
       hall.isAsked = true;
-      awakeFiber(mine);
+      if (!answers.isOver) {
+        awakeFiber(mine);
+      }
     },
   };
   const relief: Relief = { run: () => chooses(ref answers, limits.answer, isAlone) };
   const starts: (ref client: Client) => void uses io.err, F = (ref client) => {
+    const weight = weightOf(client.talk);
     const request = takeRequest(ref client.talk);
     keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
+    if (!holdAll(ref hall, ref client, weight + client.talk.held.length)) { // the answer has the request until it ends
+      refuse(ref hall, ref client, 503, client.talk.isHead);
+      enqueue(ref hall, ref client);
+      return;
+    }
     const run: () => Response uses F = () => answer(request, server);
     const one: Running = { client, talk: client.talk, context: 0, record: 0, fiber: 0, isChosen: false, place: answers.all.length, next: null, response: null, why: 0 };
     const telling = newTelling(one.talk);
@@ -1722,6 +1755,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     one.fiber = openFiber(all, ANSWER_STACK); // the last that asks for memory
     giveTo(hereOf(one.fiber), one.record);
     client.stage = "answering";
+    client.network.kept += client.holds;
     client.deadline = NOTHING;
     startFiber(one.fiber);
   };
@@ -1730,7 +1764,9 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     const slept = sleptHere();
     giveTurn();
     const count = waitAny(ref hall.poller, answers.first !== null || (hall.isAsked && !hall.stops) ? 0 : ms);
-    hall.lost += steady() - before - (sleptHere() - slept); // while others ran
+    const lost = steady() - before - (sleptHere() - slept); // while others ran
+    hall.lost += lost;
+    hall.stopAt = hall.stopAt === NOTHING ? NOTHING : hall.stopAt - Math.min(lost, hall.stopAt); // that one counts all of the time
     return count;
   };
   const rounds: () => void throws NetFailed uses io.err, net.listen, F = () => {
@@ -1748,6 +1784,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
         hall.shortAt = one.response === null ? hall.shortAt : NOTHING;
         if (client.stage === "answering") {
           hall.doing = client;
+          endAnswer(ref client);
           reply(ref hall, ref client, one.response);
           enqueue(ref hall, ref client);
           hall.doing = null;
@@ -1771,6 +1808,9 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
   };
   try keepServing(ref hall, ref contexts, options, rounds, () => {
     dropUnstarted(ref answers);
+    while (answers.first !== null) { // their stacks went back
+      takeEnded(ref answers);
+    }
     for (const one of answers.all) {
       cancelFiber(one.fiber, one.context);
     }
@@ -1781,6 +1821,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
         napFor(NOTHING, 0, NOTHING);
       }
     }
+    answers.isOver = true;
     if (opened) {
       closeLoop();
     }
@@ -1831,7 +1872,7 @@ function chooses(ref answers: Answers, limit: u64, isAlone: boolean): boolean {
   #measure();
   if (isAsked) {
     measureAfter(mine, limit);
-    return keptBy(mine) <= limit;
+    return fits(mine, limit);
   }
   let chosen: Running | null = null;
   let most: u64 = 0;

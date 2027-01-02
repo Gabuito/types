@@ -2,7 +2,7 @@
 import { Request, Response, serve, ServeOptions, simulate, textResponse } from "std/http";
 import { memoryStats } from "std/memory";
 import { listen, NetFailed } from "std/net";
-import { scope } from "std/thread";
+import { Mutex, scope } from "std/thread";
 import { elapsed, sleep } from "std/time";
 
 interface Piece {
@@ -69,6 +69,9 @@ function deep(held: Held, n: u64): usize {
 
 function plain(request: Request, ref stored: Held): Response {
   const n = numbers(request);
+  if (n[1] > 5) {
+    return crosses(request);
+  }
   if (n[1] === 3) { // in what the server has
     keep(ref stored, 0, n[0]);
     return textResponse(200, "stored");
@@ -86,6 +89,10 @@ function plain(request: Request, ref stored: Held): Response {
 
 async function waiting(request: Request, ref stored: Held): Promise<Response> uses time.sleep {
   const n = numbers(request);
+  if (n[1] > 5) {
+    await sleep(0);
+    return await crosses(request);
+  }
   if (n[1] === 3) {
     keep(ref stored, 0, n[0]);
     await sleep(0);
@@ -116,6 +123,43 @@ async function waiting(request: Request, ref stored: Held): Promise<Response> us
   }
   await sleep(0);
   return textResponse(200, `${sizeOf(held)}`);
+}
+
+// Form 6 copies what it keeps many times, in form 7 values cross to a Mutex and back, form 8 is one large object and form 9
+// asks for one, leaves it, and keeps little.
+async function crosses(request: Request): Promise<Response> {
+  const n = numbers(request);
+  let size: usize = 0;
+  if (n[1] === 8) {
+    size = "x".repeat(usize(n[0])).length;
+  } else if (n[1] === 9) {
+    for (let i: u32 = 0; i < 20; i++) {
+      size += "x".repeat(usize(n[0])).length;
+    }
+  } else if (n[1] === 7) {
+    const m = new Mutex<Held>({ lists: [], pieces: null, places: new Map() });
+    for (let i: u64 = 0; i < 10; i++) {
+      let lists: u64[][] = [];
+      for (let j: u64 = 0; j < n[0] / 1000; j++) {
+        lists.push([...new Array<u64>(124).fill(j), i]);
+      }
+      const one = copy lists;
+      await m.lock((ref all) => { all.lists = copy one; });
+      size = (await m.lock((ref all) => copy all.lists)).length;
+      waste(n[2] / 10);
+    }
+  } else {
+    let held = newHeld();
+    keep(ref held, 0, n[0] / 2);
+    keep(ref held, 1, n[0] / 2);
+    let other = copy held;
+    for (let i: u32 = 0; i < 20; i++) {
+      other = copy held;
+      waste(n[2] / 20);
+    }
+    size = sizeOf(other) + sizeOf(held);
+  }
+  return textResponse(200, `${size}`);
 }
 
 // The same requests, one after the other, and what each got

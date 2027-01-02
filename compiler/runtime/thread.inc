@@ -285,8 +285,11 @@ cross:  call    stack_room
         jnz     .find
         mov     rax, [rbx+HP_SINCE]     ; as in graph_copy
         cmp     rax, [rbx+HP_TRIGGER]
-        jb      .find
+        jb      .in_time
         call    gc_collect
+.in_time:
+        call    gc_due
+        jnc     set_lost
 .find:  mov     rax, [rsp+CR_ROOT]
         call    .meet
         xor     r14d, r14d

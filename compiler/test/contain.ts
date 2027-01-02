@@ -251,7 +251,8 @@ if (limited !== null) {
 
 // ---------------------------------------------------------------- what each answer keeps, in answers.ty
 // /kept/form/garbage. Form 3 stores it in what the server has, and in form 4 an `async` task of the answer keeps half of it.
-const COSTS = [2.1, 1.1, 1.2, 0, 1.3]; // what the memory of each form takes, by byte asked for
+// Form 6 copies what it has, in form 7 it crosses to a Mutex and back, 8 is one large object, and 9 is one after the other.
+const COSTS = [2.1, 1.1, 1.2, 0, 1.3, 0, 4.8, 3.6, 1, 1.5]; // what the memory of each form takes, by byte asked for
 const answerers = build("answers");
 let state = BigInt(seed) * 2654435761n + 1n;
 const draw = (below: number) => {
@@ -262,7 +263,7 @@ for (let i = 0; i < count; i++) {
   const isAsync = draw(2) === 1;
   const limit = 300_000 + draw(3_000_000);
   const asked = Array.from({ length: 12 }, () => {
-    const form = draw(isAsync ? 5 : 4);
+    const form = [0, 1, 2, 3, 6, 7, 8, 9, 4][draw(isAsync ? 9 : 8)]!;
     const isOver = draw(2) === 1;
     const kept = Math.floor(limit * (isOver ? 2.3 + draw(10) / 10 : draw(8) / 10) / (form === 3 ? 1 : COSTS[form]!));
     return { path: `/${kept}/${form}/${draw(3) * limit}`, wanted: isOver && form !== 3 ? "503" : "200" };
@@ -282,7 +283,7 @@ for (const { file, debug } of answerers) {
   serving("together", true, false, debug, async (port) => {
     const paths = Array.from({ length: 60 }, () => {
       const isOver = draw(3) === 0;
-      const form = [0, 1, 2, 4][draw(4)]!;
+      const form = [0, 1, 2, 4, 6, 7, 8, 9][draw(8)]!;
       return { path: `/${Math.floor((isOver ? 2_400_000 : draw(700_000)) / COSTS[form]!)}/${form}/${draw(3) * 1_000_000}`, isOver };
     });
     await Promise.all(paths.map(async ({ path, isOver }) => expect(`together ${path}`, (await ask(port, path)).slice(0, 3), isOver ? "503" : "200")));
@@ -321,6 +322,51 @@ if (wine === null) serving("parked", true, false, false, async (port) => {
 }, ({ exit, err }) => expect("end of parked", exit, 0, err), [answerers[0]!.file, "serve", "0", "true"]);
 serving("over", false, false, false, async (port) => expect("without containing", await ask(port, "/2500000/0/0"), "closed"), ({ exit, err }) =>
   expect("exit without containing", [exit, err.includes("memory exhausted\n")], [105, true], err), [answerers[0]!.file, "serve", "1000000", "false"]);
+
+// Servers with `async` answers that end, or that are full, in the middle of something: busy.ty
+for (const { file, debug } of build("busy")) {
+  const mib = 1024 * 1024;
+  // Answers that wait, with a body of this size each, and what memoryLimit lets run at a time
+  for (const [size, limit, most] of [[900_000, 4 * mib, 4], [50_000, mib, 20]] as const) serving("bodies", true, false, debug, async (port) => {
+    const all = await Promise.all(Array.from({ length: most * 2 + 6 }, () => ask(port, "/wait", size)));
+    const seen = Number((await ask(port, "/most")).slice(4));
+    const good = all.filter((text) => text === `200 ${size}`).length;
+    expect(`bodies ${size}`, [seen > most / 2 && seen <= most, good === seen, all.every((text) => /^(200|503) |^closed$/.test(text))], [true, true, true], `${seen} ${all.join(" ")}`);
+    expect("after them", await ask(port, "/"), "200 ok");
+    await ask(port, "/stop");
+  }, ({ exit, out, err }) => expect("end of bodies", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${limit}`, "false"]);
+  // stopTimeout also comes with an answer that always has something to do
+  serving("forever", true, false, debug, async (port) => {
+    const held = ask(port, "/forever");
+    await pause(200);
+    await ask(port, "/stop");
+    expect("forever", await Promise.race([held, pause(4000).then(() => "still there")]), "closed");
+  }, ({ exit, out, err }) => expect("end of forever", [exit, out.endsWith("stopped\n"), clean(debug, err)], [0, true, true], err), [file, "full", `${mib}`, "false"]);
+  for (const contains of [true, false]) serving("cancelled", contains, false, debug, async (port) => {
+    const held = ask(port, "/wait");
+    await pause(100);
+    await Promise.all([ask(port, "/"), ask(port, "/"), ask(port, "/"), held]);
+  }, ({ exit, out, err }) => expect("end of cancelled", [exit, out.endsWith("broken\nstopped\n"), clean(debug, err)], [0, true, true], err), [file, "cancelled", `${contains}`]);
+  for (const kind of ["late", "several"]) jobs.push(["servers", async () => {
+    const ports: number[] = [];
+    let slow = 0;
+    const all: Promise<void>[] = [];
+    const use = async (port: number) => {
+      for (let i = 0; i < 40; i++) {
+        const start = Date.now();
+        expect(`${kind} ${i}`, await ask(port, i % 8 === 7 ? "/wait" : "/"), i % 8 === 7 ? "200 0" : "200 ok");
+        if (i % 8 !== 7 && Date.now() - start > 80) slow++;
+      }
+      await ask(port, "/stop");
+    };
+    const { exit, out, err } = await start([file, kind], false, (text) => {
+      const seen = [...text.matchAll(/port (\d+)\r?\n/g)].map(([, port]) => Number(port));
+      for (const port of seen.slice(ports.length)) { ports.push(port); all.push(use(port)); }
+    }).ended;
+    await Promise.all(all);
+    expect(`end of ${kind}`, [exit, ports.length, out.endsWith("stopped\n"), slow < 12, clean(debug, err)], [0, 3, true, true, true], `${slow} ${err}`);
+  }]);
+}
 
 await Promise.all(Array.from({ length: 3 }, async () => {
   for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) if (only === null || job[0].endsWith(only)) await job[1]();

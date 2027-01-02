@@ -1,0 +1,134 @@
+// Servers with `async` answers that end, or that are full, in the middle of something: what contain.ts asks for, by the
+// first argument.
+import { Request, Response, serve, ServerControl, textResponse } from "std/http";
+import { listen, NetFailed } from "std/net";
+import { Channel, ChannelClosed, scope } from "std/thread";
+import { sleep } from "std/time";
+
+class Broken extends Error {}
+
+interface Seen {
+  now: u32;
+  most: u32;
+  control: ServerControl | null;
+}
+
+function newSeen(): Seen {
+  return { now: 0, most: 0, control: null };
+}
+
+async function answer(request: Request, control: ServerControl, ref seen: Seen): Promise<Response> uses time.sleep {
+  switch (request.path) {
+    case "/stop":
+      control.stop();
+      return textResponse(200, "");
+    case "/forever": // with something to do each time
+      while (true) {
+        await sleep(0);
+      }
+    case "/most":
+      return textResponse(200, `${seen.most}`);
+    case "/wait":
+      seen.now++;
+      seen.most = Math.max(seen.most, seen.now);
+      await sleep(1000);
+      seen.now--;
+      return textResponse(200, `${request.body.length}`);
+    default:
+      return textResponse(200, "ok");
+  }
+}
+
+// The requests that wait are what memoryLimit counts.
+function full(limit: usize, isOne: boolean): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+  let seen = newSeen();
+  const listener = try listen({ port: 0 });
+  print(`port ${listener.port()}`);
+  try serve(listener, { memoryLimit: limit, connectionLimit: isOne ? 8 : 100, stopTimeout: 500 }, async (request, control) => await answer(request, control, ref seen));
+}
+
+// What an answer does ends the body of the scope, where the server is, before the server sees that the answer ended.
+function cancelled(contains: boolean): void throws NetFailed | ChannelClosed uses io.out, io.err, net.listen, thread.start, time.sleep {
+  const listener = try listen({ port: 0 });
+  print(`port ${listener.port()}`);
+  const go = new Channel<u32>(8);
+  try {
+    try scope(async (ref tasks) => {
+      tasks.spawn(async () => {
+        const _one = try await go.receive();
+        throw new Broken();
+      });
+      try await serve(listener, { containDefects: contains }, async (request) => {
+        if (request.path === "/wait") {
+          await sleep(5000);
+        }
+        try {
+          try await go.send(1);
+        } catch (e) {
+          switch (e.kind) { case "ChannelClosed": break; }
+        }
+        return textResponse(200, "ok");
+      });
+    });
+  } catch (e) {
+    switch (e.kind) { case "Broken": print("broken"); break; case "NetFailed": throw e; case "ChannelClosed": throw e; }
+  }
+}
+
+// Stop, once the server is over, in the thread and in a task that ended
+function late(): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+  let seen = newSeen();
+  let first = true;
+  for (let i: u32 = 0; i < 2; i++) {
+    const listener = try listen({ port: 0 });
+    print(`port ${listener.port()}`);
+    try serve(listener, {}, async (request, control) => {
+      seen.control = control;
+      return await answer(request, control, ref seen);
+    });
+    seen.control!.stop();
+    first = false;
+  }
+  try scope(async (ref tasks) => {
+    const listener = try await listen({ port: 0 });
+    print(`port ${listener.port()}`);
+    await tasks.spawn(async () => {
+      try await serve(listener, {}, async (request, control) => {
+        seen.control = control;
+        return await answer(request, control, ref seen);
+      });
+    }).join();
+    seen.control!.stop();
+    await sleep(10);
+    seen.control!.stop();
+  });
+  print(first);
+}
+
+// Several in the same thread
+function several(): void throws NetFailed uses io.out, io.err, net.listen, time.sleep {
+  let seen = newSeen();
+  try scope(async (ref tasks) => {
+    for (let i: u32 = 0; i < 3; i++) {
+      tasks.spawn(async () => {
+        const listener = try await listen({ port: 0 });
+        print(`port ${listener.port()}`);
+        try await serve(listener, {}, async (request, control) => await answer(request, control, ref seen));
+      });
+    }
+  });
+}
+
+export function main(): void uses io.out, io.err, os.args, net.listen, thread.start, time.sleep {
+  const a = args();
+  try {
+    switch (a[0]) {
+      case "full": try full(parse<usize>(a[1]) ?? 0, a[2] === "true"); break;
+      case "cancelled": try cancelled(a[1] === "true"); break;
+      case "late": try late(); break;
+      case "several": try several(); break;
+      default: break;
+    }
+    print("stopped");
+  } catch (e) { switch (e.kind) { case "NetFailed": print(e.reason); break; case "ChannelClosed": print("closed"); break; } }
+}

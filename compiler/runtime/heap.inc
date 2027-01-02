@@ -555,8 +555,10 @@ gc_refill:
         mov     r15d, 1
         jmp     .block
 .measure:
-        xor     eax, eax
-        call    gc_relief
+        cmp     qword [rbx+HP_COPYING], 0
+        jne     .run_out                ; the next time that it asks for some, after the copy
+        xor     edx, edx
+        call    gc_measure
         jc      .run_out
         jmp     exhausted
 .got:   mov     [rbx+HP_CURRENT+r12*8], rax
@@ -573,6 +575,26 @@ gc_refill:
         mov     [r8+B_END], rax
         mov     qword [r8+B_FRESH], 1
         jmp     .block
+
+; gc_due: before a copy, which cannot be stopped in the middle. Rbx = heap. No carry if the answer that runs here keeps too
+; much.
+gc_due: mov     rax, [rbx+HP_GIVEN]
+        add     rax, [rbx+HP_SINCE]
+        cmp     rax, [rbx+HP_MEASURE]
+        jb      .r                      ; with the carry
+        xor     edx, edx
+        jmp     gc_measure
+.r:     ret
+
+; gc_measure: the answer that runs here has to be measured, with a large object of rdx bytes, or 0, that it asks for. Rbx =
+; heap. The carry is as in gc_relief.
+gc_measure:
+        THREAD  r10
+        mov     r11, [r10+TH_ANSWER]
+        test    r11, r11
+        jz      .none
+        mov     [r11+A_ASKED], rdx
+.none:  xor     eax, eax                ; goes on
 
 ; gc_relief: there is no memory for rax bytes, or the answer that runs here has to be measured, if it is 0. Rbx = heap. The
 ; carry is set if who contains what runs made some, or if the answer can go on: see std/internal/contains.ty and
@@ -616,10 +638,13 @@ gc_large:
         call    gc_careful
 .size:  mov     rax, [rbx+HP_GIVEN]
         add     rax, [rbx+HP_SINCE]
+        add     rax, r12
         cmp     rax, [rbx+HP_MEASURE]
         jb      .blocks
-        xor     eax, eax
-        call    gc_relief
+        cmp     qword [rbx+HP_COPYING], 0
+        jne     .blocks
+        mov     rdx, r12
+        call    gc_measure
         jnc     exhausted
 .blocks:
         lea     r13, [r12+B_DATA+BLOCK-1]

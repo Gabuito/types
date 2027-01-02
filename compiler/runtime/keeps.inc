@@ -30,6 +30,15 @@ answer_here:
         jne     .left
         lea     rdx, [rsp+16]
         mov     [rcx+A_STACK], rdx
+        call    stack_room
+        push    rcx                     ; What the one before left in the stack would count for this one, where it does not
+        push    rdi                     ; write before it is measured. This is most of it.
+        mov     ecx, 4096 / 8
+        lea     rdi, [rsp-4096]
+        xor     eax, eax
+        rep     stosq
+        pop     rdi
+        pop     rcx
 .left:  mov     rdx, [rcx+A_LEFT]
         add     rdx, r8
 .set:   mov     [r11+HP_MEASURE], rdx

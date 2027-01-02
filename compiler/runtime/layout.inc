@@ -78,6 +78,7 @@
 %define A_RELIEF     24                 ; as in a context, and what relieve needs
 %define A_NEEDED     32
 %define A_HEAP       40                 ; that of the server
+%define A_ASKED      48                 ; if it is measured for a large object, its size, or 0
 
 ; --- an `async` task ---
 ; At the end of its stack, after its state. The body of a `scope` that has them also has one, in other memory. What comes

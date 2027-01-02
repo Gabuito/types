@@ -1,0 +1,30 @@
+// For a program without std/thread and without `async`, where nothing calls these: see loop.ty.
+export function here(): u64 {
+  return 0;
+}
+
+export function openLoop(): boolean {
+  return false;
+}
+
+export function closeLoop(): void {}
+
+export function openFiber<F extends Effect>(_run: (fiber: u64) => void uses F, _stack: u64): u64 {
+  return 0;
+}
+
+export function startFiber(_fiber: u64): void {}
+
+export function arrive(): void {}
+
+export function leaveFiber(): void {}
+
+export function giveTurn(): void {}
+
+export function awakeFiber(_fiber: u64): void {}
+
+export function cancelFiber(_fiber: u64, _context: u64): void {}
+
+export function sleptHere(): u64 {
+  return 0;
+}

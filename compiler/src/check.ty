@@ -268,6 +268,10 @@ import {
   W_WRITE_FAILED,
   W_WRITE_FILE,
   W_WRITE_OUTPUT,
+  W_SERVE,
+  W_SIMULATE,
+  L_SERVE_ASYNC,
+  L_SIMULATE_ASYNC,
 } from "./defs.ty";
 import { checkThrow, openCaught, rejectCaught } from "./errors.ty";
 import { checkExchange } from "./exchange.ty";
@@ -307,6 +311,7 @@ import {
   isVisit,
   readInstance,
   restore,
+  keep,
 } from "./generic.ty";
 import {
   MARK_ASSIGNED,
@@ -3981,7 +3986,7 @@ export function checkUserCall(
       0,
     );
   }
-  const callee = symbol!.func!;
+  const callee = try asyncTwin(ref m, ref call, symbol!.func!);
   mention(ref m, call.at, false);
   const special: u64 = callee.parameters === null || m.func!.library
     ? 0
@@ -4010,6 +4015,36 @@ export function checkUserCall(
     f.network = i < 64 ? f.network : f.network | 1 << i - 64;
   }
   return callee.result === TY_ANYTHING && wanted !== 0 ? wanted : callee.result;
+}
+
+// `serve` and `simulate` are two functions each: with an async answer, it is this other one that runs them.
+function asyncTwin(ref m: Compiler, ref call: Node, f: Func): Func throws Rejected | Limit {
+  const name: u64 = plain(m, f.name);
+  if (!f.library || m.func!.library || (name !== W_SERVE && name !== W_SIMULATE) || countList(m, call.first) !== 3) {
+    return f;
+  }
+  const answer = call.first!.next!.next!.first!;
+  if (!(try givesAsync(ref m, ref answer))) {
+    return f;
+  }
+  const names = m.modules[fileOf(f.at)].names;
+  return globalSymbol(m, names.get(name === W_SERVE ? L_SERVE_ASYNC : L_SIMULATE_ASYNC)!)!.func!;
+}
+
+// The value is a function of a type with Promise, or can be one.
+function givesAsync(ref m: Compiler, ref n: Node): boolean throws Rejected | Limit {
+  if (n.kind === E_LAMBDA) {
+    return calleeOf(n)!.isAsync;
+  }
+  if (n.kind === E_CHOOSE) {
+    const one = n.second!;
+    const other = n.third!;
+    return (try givesAsync(ref m, ref one)) || (try givesAsync(ref m, ref other));
+  }
+  const type: u64 = try checkExpression(ref m, ref n, 0);
+  n.type = type;
+  try keep(ref m, ref n);
+  return !isLinear(type) && isFunctional(m, withoutNull(type)) && functionOf(m, withoutNull(type))!.isAsync;
 }
 
 // The arguments in the list, for the function with this name.

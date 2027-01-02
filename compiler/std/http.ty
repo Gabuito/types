@@ -12,9 +12,12 @@ import {
 } from "std/internal/net";
 import { FileFailed, FileReason } from "std/fs";
 import { closeHandle, readFrom, steady, today } from "std/internal/system";
-import { CONTAINS, CONTEXT_SIZE, ENDED, enterContext, leaveContext, passOn, put, recover, RELIEF, RELIEVED, WAS_EXHAUSTED, word } from "std/internal/contains";
+import { CONTAINS, CONTEXT_SIZE, ENDED, enterContext, isContained, leaveContext, passOn, put, recover, RELIEF, RELIEVED, WAS_EXHAUSTED, word } from "std/internal/contains";
+import {
+  arrive, awakeFiber, cancelFiber, closeLoop, giveTurn, here, leaveFiber, openFiber, openLoop, sleptHere, startFiber,
+} from "std/internal/loop";
 import { steadyHere } from "std/internal/stop";
-import { runThen } from "std/internal/waits";
+import { napFor, runThen } from "std/internal/waits";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
 import { extensionOf } from "std/path";
@@ -742,6 +745,7 @@ function giveContext(context: u64): void {
 // What serve sends to a client that sends these bytes and no more. No time passes and there is no
 // network: the peer is 127.0.0.1:0, and the date is always the first of 1970. A defect in answer ends the process, as one
 // in a test does, unless options say containDefects: true.
+//: function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Promise<Response> uses F): string uses io.err, F;
 export function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): string uses io.err, F {
   #waits();
   const limits = limitsOf(options);
@@ -783,6 +787,22 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
   return parts.join("");
 }
 
+// The same, with an async answer
+export function #simulateAsync<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Promise<Response> uses F): string uses io.err, F {
+  #waits();
+  const opened = openLoop();
+  const said: string[] = [];
+  const all: () => void uses io.err, F = () => {
+    said.push(simulate(input, options, (request, server) => answer(request, server)));
+  };
+  runThen(all, () => {
+    if (opened) {
+      closeLoop();
+    }
+  });
+  return said[0];
+}
+
 // ---------------------------------------------------------------- serving
 
 const SECOND: u64 = 1_000_000_000;
@@ -798,7 +818,7 @@ const NEEDED: u64 = 32; // in a context, after RELIEF: how many bytes there are 
 const DIGITS: readonly string[] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const COARSE: u64 = 50_000_000; // a deadline can be this late, so that finding those that passed costs little
 
-type Stage = "reading" | "sending" | "leaving" | "closed";
+type Stage = "reading" | "answering" | "sending" | "leaving" | "closed"; // answering is only of an async answer
 type Part = "idle" | "head" | "body" | "none"; // what the deadline of who is read is for
 
 // One connection of the server.
@@ -851,6 +871,7 @@ interface Hall {
   isPaused: boolean; // new clients wait
   retryAt: u64;
   stops: boolean;
+  isAsked: boolean; // somebody called server.stop()
   stopAt: u64;
   second: i64;
   date: string;
@@ -866,20 +887,21 @@ interface Hall {
   isEased: boolean; // closing some may have been enough
 }
 
-// Answers the requests that come to this listener, one at a time, until someone stops it: answer,
-// with server.stop(), or who runs the program, with Ctrl+C.
+// Answers the requests that come to this listener until someone stops it: answer, with server.stop(), or who runs the
+// program, with Ctrl+C. With a common answer, one at a time.
+//: function serve<F extends Effect>(listener: own Listener, options: ServeOptions, answer: (request: Request, server: ServerControl) => Promise<Response> uses F): void throws NetFailed uses io.err, net.listen, F;
 export function serve<F extends Effect>(listener: own Listener, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): void throws NetFailed uses io.err, net.listen, F {
   #waits();
   const limits = limitsOf(options);
   const inside = #inside(listener);
   const hall = try openHall(inside.handle, inside.address, limits);
   const contexts: u64[] = [0, 0]; // of an answer, and of what is outside of them
-  const wanted: boolean[] = [false];
   const server: ServerControl = {
     stop: () => {
-      wanted[0] = true;
+      hall.isAsked = true;
     },
   };
+  const waits: (ms: u64) => usize = (ms) => waitAny(ref hall.poller, ms);
   const rounds: () => void throws NetFailed uses io.err, net.listen, F = () => {
     let goes: boolean = true;
     while (goes) {
@@ -892,7 +914,7 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
           const before = steady();
           const response = answerTo(ref client.talk, server, contexts[0], answer);
           hall.lost += steady() - before;
-          hall.stops = hall.stops || wanted[0];
+          hall.stops = hall.stops || hall.isAsked;
           hall.shortAt = response === null ? hall.shortAt : NOTHING;
           reply(ref hall, ref client, response);
           count++;
@@ -905,11 +927,18 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
       }
       goes = try welcome(ref hall);
       if (goes) {
-        nextOnes(ref hall);
+        nextOnes(ref hall, waits);
         #waits(); // it can be that what serves was cancelled meanwhile
       }
     }
   };
+  try keepServing(ref hall, ref contexts, options, rounds, () => {
+    inside.handle = hall.door; // it is closed
+  });
+}
+
+// Runs rounds until it returns, and again when there is no memory for something that is not an answer. Then it closes all.
+function keepServing<F extends Effect>(ref hall: Hall, ref contexts: u64[], options: ServeOptions, rounds: () => void throws NetFailed uses io.err, net.listen, F, ends: () => void): void throws NetFailed uses io.err, net.listen, F {
   const relief: Relief = { run: () => makeMemory(ref hall, contexts[1]) };
   const all: () => void throws NetFailed uses io.err, net.listen, F = () => {
     if (options.containDefects === false) {
@@ -946,6 +975,7 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
     }
   };
   try runThen(all, () => {
+    ends();
     clearShut(ref hall);
     for (const client of hall.clients) { // some are left if it throws or is cancelled: they are not values with an owner
       if (client !== null && client.stage !== "closed") {
@@ -953,7 +983,6 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
       }
     }
     closePoller(ref hall.poller);
-    inside.handle = hall.door; // it is closed
     giveContext(contexts[0]);
     giveContext(contexts[1]);
   });
@@ -979,14 +1008,14 @@ function openHall(door: u64, address: string, limits: Limits): Hall throws NetFa
   return {
     limits, poller, door, address, scratch: #text(READ_AT_ONCE + 1), clients: [null], free: 0, next: [0], count: 0,
     networks: new Map(), ones: [], at: 0, queue: [], held: 0, now: steady(), lost: 0,
-    checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, stopAt: NOTHING, second: -1, date: "",
+    checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, isAsked: false, stopAt: NOTHING, second: -1, date: "",
     doing: null, coming: NOTHING, place: 0, blank: newTalk(""), isShort: false, late: 0, shut: 0, tellAt: 0, shortAt: NOTHING, isEased: false,
   };
 }
 
 // Finds those with something to do, after waiting for it, and after ending those that took too long. If memory is missing
-// anywhere here, it can start again: the system says once more what was not read yet.
-function nextOnes(ref h: Hall): void uses io.err {
+// anywhere here, it can start again: the system says once more what was not read yet. Waits is waitAny.
+function nextOnes(ref h: Hall, waits: (ms: u64) => usize): void uses io.err {
   #flush();
   clearShut(ref h);
   if (h.isEased) { // what needed the memory got it
@@ -999,20 +1028,24 @@ function nextOnes(ref h: Hall): void uses io.err {
   const until = Math.min(Math.min(h.checkAt, h.shut > 0 ? h.tellAt : NOTHING), Math.min(h.retryAt, h.stopAt));
   const now = steady() - h.lost;
   const ms: u64 = h.queue.length > 0 || until <= now ? 0 : until === NOTHING ? NOTHING : (until - now + 999_999) / 1_000_000;
-  const count = waitAny(ref h.poller, ms);
+  const count = waits(ms);
   h.now = steady() - h.lost;
   const time = today();
   if (time / 1000 !== h.second) {
     h.date = dateOf(u64(Math.max(time / 1000, 0)));
     h.second = time / 1000;
   }
-  h.stops = h.stops || hasRung(h.poller);
+  h.stops = h.stops || h.isAsked || hasRung(h.poller);
   for (let i: usize = 0; i < count; i++) {
     const id = numberAt(h.poller, i);
     const one = h.clients[usize(id)];
     if (one !== null) {
       one.mayRead = true;
-      enqueue(ref h, ref one);
+      if (one.stage === "answering") { // what comes waits for the answer, and the system would say it again each time
+        look(ref h, ref one, 0);
+      } else {
+        enqueue(ref h, ref one);
+      }
     } else if (id === 0) {
       h.calls = true;
     }
@@ -1224,6 +1257,7 @@ function step(ref h: Hall, ref c: Client): boolean {
   while (true) {
     switch (c.stage) {
       case "closed":
+      case "answering":
         return false;
       case "leaving":
         for (let i: u32 = 0; i < 4 && c.stage === "leaving"; i++) {
@@ -1556,6 +1590,182 @@ function sendRest(ref h: Hall, ref c: Client): boolean {
   look(ref h, ref c, TO_READ);
   setDeadline(ref h, ref c, h.now + FAREWELL);
   return true;
+}
+
+// ---------------------------------------------------------------- async answers
+// Each one runs in a stack of its own, and the server in that of the thread, where it starts them and sends what they
+// return. So all that is above runs as with a common answer, and only #serveAsync knows that there are several.
+
+// One that runs, or that is about to
+interface Running {
+  readonly client: Client;
+  readonly talk: Talk; // that of the client, which can be closed meanwhile
+  context: u64;
+  fiber: u64; // or 0
+  place: usize; // in all
+  next: Running | null; // the one that ended after it
+  response: Response | null;
+  why: u64; // a defect that ends the server too, or 0
+}
+
+interface Answers {
+  all: Running[];
+  first: Running | null; // those that ended, and the server did not see it yet
+  last: Running | null;
+}
+
+const ANSWER_STACK: u64 = 0x100000;
+
+export function #serveAsync<F extends Effect>(listener: own Listener, options: ServeOptions, answer: (request: Request, server: ServerControl) => Promise<Response> uses F): void throws NetFailed uses io.err, net.listen, F {
+  #waits();
+  const limits = limitsOf(options);
+  const inside = #inside(listener);
+  const hall = try openHall(inside.handle, inside.address, limits);
+  const contexts: u64[] = [0, 0];
+  const isAlone = options.containDefects !== false; // a defect ends only the answer
+  const contains = isAlone || isContained();
+  const opened = openLoop();
+  const mine = here();
+  const answers: Answers = { all: [], first: null, last: null };
+  const server: ServerControl = {
+    stop: () => {
+      hall.isAsked = true;
+      awakeFiber(mine);
+    },
+  };
+  const starts: (client: Client) => void uses io.err, F = (client) => {
+    const request = takeRequest(ref client.talk);
+    const run: () => Response uses F = () => answer(request, server);
+    const one: Running = { client, talk: client.talk, context: 0, fiber: 0, place: answers.all.length, next: null, response: null, why: 0 };
+    const all: (fiber: u64) => void uses io.err, F = (_fiber) => {
+      arrive();
+      enterContext(one.context, contains ? CONTAINS : 0);
+      const failed = #publish(0) ? ENDED : #tryRun(run);
+      if (failed !== ENDED) {
+        one.response = #result();
+      }
+      const why = failed === ENDED ? recover() : 0;
+      leaveContext(one.context);
+      if (why !== 0) {
+        tellDefect(ref one.talk, why, one.context);
+        one.why = isAlone ? 0 : why;
+      }
+      if (answers.last === null) {
+        answers.first = one;
+      } else {
+        answers.last!.next = one;
+      }
+      answers.last = one;
+      awakeFiber(mine);
+      leaveFiber();
+    };
+    answers.all.push(one);
+    one.context = #take(CONTEXT_SIZE);
+    one.fiber = openFiber(all, ANSWER_STACK); // the last that asks for memory
+    client.stage = "answering";
+    client.deadline = NOTHING;
+    startFiber(one.fiber);
+  };
+  const waits: (ms: u64) => usize = (ms) => {
+    const before = steady();
+    const slept = sleptHere();
+    giveTurn();
+    const count = waitAny(ref hall.poller, answers.first !== null || hall.isAsked ? 0 : ms);
+    hall.lost += steady() - before - (sleptHere() - slept); // while others ran
+    return count;
+  };
+  const rounds: () => void throws NetFailed uses io.err, net.listen, F = () => {
+    dropUnstarted(ref answers);
+    let goes: boolean = true;
+    while (goes) {
+      while (answers.first !== null) {
+        const one = takeEnded(ref answers);
+        const client = one.client;
+        if (one.why !== 0) {
+          passOn(one.why);
+          #end();
+        }
+        hall.stops = hall.stops || hall.isAsked;
+        hall.shortAt = one.response === null ? hall.shortAt : NOTHING;
+        if (client.stage === "answering") {
+          hall.doing = client;
+          reply(ref hall, ref client, one.response);
+          enqueue(ref hall, ref client);
+          hall.doing = null;
+        }
+      }
+      while (hall.at < hall.ones.length) {
+        const client = hall.ones[hall.at];
+        hall.at++;
+        hall.doing = client;
+        if (step(ref hall, ref client)) {
+          starts(client);
+        }
+        hall.doing = null;
+      }
+      goes = (try welcome(ref hall)) || (answers.all.length > 0 && hall.now < hall.stopAt);
+      if (goes) {
+        nextOnes(ref hall, waits);
+        #waits();
+      }
+    }
+  };
+  try keepServing(ref hall, ref contexts, options, rounds, () => {
+    dropUnstarted(ref answers);
+    for (const one of answers.all) {
+      cancelFiber(one.fiber, one.context);
+    }
+    while (answers.all.length > 0) {
+      if (answers.first !== null) {
+        takeEnded(ref answers);
+      } else {
+        napFor(NOTHING, 0, NOTHING);
+      }
+    }
+    if (opened) {
+      closeLoop();
+    }
+    inside.handle = hall.door;
+  });
+}
+
+// There was no memory for the last one.
+function dropUnstarted(ref answers: Answers): void {
+  const count = answers.all.length;
+  if (count > 0 && answers.all[count - 1].fiber === 0) {
+    giveContext(answers.all[count - 1].context);
+    answers.all.pop();
+  }
+}
+
+// The first one that ended, out of the lists. Nothing here asks for memory.
+function takeEnded(ref answers: Answers): Running {
+  const one = answers.first!;
+  answers.first = one.next;
+  if (answers.first === null) {
+    answers.last = null;
+  }
+  const last = answers.all.pop()!;
+  if (last !== one) {
+    answers.all[one.place] = last;
+    last.place = one.place;
+  }
+  giveContext(one.context);
+  return one;
+}
+
+// If there is no memory for the line, the message of the defect is there without it.
+function tellDefect(ref t: Talk, why: u64, context: u64): void uses io.err {
+  t.status = why === WAS_EXHAUSTED ? 503 : 500;
+  const never: Relief = { run: () => false };
+  const tells: () => void uses io.err = () => writeError(`  in the answer to ${t.method} ${oneLine(t.path)}
+`);
+  put(context + RELIEF, word(#place(never)));
+  enterContext(context, RELIEVED);
+  if (#tryRun(tells) === ENDED) {
+    recover();
+  }
+  leaveContext(context);
 }
 
 // ---------------------------------------------------------------- asking

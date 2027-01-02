@@ -48,7 +48,8 @@ const L_WATCHED: u64 = 104; // how many wait for one
 const L_DEAD: u64 = 112; // one that ended, and who runs next gives its stack back
 const L_LOOKS: u64 = 120; // turns until the time and the sockets are looked at, also if others can go on
 const L_BODY: u64 = 128; // the fiber of the thread
-const LOOP_SIZE: u64 = 304; // with that one
+const L_SLEPT: u64 = 304; // for how long the whole thread waited
+const LOOP_SIZE: u64 = 312;
 
 const TURNS: u64 = 16;
 const LOOKS: u64 = 32;
@@ -82,7 +83,8 @@ function letGo(address: u64): void {
   }
 }
 
-function here(): u64 {
+// The one that runs, or 0
+export function here(): u64 {
   return word(#here() + FIBER);
 }
 
@@ -225,6 +227,27 @@ function gather(loop: u64): void {
   }
 }
 
+// Those that can go on have their turn, and then this one.
+export function giveTurn(): void {
+  pass();
+}
+
+// The fiber, of this thread, looks again at what it waits for.
+export function awakeFiber(fiber: u64): void {
+  awake(word(fiber + F_LOOP), fiber);
+}
+
+// It ends at its next wait, or now. The context is the one that it entered first, or will.
+export function cancelFiber(fiber: u64, context: u64): void {
+  put(context, 1);
+  awakeFiber(fiber);
+}
+
+// For how many nanoseconds nobody of this thread had anything to do, since openLoop
+export function sleptHere(): u64 {
+  return word(word(here() + F_LOOP) + L_SLEPT);
+}
+
 // Each call of #waits that finds something ready comes here after some of them.
 function pass(): void {
   const fiber = here();
@@ -310,11 +333,13 @@ function waitAll(loop: u64, time: u64): void {
   const how = isWatching ? AT_GATE : AT_NUMBER;
   #swap(loop + L_ASLEEP, how); // before looking, and who awakes one does the opposite
   if (word(loop + L_REMOTE) === 0) {
+    const start = steadyHere();
     if (isWatching) {
       awakeWatched(loop, time);
     } else {
       waitWhile(loop + L_ASLEEP, how, time);
     }
+    put(loop + L_SLEPT, word(loop + L_SLEPT) + steadyHere() - start);
   }
   #swap(loop + L_ASLEEP, u64(0));
 }

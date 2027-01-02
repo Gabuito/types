@@ -56,6 +56,7 @@ export interface Loading {
   readonly edited: Map<string, string>; // what stands for the text of some files, by the path that reads them
   readonly windows: boolean; // the system that the program is for
   unread: string | null; // the first file of the project that exists and cannot be read
+  hasTasks: boolean; // std/thread is there, or the program has `async`
 }
 
 export interface Folder {
@@ -75,6 +76,7 @@ export function blankLoading(
     edited,
     windows,
     unread: null,
+    hasTasks: false,
   };
 }
 
@@ -164,6 +166,9 @@ export function follow(
 ): void throws ReadFailed | Limit uses fs.read {
   for (let i: usize = first; i < loading.files.length; i++) {
     const file = loading.files[i];
+    if (!file.isStandard && file.source.includes("async")) {
+      addTasks(ref loading);
+    }
     if (file.links.length === 0 && file.source.includes("from")) {
       for (const text of linksAhead(file.source) ?? try linksIn(file.source)) {
         const link = file.isStandard
@@ -396,11 +401,12 @@ export function broken(text: string, reason: u64, fix: string | null): Link {
   return { text, module: NO_MODULE, reason, fix, review: false };
 }
 
-// std/internal/waits is one of two: without std/thread, nothing of the cancellation is in the program.
+// Two modules of std/internal have another text for a program without std/thread and without `async`: nothing of the tasks
+// is in it.
 const THREADS: string = "std/thread";
-const WAITS: string = "std/internal/waits";
-const TASKS: string = "std/internal/waits-task";
-const ALONE: string = "std/internal/waits-alone";
+const TWO_TEXTS: readonly string[] = ["std/internal/waits", "std/internal/loop"];
+const WITH_TASKS: readonly string[] = ["std/internal/waits-task", "std/internal/loop"];
+const ALONE: readonly string[] = ["std/internal/waits-alone", "std/internal/loop-alone"];
 
 // The same for a module of the standard library.
 // Only another one can name those of std/internal. One of them has a text for each system.
@@ -412,8 +418,9 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
     || text === "std/internal/gate"
     || text === "std/internal/stop"
     || text === "std/internal/thread";
+  const both: usize | null = TWO_TEXTS.indexOf(text);
   const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}`
-    : text === WAITS ? (loading.files.some((file) => file.path === THREADS && file.isStandard) ? TASKS : ALONE)
+    : both !== null ? (loading.hasTasks ? WITH_TASKS[both] : ALONE[both])
     : text;
   const which: usize | null = standardNames().indexOf(path);
   if (!inside && path.startsWith("std/internal/")) {
@@ -436,17 +443,28 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
   });
   const module = u64(loading.files.length) - 1;
   if (path === THREADS) {
-    const alone = loading.files.findIndex((file) => file.path === ALONE);
-    if (alone !== null) { // who waits is in a program with tasks after all
-      const source = standardTexts()[standardNames().indexOf(TASKS)!];
-      const links: Link[] = [];
-      for (const one of linksAhead(source) ?? []) {
-        links.push(standardLink(ref loading, one, true));
-      }
-      loading.files[alone] = { path: TASKS, place: MISSING, source, links, isStandard: true };
-    }
+    addTasks(ref loading);
   }
   return { text, module, reason: LINK_FOUND, fix: null, review: false };
+}
+
+// The program has tasks after all: what was there without them is the other text now.
+function addTasks(ref loading: Loading): void {
+  if (loading.hasTasks) {
+    return;
+  }
+  loading.hasTasks = true;
+  for (let i: usize = 0; i < ALONE.length; i++) {
+    const alone = loading.files.findIndex((file) => file.path === ALONE[i] && file.isStandard);
+    if (alone !== null) {
+      const source = standardTexts()[standardNames().indexOf(WITH_TASKS[i])!];
+      loading.files[alone] = { path: WITH_TASKS[i], place: MISSING, source, links: [], isStandard: true };
+      for (const one of linksAhead(source) ?? []) {
+        const link = standardLink(ref loading, one, true);
+        loading.files[alone].links.push(link);
+      }
+    }
+  }
 }
 
 // Where a path written in a file of this folder leads.

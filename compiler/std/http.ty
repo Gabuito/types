@@ -1633,8 +1633,9 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
       awakeFiber(mine);
     },
   };
-  const starts: (client: Client) => void uses io.err, F = (client) => {
+  const starts: (ref client: Client) => void uses io.err, F = (ref client) => {
     const request = takeRequest(ref client.talk);
+    keepRest(ref hall, ref client.talk); // others read to the scratch meanwhile
     const run: () => Response uses F = () => answer(request, server);
     const one: Running = { client, talk: client.talk, context: 0, fiber: 0, place: answers.all.length, next: null, response: null, why: 0 };
     const all: (fiber: u64) => void uses io.err, F = (_fiber) => {
@@ -1670,7 +1671,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
     const before = steady();
     const slept = sleptHere();
     giveTurn();
-    const count = waitAny(ref hall.poller, answers.first !== null || hall.isAsked ? 0 : ms);
+    const count = waitAny(ref hall.poller, answers.first !== null || (hall.isAsked && !hall.stops) ? 0 : ms);
     hall.lost += steady() - before - (sleptHere() - slept); // while others ran
     return count;
   };
@@ -1699,7 +1700,7 @@ export function #serveAsync<F extends Effect>(listener: own Listener, options: S
         hall.at++;
         hall.doing = client;
         if (step(ref hall, ref client)) {
-          starts(client);
+          starts(ref client);
         }
         hall.doing = null;
       }

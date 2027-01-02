@@ -1,6 +1,6 @@
 // Checks std/http with http.ty: the requests against http-model.ts, in simulate and in serve, whole, byte by byte and
 // cut at random points; the limits, the timeouts and the full memory of serve; the files; and the client.
-// Usage: node compiler/test/http.ts [--wine] [--work DIR] [--count N] [--seed N] [--only same,memory...]
+// Usage: node compiler/test/http.ts [--wine] [--work DIR] [--count N] [--seed N] [--async] [--only same,memory...]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -34,7 +34,23 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   if (failures <= 20) console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 700)}\n  obtido:   ${a?.slice(0, 700)}`);
 }
 const holds = (name: string, value: boolean, shown: unknown) => expect(name, value || shown, true);
-const built = run([compiler, "build", join(import.meta.dirname, "http.ty"), "-o", file, "--target", target, "--debug-alloc"]);
+// With --async, the same answers, which the server runs at the same time.
+const isAsync = process.argv.includes("--async");
+const source = join(folder, "http.ty");
+writeFileSync(source, isAsync ? asAsync(readFileSync(join(import.meta.dirname, "http.ty"), "utf8")) : readFileSync(join(import.meta.dirname, "http.ty")));
+function asAsync(text: string): string {
+  const changes: [string, string, number][] = [
+    ["(request, server) => answer(", "async (request, server) => await answer(", 2],
+    ["function answer(", "async function answer(", 1],
+    ["root: string): Response uses", "root: string): Promise<Response> uses", 1],
+    ["      sleep(", "      await sleep(", 1],
+  ];
+  return changes.reduce((all, [from, to, count]) => {
+    if (all.split(from).length !== count + 1) throw new Error(`http.ty tem outro número de: ${from}`);
+    return all.replaceAll(from, to);
+  }, text);
+}
+const built = run([compiler, "build", source, "-o", file, "--target", target, "--debug-alloc"]);
 if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
 const cutsFile = join(folder, `http-cuts${exe}`);
 cutProject(join(folder, "cuts"), join(import.meta.dirname, "http-cuts.ty"), target);
@@ -356,12 +372,12 @@ async function control() {
     second.destroy();
     expect("terminou", (await server.stop()).exit, 0);
   }
-  { // the time of answer does not count for the others
+  { // the time of answer does not count for the others, unless it is an async one, which only waits
     const server = await serving([400, "", "", "", 3000]);
     const waiting = timed(() => talk(server.port, ["GET / HTTP/1.1\r\n", `${HOST}\r\n`], { pause: 700 }));
     await sleep(100);
     const sleeping = talk(server.port, [get("GET /sleep/600 HTTP/1.1")]);
-    expect("answer demorada não gasta o prazo dos outros", line((await waiting)[0]), "HTTP/1.1 200 OK");
+    expect("answer demorada não gasta o prazo dos outros", line((await waiting)[0]), isAsync ? "HTTP/1.1 408 Request Timeout" : "HTTP/1.1 200 OK");
     await sleeping;
     // print comes out before waiting, and an invalid response is reported
     await talk(server.port, [get("GET /print HTTP/1.1")]);

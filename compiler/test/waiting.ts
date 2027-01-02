@@ -34,15 +34,17 @@ const short: Record<string, Set<string>> = {
 // The functions of the runtime, and those that the compiler writes, called with a # or as the language has them.
 const blocking = words("readInput readInputPart readAll readLine #inputFill #inputLine #inputTake #readAll #readLine #reserve");
 const quick = words(`#Map #call #callLong #change #choose #close #collect #convert #copy #count #cross #drop #end #enter #environment #exchange #exhausted #failure
+  #fiberClose #fiberOpen #fiberRoot #fiberTurn #lot
   #fields #flush #give #given #here #hold #imported #inside #isLoose #keep #known #leave #memory #misuse #noRandom #nothing #onStop #open
   #owned #peek #place #plain #publish #put #release #report #result #run #same #seal #settle #share #stops #swap #take #test #text #textOf
   #throwFields #thrower #thrown #tryRun #unseal #waits #windows Array Map Set alloc bitsOf checked f32 f64 free i16 i32 i64 i8
   parse print ptr sizeOf u16 u32 u64 u8 usize wrap write writeError`);
 // These take the lock of a channel or of a scope, which is never held during a wait, and count as short. Only by this way.
-const brief = words("#cancelTask #cancelTasks #closeChannel #stats #spawn #spawnNothing");
+const brief = words("#cancelTask #cancelTasks #closeChannel #stats #spawn #spawnNothing #spawnAsync #spawnAsyncNothing");
 // ServeTasks is what a new thread runs: who opens the thread does not wait for it. Awaken only repeats, on Windows, until
-// the thread that it stops leaves the reading of the input, or for about a second.
-const briefLock = ["std/thread lock", "std/thread serveTasks", "std/thread awaken"];
+// the thread that it stops leaves the reading of the input, or for about a second. LeaveFiber is the end of an `async` task,
+// which runs in its own stack, and openLoop only keeps where the functions that wait are.
+const briefLock = ["std/thread lock", "std/thread serveTasks", "std/thread awaken", "std/internal/loop leaveFiber", "std/internal/loop openLoop"];
 // The norm promises that these wait, although the code of today does not, or only does it in the function that it receives.
 const promised = words("simulate #connectionFinish");
 

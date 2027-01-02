@@ -262,3 +262,74 @@ fiber_main:
         add     rcx, [r10]
         call    rcx
         ud2
+
+; fiber_input: input_begin, in an `async` task: what runs here waits until there is something to read, and the others go on.
+; It is ended if it was cancelled.
+fiber_input:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        sub     rsp, 56
+        and     rsp, -16
+%if WINDOWS
+        mov     ecx, -10
+        SYSTEM  GetStdHandle
+        mov     rbx, rax
+%endif
+.look:
+%if WINDOWS
+        mov     rcx, rbx
+        SYSTEM  GetFileType
+        cmp     eax, 3                  ; FILE_TYPE_PIPE
+        je      .pipe
+        cmp     eax, 2                  ; FILE_TYPE_CHAR, and anything else is ready. A console is so since the first key,
+        jne     .ready                  ; and what reads a line waits for the last one
+        mov     rcx, rbx
+        xor     edx, edx
+        SYSTEM  WaitObject
+        test    eax, eax
+        jz      .ready
+        jmp     .none_yet
+.pipe:  mov     rcx, rbx
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        lea     rax, [rsp+48]
+        mov     [rsp+32], rax
+        mov     [rsp+40], r9
+        mov     [rax], r9
+        SYSTEM  PeekPipe
+        test    eax, eax
+        jz      .ready                  ; it ended, and ReadFile says so
+        cmp     dword [rsp+48], 0
+        jne     .ready
+%else
+        mov     qword [rsp], 0
+        mov     dword [rsp+4], 1        ; POLLIN
+        mov     rdi, rsp
+        mov     esi, 1
+        xor     edx, edx
+        mov     eax, 7                  ; poll
+        syscall
+        test    rax, rax
+        jnz     .ready
+%endif
+.none_yet:
+        xor     r8d, r8d
+        call    publish
+        jnz     .over
+        mov     eax, 1 - WINDOWS
+        call    in_turn
+        jmp     .look
+.over:  mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        mov     rdi, [rbp-24]
+        leave
+        jmp     input_end
+.ready: mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        mov     rdi, [rbp-24]
+        leave
+        ret

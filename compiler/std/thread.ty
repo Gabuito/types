@@ -397,6 +397,9 @@ function runHolding<R extends Nullable, E extends Error, F extends Effect>(run: 
 }
 
 export function #lockNothing<T, E extends Error, F extends Effect>(mutex: Mutex<T>, f: (value: u64) => void throws E uses F, repairs: boolean, hasTurn: boolean): void throws E uses F {
+  if (hasTurn) {
+    #waits();
+  }
   const all: (value: u64) => u8 throws E uses F = (value) => {
     try f(value);
     return 0;

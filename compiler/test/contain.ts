@@ -110,7 +110,7 @@ for (const { file, debug } of build("ended").slice(0, 1)) jobs.push(["ended", as
 // Large results, in results.ty: right, and nothing of them stays
 for (const { file, debug } of build("results")) jobs.push(["results", async () => {
   const ended = await start([file], false).ended;
-  const wanted = "2\n0 0 true true\n60000 another a text beside 2\n60000 a text that is shared another\n0\ntrue\n";
+  const wanted = "2\n0 0 true true\n60000 another a text beside 2\n60000 a text that is shared another\ntrue\ntrue true 0\n0\ntrue\n";
   expect(`results ${debug}`, [ended.exit, ended.out, ended.err.split("defect D0001 ").length - 1, clean(debug, ended.err)], [0, wanted, 1, true], ended.out + ended.err.slice(-500));
 }]);
 
@@ -118,7 +118,7 @@ for (const { file, debug } of build("results")) jobs.push(["results", async () =
 // enough, in KiB.
 if (process.platform === "linux" && !wine) for (const { file, debug } of build("results")) for (const few of [250_000, 500_000, 700_000]) jobs.push(["results", async () => {
   const ended = await start(["/bin/sh", "-c", `ulimit -v ${few}; exec "$0" few`, file], false).ended;
-  const wanted = "2\n0 0 true true\n60000 another a text beside 2\n60000 a text that is shared another\n";
+  const wanted = "2\n0 0 true true\n60000 another a text beside 2\n60000 a text that is shared another\n14000000\n";
   expect(`results ${few} ${debug}`, [ended.exit, ended.out, clean(debug, ended.err)], [0, wanted, true], ended.out + ended.err.slice(-500));
 }]);
 

@@ -111,6 +111,52 @@ function shared(): void throws ThreadFailed uses io.out, thread.start, memory.co
   print(`${all.list.length} ${all.text.read()[0]} ${all.note}`);
 }
 
+// A large result is not copied when its task ends: the next one in the same thread finds a new heap. What the task captured and
+// does not return goes away with it, also a Channel, and its result counts only once until the join.
+function once(): void throws ThreadFailed uses io.out, thread.start, memory.read, memory.collect {
+  const long = "x".repeat(60_000_000);
+  const queue = new Channel<u32>(1);
+  try scope({ threads: 1 }, (ref tasks) => {
+    collectMemory();
+    const before = memoryStats().processBytes;
+    const t = try tasks.spawn(() => {
+      const made = make(u32(long.length), "");
+      queue.close();
+      return copy made;
+    });
+    const isNew = try tasks.spawn(() => memoryStats().areaBytes < 3_000_000);
+    print(isNew.join());
+    const more = memoryStats().processBytes - before;
+    const whole = t.join();
+    print(`${more > 3_000_000} ${more < 30_000_000} ${wrong(whole, 60_000_000, "")}`);
+  });
+}
+
+interface Pair { a: u32; b: u32; }
+
+function pairs(count: u32): Pair[] {
+  const all: Pair[] = [];
+  for (let i: u32 = 0; i < count; i++) {
+    all.push({ a: i, b: i });
+  }
+  return all;
+}
+
+// With few addresses, each of them can be refused a new heap, and what was already got for it goes back.
+function many(): void throws ThreadFailed uses io.out, thread.start {
+  try scope({ threads: 1 }, (ref tasks) => {
+    let sum: u64 = 0;
+    for (let i: u32 = 0; i < 200; i++) {
+      const t = try tasks.spawn(() => {
+        const made = pairs(70_000);
+        return copy made;
+      });
+      sum += u64(t.join().length);
+    }
+    print(sum);
+  });
+}
+
 function at(list: readonly u32[], i: usize): u32 { return list[i]; }
 
 // A task that ends well and is cancelled before the join, one that is cancelled while it makes the result, a defect with it
@@ -140,8 +186,10 @@ export function main(): void uses io.out, io.err, os.args, thread.start, time.sl
     try plain();
     try shared();
     if (args().length > 0) { // with few addresses, a new heap for the thread can be refused, and the result is copied
+      try many();
       return;
     }
+    try once();
     try ended();
     const before = memoryStats().processBytes;
     for (let i: u32 = 0; i < 8; i++) {

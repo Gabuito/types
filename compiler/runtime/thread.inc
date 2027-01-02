@@ -1077,6 +1077,7 @@ area_enter:
         call    heap_open
         test    rax, rax
         jnz     .opened
+        call    heap_undo
         mov     rax, rbx
         mov     edx, (HP_SIZE + 4095) & -4096
         call    os_unpages
@@ -1145,6 +1146,27 @@ area_keep:
         mov     rax, [rax]
         ret
         HEAP_FAR r11, .far, .got
+
+; heap_undo: rbx = a record for which heap_open returned 0. What it had got goes back.
+heap_undo:
+        lock dec qword [D(D_AREAS)]
+        mov     rax, [rbx+HP_STACKED]
+        test    rax, rax
+        jz      .r
+        mov     edx, MARK_ENTRIES*16
+        call    os_unpages
+%if WINDOWS
+        mov     rax, [rbx+HP_BASE]
+        mov     edx, GROW_BLOCKS*BLOCK
+%else
+        mov     rax, [rbx+HP_RAW]
+        mov     rdx, [rbx+HP_BLOCKS]
+        inc     rdx
+        shl     rdx, 16
+%endif
+        test    rax, rax
+        jnz     os_unpages
+.r:     ret
 
 ; area_settle: rbx = the area of a `Mutex`, where this thread is. What was given to `lock` left handles here, and through one
 ; of them the area could lead to itself, and would never be freed, or what they lead to is large: see weigh. So they go now, and not in some later collection: nothing
@@ -1330,10 +1352,11 @@ area_freeze:
         pop     rsi
         jmp     heap_close.record
 
-; #giveHeap(value): u64, a pack with what the value leads to, for when what runs in this thread has nothing else to do with its
-; managed memory. If there is much of it, it is not copied: the pack has the heap itself, collected, and the thread goes on with
-; a new one. It is copied as #seal does if that would keep more memory than the copy, if something there leads to a `Mutex` or a
-; `Channel`, which could then lead to itself, and if there is no memory for the new heap.
+; #giveHeap(value): u64, a pack with what the value leads to. Who calls it uses nothing else of its managed memory from then on,
+; not even what it captured: all of it is gone. If there is much of the value, it is not copied: the pack has the heap itself,
+; collected, and the thread goes on with a new one. It is copied as #seal does if that would keep more memory than the copy, if
+; the value leads to something of a `Mutex` or a `Channel`, which could then lead to itself, and if there is no room for a heap
+; as large as this one.
 give_heap:
         push    rbx
         push    rsi
@@ -1358,7 +1381,13 @@ give_heap:
         call    cross
         test    rax, rax
         jnz     .r
-        call    gc_give.all             ; rdi is in its stack
+        push    r15                     ; nothing else counts, as in area_clean
+        push    qword [rbx+HP_STACK]
+        mov     qword [rbx+HP_STACK], 0
+        mov     r15, rdi
+        call    gc_give.all
+        pop     qword [rbx+HP_STACK]
+        pop     r15
         mov     r8, [rbx+HP_LIVE]       ; a copy takes that and 16 bytes for each object, and an eighth more is too little to
         mov     rax, r8                 ; copy again
         shr     rax, 3
@@ -1442,6 +1471,9 @@ give_heap:
         call    heap_open
         test    rax, rax
         jz      .no_room
+        mov     rax, [rbx+HP_BLOCKS]
+        cmp     rax, [r12+HP_BLOCKS]
+        jb      .smaller
         ; the record of this thread stays where it is, and what it says changes places with the new one
         mov     ecx, 8
 .word:  mov     rax, [rbx+rcx]
@@ -1462,11 +1494,15 @@ give_heap:
         mov     [r13+PK_ROOT], rdi
         mov     rax, r13
         jmp     .r
+.smaller:
+        call    heap_close
+        jmp     .same
 .no_room:
+        call    heap_undo
         mov     rax, rbx
-        mov     rbx, r12
         mov     edx, (HP_SIZE + 4095) & -4096
         call    os_unpages
+.same:  mov     rbx, r12
 .no_heap:
         mov     rax, r13
         mov     ecx, PK_RAW + 16
@@ -1650,7 +1686,10 @@ thread_open:
 %endif
 .refused:
         call    heap_close
+        jmp     .closed
 .no_heap:
+        call    heap_undo
+.closed:
         lea     rax, [rbx-TH_SIZE]
         mov     edx, (TH_SIZE + HP_SIZE + 4095) & -4096
         call    os_unpages

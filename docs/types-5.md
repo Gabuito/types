@@ -124,7 +124,7 @@ The function given to `lock`, `repair`, `scope` and `tasks.spawn` can return an 
 
 - from `scope`, any `own`, because its body runs in the same thread. If a task throws, or the caller is cancelled, after the body returned it, nobody gets it, and the `scope` frees it before it ends. An `own FileWriter` then closes without writing the rest, as when an error leaves a function;
 - from `lock` and `repair`, an `own` that `f` created. That of a `Mutex<own T[]>` stays there, because `f` only has a `ref` to it: to take the content out, copy it to a new one. An `own FileWriter` is `T0323`;
-- from `tasks.spawn`, any `own` except [`FileWriter`](#a-file-that-is-being-written), which `join` gives once. If no `join` got it, also because the task was cancelled after it ended, it is freed once: at the end of the `scope`, or before, if nothing leads to its `Task` any more.
+- from `tasks.spawn`, any `own` except [`FileWriter`](#a-file-that-is-being-written), which `join` gives once. If no `join` got it, also because the task was cancelled after it ended, it is freed once, at the end of the `scope`.
 
 As with nothing, only `std` has this.
 

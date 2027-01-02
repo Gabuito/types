@@ -1215,6 +1215,7 @@ function letTaskGo(task: u64): void {
 // Who has the lock lets go of the tasks that ended and that only the scope has: the collector found no Task<T> of them, so
 // nobody can ask for their results. Tasks are only started in the thread of the scope, so nobody is looking at one of these.
 // It looks at all of them once for each time that they double.
+// A result with an owner stays until the end of the scope: when a resource closes cannot depend on the collector.
 function sweepTasks(group: u64): void {
   let last = group + G_TASKS - T_NEXT; // where the address of the next one is, as if it was a task
   let left: u64 = 0;
@@ -1222,7 +1223,7 @@ function sweepTasks(group: u64): void {
   while (task !== 0) {
     const next = word(task + T_NEXT);
     const state = word(task + T_STATE);
-    if (word(task - PACK_VALUE) === 1 && state >= FINISHED) {
+    if (word(task - PACK_VALUE) === 1 && (state > FINISHED || (state === FINISHED && word(task + T_GIVES + 8) === 0))) {
       letTaskGo(task);
     } else {
       put(last + T_NEXT, task);

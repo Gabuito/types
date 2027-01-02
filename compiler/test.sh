@@ -153,6 +153,11 @@ start 8-sistema-wine host.ts --wine
 wait
 start 8-processos-wine process.ts --wine
 wait
+# Only these two together: one sends half a request 100 ms before its time limit, and the other uses most of its 110 s
+# with twenty-five tests beside it.
+start 8-conter-wine contain.ts --wine
+start 8-http-wine http.ts --wine --count 3000
+wait
 start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
@@ -160,10 +165,8 @@ start 8-memoria-wine memory.ts --wine
 start 8-tarefas-wine threads.ts --cases --wine
 start 8-travas-wine locks.ts --real --seed "$seed" --wine
 start 8-cancelar-wine cancel.ts --wine --seed "$seed" --count 300
-start 8-conter-wine contain.ts --wine
 start 8-areas-wine areas.ts --seed "$seed" --count 1000 --every 50 --wine
 start 8-rede-wine net.ts --wine
-start 8-http-wine http.ts --wine --count 3000
 start 8-presas-wine inside.ts --wine --count 3000
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60

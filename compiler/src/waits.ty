@@ -1,23 +1,39 @@
-import { Rejected, reject } from "./memory.ty";
+import { noteHolds } from "./costs.ty";
+import { mendAsync, takeAway } from "./async.ty";
+import {
+  E_NARROW,
+  E_SPELL,
+  E_WIDEN,
+  FUNCTION_JOINED,
+  FUNCTION_TYPE,
+  NONE,
+  REPAIR_NONE,
+} from "./defs.ty";
+import { Rejected, describe, reject, tokenAt } from "./memory.ty";
 import { keepRejection } from "./recover.ty";
-import { Call, Compiler, Func } from "./shapes.ty";
+import { mend, mendAwait, piece } from "./repair.ty";
+import { Call, Compiler, Func, Node } from "./shapes.ty";
 import { BORDER_LOCK } from "./thread.ty";
 
 // ================================================================ what can wait
 // A function can wait if it has #waits(), which only std writes, or if it calls one that can. While a Mutex is held
 // nothing waits, so the function given to lock reaches none of these. It makes no value of one either, because the type
 // of a value does not say it. A value of a function never gets there from outside: it does not cross.
+// An async function says in its type that it can wait, so there each call that waits has await, and the common functions
+// that can wait are neither called nor made values.
 
 // Finds which functions can wait, and refuses them in each function given to lock or repair. Once every call is known.
 export function checkWaits(ref m: Compiler): void {
-  let needed: boolean = m.signatures;
-  for (let entry = m.borders; entry !== null; entry = entry.next) {
-    needed = needed || entry.border === BORDER_LOCK;
-  }
-  if (!needed) {
+  if (!m.signatures && !needsWaits(m)) {
     return;
   }
   findWaits(ref m);
+  for (let f = m.functions; f !== null && m.hasAsync; f = f.next) {
+    if (f.isAsync && !f.library && f.kind !== FUNCTION_JOINED && !isOfInstance(f)) {
+      checkAsync(ref m, f);
+    }
+  }
+  checkPromised(ref m);
   for (let entry = m.borders; entry !== null; entry = entry.next) {
     if (entry.border === BORDER_LOCK && !isOfInstance(entry.func)) {
       try {
@@ -45,19 +61,19 @@ function isOfInstance(f: Func): boolean {
 function findWaits(ref m: Compiler): void {
   let order: u64 = 1;
   for (let f = m.functions; f !== null; f = f.next) {
-    f.waits = f.rests ? 1 : 0;
+    f.waits = f.rests || f.isAsync ? 1 : 0;
     f.makes = 0;
   }
   let changed: boolean = true;
   while (changed) {
     changed = false;
     for (let f = m.functions; f !== null; f = f.next) {
-      if (f.waits !== 0 && f.makes !== 0) {
+      if ((f.waits !== 0 && f.makes !== 0)) {
         continue;
       }
       for (let call = f.calls; call !== null; call = call.next) {
         const callee = origin(call.func!);
-        if (f.waits === 0 && !call.holds && canWait(callee)) {
+        if (f.waits === 0 && !call.holds && !call.direct && canWait(callee)) {
           order++;
           f.waits = order;
           changed = true;
@@ -80,7 +96,7 @@ function origin(f: Func): Func {
 
 // The functions of the runtime are not in the list of functions, so only what they do by themselves is known.
 function canWait(f: Func): boolean {
-  return f.waits !== 0 || f.rests;
+  return f.waits !== 0 || f.rests || f.isAsync;
 }
 
 // The function f runs while a Mutex is held. At is where it was given.
@@ -119,7 +135,7 @@ function pathFrom(start: Func, held: boolean): u64[] {
   const names: u64[] = [];
   let f: Func = start;
   let making: boolean = f.waits === 0 && !held;
-  while (!f.library && !f.rests) {
+  while (!f.library && !f.rests && !f.isAsync) {
     let next: Call | null = null;
     for (let call = f.calls; call !== null; call = call.next) {
       const callee = origin(call.func!);
@@ -143,4 +159,171 @@ function pathFrom(start: Func, held: boolean): u64[] {
     }
   }
   return names;
+}
+
+// ---------------------------------------------------------------- async functions
+
+// Something in the program depends on which functions can wait, so a change in one of them can be an error in another.
+export function needsWaits(m: Compiler): boolean {
+  let needed: boolean = m.hasAsync || m.promised.length > 0;
+  for (let entry = m.borders; entry !== null; entry = entry.next) {
+    needed = needed || entry.border === BORDER_LOCK;
+  }
+  return needed;
+}
+
+// In an async function, a call that can wait has await, and no other does.
+function checkAsync(ref m: Compiler, f: Func): void {
+  const calls: Call[] = []; // the list has the last one first
+  for (let call = f.calls; call !== null; call = call.next) {
+    calls.push(call);
+  }
+  const waiting: u64[] = []; // the await of each call that can wait, and then of each one that was seen
+  for (const call of calls) {
+    if (!call.holds && canWait(origin(call.func!))) {
+      waiting.push(call.awaits);
+    }
+  }
+  m.func = f;
+  for (const call of calls.reverse()) {
+    const callee = origin(call.func!);
+    const waits: boolean = canWait(callee);
+    if (!waits && !call.holds && callee.kind === FUNCTION_TYPE) {
+      noteHolds(ref m, f, call.place);
+    }
+    const name: u64 = call.shown === 0 ? callee.name : call.shown;
+    if (call.holds) {
+      if (waits && !callee.isAsync && !call.direct) {
+        const isPromised: boolean = m.promised.some((one) => one.by === f && one.func === callee);
+        refuseValue(ref m, callee, call.place === 0 ? callee.at : call.place, name, isPromised);
+      }
+    } else if (call.direct) {
+      continue; // what it throws is of the scope
+    } else if (waits && !callee.isAsync && !callee.library && !callee.rests) {
+      m.path = pathFrom(callee, false);
+      mendAsync(ref m, callee, call.place);
+      tell(
+        ref m,
+        514,
+        call.place,
+        m.path.length === 0
+          ? "%1n can wait, and it is not `async`, so it would stop every task of the thread: make it `async`, and write `await` before the call"
+          : "%1n can wait, by way of %2a, and it is not `async`, so it would stop every task of the thread: make it `async`, and write `await` before the call",
+        name,
+      );
+    } else if (waits && call.awaits === 0) {
+      mendAwait(ref m, called(call.node!));
+      tell(
+        ref m,
+        512,
+        call.place,
+        "%1n can wait, so its call in an `async` function needs `await`, where the other tasks of the thread go on",
+        name,
+      );
+    } else if (!waits && call.awaits !== 0 && !waiting.includes(call.awaits)) {
+      waiting.push(call.awaits); // one call can have become more than one
+      if (isHidden(m, callee)) {
+        continue;
+      }
+      refuseAwait(
+        ref m,
+        call.awaits,
+        callee.kind === FUNCTION_TYPE
+          ? "the type of %1n does not have `Promise`, so its call does not need `await`"
+          : "%1n never waits, so its call does not need `await`",
+        name,
+      );
+    }
+  }
+  for (const entry of m.awaited) { // the predefined functions and the conversions, which are not in the list
+    const call = entry.call;
+    if (entry.func === f && !f.failed && !waiting.includes(call.awaits)) {
+      refuseAwait(
+        ref m,
+        call.awaits,
+        "%1k never waits, so its call does not need `await`",
+        tokenAt(m, call.at),
+      );
+    }
+  }
+}
+
+function refuseAwait(ref m: Compiler, at: u64, text: string, name: u64): void {
+  takeAway(ref m, tokenAt(m, at));
+  tell(ref m, 513, at, text, name);
+}
+
+// Under what gives its value another type.
+function called(n: Node): Node {
+  let call: Node = n;
+  while (call.kind === E_WIDEN || call.kind === E_NARROW || call.kind === E_SPELL) {
+    call = call.first!;
+  }
+  return call;
+}
+
+// It, or what it calls, has some other error, which may hide that it waits.
+function isHidden(m: Compiler, f: Func): boolean {
+  if (!m.failed) {
+    return false;
+  }
+  const seen: Func[] = [f];
+  for (let i: usize = 0; i < seen.length; i += 1) {
+    const one = seen[i];
+    if (one.failed || one.unsure || one.vague) {
+      return true;
+    }
+    for (let call = one.calls; call !== null; call = call.next) {
+      const callee = origin(call.func!);
+      if (!callee.library && !seen.includes(callee)) {
+        seen.push(callee);
+      }
+    }
+  }
+  return false;
+}
+
+// A common function that can wait becomes a value, in an async function or where the type has Promise.
+function refuseValue(ref m: Compiler, f: Func, at: u64, name: u64, promised: boolean): void {
+  const isWritten: boolean = f.parent !== null && f.at === at;
+  m.repair = REPAIR_NONE;
+  if (!isWritten) {
+    m.path = pathFrom(f, false);
+    mendAsync(ref m, f, at);
+  } else if (promised && f.node !== null && f.node!.note === NONE) {
+    m.repairAt = at;
+    m.repairRemove = 0;
+    mend(ref m, [piece("async ", 0)], 0);
+  }
+  tell(
+    ref m,
+    514,
+    at,
+    isWritten
+      ? promised
+        ? "this function can wait, and a type with `Promise` says that its calls let other tasks go on: write `async` before it"
+        : "this function can wait, and who calls it would stop every task of the thread: in an `async` function, write a loop with `await`, or give an `async` one where the type has `Promise`"
+      : promised
+        ? "%1n can wait, and a type with `Promise` says that its calls let other tasks go on: make it `async`"
+      : "%1n can wait, and who calls the value would stop every task of the thread: in an `async` function, only an `async` one that waits can be a value",
+    name,
+  );
+}
+
+function tell(ref m: Compiler, code: u64, at: u64, text: string, name: u64): void {
+  describe(ref m, code, at, text, name, 0, 0);
+  keepRejection(ref m);
+}
+
+// A common function that can wait, where the type expected has Promise.
+function checkPromised(ref m: Compiler): void {
+  for (const entry of m.promised) {
+    const f = origin(entry.func);
+    const by = entry.by;
+    const isTold: boolean = by !== null && (by.isAsync || isOfInstance(by)); // in checkAsync, or in the generic one
+    if (canWait(f) && !f.isAsync && !isTold) {
+      m.func = by;
+      refuseValue(ref m, f, entry.at, f.name, true);
+    }
+  }
 }

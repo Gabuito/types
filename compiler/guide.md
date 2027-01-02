@@ -1,4 +1,4 @@
-Types has the syntax of TypeScript and other semantics. It compiles to a native program, for Linux and Windows on x64, with no runtime to install. What is not in this guide does not exist: there is no JavaScript library, no `console`, no `Promise`, no `any`. In the examples, `// -> x` is what a line prints, and `// error T0310` marks a line that the compiler refuses.
+Types has the syntax of TypeScript and other semantics. It compiles to a native program, for Linux and Windows on x64, with no runtime to install. What is not in this guide does not exist: there is no JavaScript library, no `console`, no `any`. In the examples, `// -> x` is what a line prints, and `// error T0310` marks a line that the compiler refuses.
 
 Sections, each shown alone by `types guide NAME`: Commands; A program; Numbers; Text; Arrays, Map and Set; Objects, null and unions; Functions; Errors; Memory; Built-in functions; Library; Projects and tests; Defects and exit codes; Frequent refusals.
 
@@ -305,7 +305,7 @@ export function main(): void uses io.out {
 }
 ```
 
-- Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. There are no default or optional parameters, and no `function` inside another: use an arrow function in a `const`. An arrow function cannot call itself.
+- Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. There are no default or optional parameters, nor a `function` in another: use an arrow function. An arrow function cannot call itself.
 - A number, `boolean`, `struct` or `[T; N]` can be `ref`, and then assigning changes the variable of the caller. What is passed is a `let` variable, or a part of one or of an `own` array, and never of a `T[]`, which can move: write `a[0] = next(a[0]);`. A function that only gives an answer returns it. A `string` cannot be `ref`: return the new one.
 
 ```ts
@@ -428,13 +428,13 @@ export function main(): 0 | 1 uses io.out {
 ```
 
 - `std/json`: `parseJson<T>` checks the text against the type; `parseJsonExact<T>` also refuses unknown fields; `JsonValue` is a union for JSON of any form.
-- `std/fs`: `readText writeText readFile writeFile openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, the number of the system or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again from the start.
-- `openInside(folder, path)`, in `std/fs`: opens to read, for a path that comes from outside of the program. It never leaves `folder`, by `..` or by a link: the reason is `outside`.
+- `std/fs`: `readText writeText readFile writeFile openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again.
+- `openInside(folder, path)`, in `std/fs`: opens to read, for a path from outside of the program. It never leaves `folder`, by `..` or a link: the reason is `outside`.
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
-- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: these measure, or are for after a large file.
-- `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`, for threads. No two threads reach a value that one can change: the compiler refuses what a task captures or returns if it does not cross.
+- `std/memory`: `collectMemory memoryStats`. Memory needs no calls: these measure, or come after a large file.
+- `std/thread`: `scope region cpuCount coreGroups`, `Atomic`, `Shared`, `Mutex` and `Channel`. No thread reaches what another can change: the compiler refuses it.
 
 ```ts
 import { Atomic, scope, Shared, Task, ThreadFailed } from "std/thread";
@@ -455,11 +455,13 @@ function sumOf(all: u32[]): u64 throws ThreadFailed uses thread.start {
       }));
     }
     return started.reduce((sum, task) => sum + task.join(), u64(0));
-  }); // every task has ended; the first error is thrown
+  }); // every task ended; the first error is thrown
 }
 ```
 
-  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join`, network or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait, without `catch`. With `scope({ containDefects: true }, ...)`, a defect ends only its task; a `Mutex` it held needs `repair`.
+  Changing data: `new Mutex<Map<string, User>>(new Map())`, then `users.lock((ref all) => copy all.get(key))`. In `lock` nothing waits: no `sleep`, `join` or other `lock`. `new Channel<string>(8)` is a queue: `send`, `receive`, `close`. A task's error cancels the others (`isCancelled`): they end at the next wait. With `{ containDefects: true }`, a defect ends only its task; a `Mutex` it held needs `repair`.
+
+  In `async function f(): Promise<T>`, each call that waits has `await`, and no other. A common function calls `f()` without it. No `then` nor `async` tasks yet.
 
 - `std/test`: `assert assertEqual fail testDirectory`.
 - `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address`, `reason` and `systemCode`. There is no TLS.

@@ -912,6 +912,9 @@ function borderOn(
       0,
     );
   }
+  if (given!.isAsync) {
+    try refuseAsync(ref m, value, border, what);
+  }
   if (
     value.kind === E_NAME
     && border === BORDER_SPAWN
@@ -933,6 +936,25 @@ function borderOn(
     const entry: Border = { func: given!, at: value.at, border, group: null, next: m.borders };
     m.borders = entry;
   }
+}
+
+// An async function given to one of these.
+function refuseAsync(
+  ref m: Compiler,
+  value: Node,
+  border: u64,
+  what: string,
+): void throws Rejected {
+  try rejectNode(
+    ref m,
+    302,
+    value,
+    border === BORDER_SPAWN || border === BORDER_SCOPE
+      ? `this version does not have \`async\` tasks yet, so \`${what}\` only takes a common function, which can call an \`async\` one without \`await\``
+      : `\`${what}\` only takes a common function, which cannot wait`,
+    0,
+    0,
+  );
 }
 
 // scope([options, ] body) and region(build)
@@ -1000,9 +1022,16 @@ export function checkThreadCall(
       : L_CHECK_NONE;
   }
   const value = body.first!;
+  const named = value.kind === E_NAME ? functionNamed(m, valueName(m, value)) : null;
+  if (named !== null && named.isAsync) {
+    try refuseAsync(ref m, value, BORDER_SCOPE, "scope");
+  }
   if (value.kind === E_LAMBDA) {
     const f = calleeOf(value)!;
     f.border = BORDER_SCOPE;
+    if (f.isAsync) {
+      try refuseAsync(ref m, value, BORDER_SCOPE, "scope");
+    }
     const tasks: u64 = ofThread(m, L_STATS).params!.type;
     if (f.params === null) {
       try addParameter(ref m, ref f, 0, tasks, true);
@@ -1515,7 +1544,11 @@ function takeFrom(ref m: Compiler, ref f: Func, n: Node): void throws Limit {
   if (n.kind === E_LAMBDA) { // what a function inside uses is of f first
     const inner = calleeOf(n)!;
     const given: Hidden[] = [];
-    for (let parameter: Symbol | null = inner.params; parameter !== null; parameter = parameter.next) {
+    for (
+      let parameter: Symbol | null = inner.params;
+      parameter !== null;
+      parameter = parameter.next
+    ) {
       hideOne(ref m, parameter.name, ref given);
     }
     if (inner.body !== null) {
@@ -1768,6 +1801,11 @@ export function checkThreadMethod(
   m.borders!.group = group;
   const given: Func = m.borders!.func;
   const result: u64 = try resultOf(ref m, ref f);
+  for (let entry = m.func!.calls; entry !== null; entry = entry.next) {
+    const isGiven: boolean =
+      entry.func === given && (given.parent !== null || entry.place === f.at);
+    entry.direct = entry.direct || (entry.holds && isGiven);
+  }
   const owned: u64 = ownedBy(f);
   const last = result === TY_VOID ? null : try link(ref m, n, try dropper(ref m, n, owned), null);
   list!.next = try link(ref m, n, try takesOwn(ref m, n, f), last);
@@ -1857,6 +1895,7 @@ function checkChannel(
 function throwInScope(ref owner: Func, given: Func): void {
   const entry = blankCall();
   entry.func = given;
+  entry.direct = true;
   entry.next = owner.calls;
   owner.calls = entry;
 }

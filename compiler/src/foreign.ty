@@ -41,8 +41,6 @@ import {
   REPAIR_MEND,
   REPAIR_NONE,
   W_AS,
-  W_ASYNC,
-  W_AWAIT,
   W_CONSOLE,
   W_DO,
   W_ENUM,
@@ -62,9 +60,6 @@ import { closing } from "./types.ty";
 // ================================================================ forms of TypeScript
 // What a program has out of habit and the language never had. Each one is still refused, with the
 // form to write in its place. Those that left the language are in leaving.ty.
-
-const NO_ASYNC: string =
-  "there is no `async`: write the function without it, and its result as `T`, not `Promise<T>`";
 
 // The correction goes in place of these tokens. Without pieces, they just go, up to the next one.
 function replace(ref m: Compiler, first: u64, last: u64, pieces: Piece[], review: boolean): void {
@@ -102,29 +97,11 @@ export function rejectHabit(ref m: Compiler): void throws Rejected {
   const token: u64 = m.token;
   const kind: u64 = m.tokens[token].kind;
   const word: u64 = wordAt(m, token);
-  if (word === W_ASYNC && m.tokens[token + 1].kind === KW_FUNCTION) {
-    try rejectAsync(ref m, token);
-  }
   if (token === m.modules[m.module].first) {
     return;
   }
   const before: u64 = m.tokens[token - 1].kind;
   const wordBefore: u64 = wordAt(m, token - 1);
-  if (kind === P_ARROW && before === P_RPAREN) { // async (x) =>
-    const open: u64 = opening(m, token - 1);
-    if (open > m.modules[m.module].first && wordAt(m, open - 1) === W_ASYNC) {
-      try rejectAsync(ref m, open - 1);
-    }
-  }
-  if (kind === P_COLON && before === K_NAME && token > m.modules[m.module].first + 2) { // async (x: T) =>
-    if (m.tokens[token - 2].kind === P_LPAREN && wordAt(m, token - 3) === W_ASYNC) {
-      try rejectAsync(ref m, token - 3);
-    }
-  }
-  if (wordBefore === W_AWAIT) {
-    replace(ref m, token - 1, token - 1, [], false);
-    try rejectToken(ref m, 102, "there is no `await`: write only the call, which waits", 0);
-  }
   if (wordBefore === W_DO && kind === P_LBRACE) {
     try refuse(ref m, "there is no `do`: write `while (true) { ... if (done) break; }`");
   }
@@ -200,12 +177,6 @@ export function rejectHabit(ref m: Compiler): void throws Rejected {
   }
 }
 
-// async, at this token.
-function rejectAsync(ref m: Compiler, token: u64): void throws Rejected {
-  replace(ref m, token, token, [], false);
-  try reject(ref m, 102, m.tokens[token].at, NO_ASYNC, 0, 0, 0);
-}
-
 function refuse(ref m: Compiler, text: string): void throws Rejected {
   m.repair = REPAIR_NONE;
   try rejectToken(ref m, 102, text, 0);
@@ -257,10 +228,6 @@ function rejectCompound(ref m: Compiler): void throws Rejected {
 export function rejectDeclared(ref m: Compiler, first: u64): void throws Rejected {
   const next: u64 = first + 1;
   const word: u64 = wordAt(m, first);
-  if (word === W_ASYNC && m.tokens[next].kind === KW_FUNCTION) {
-    m.token = first;
-    try rejectHabit(ref m);
-  }
   if (m.tokens[first].kind === KW_LET && columnOf(m.tokens[m.token].at) === 1) {
     m.token = first;
     try refuse(
@@ -636,7 +603,7 @@ export function insteadOf(name: string, member: string): string {
     case "typeof":
       return "each value has one type, and the cases of a union have a field to test, as in `x.kind`";
     case "await":
-      return "write only the call, which waits";
+      return "only an `async` function has `await`, and here the call alone waits";
     default:
       return "";
   }
@@ -658,8 +625,6 @@ export function insteadOfType(name: string): string {
       return "write `T[]`";
     case "Uint8Array":
       return "write `u8[]`";
-    case "Promise":
-      return "write only the type of the result, because a call waits for it";
     case "unknown":
     case "object":
       return "write the exact type, or a union of the cases";
@@ -673,7 +638,8 @@ export function insteadOfType(name: string): string {
 // The same for a method of a value of this kind.
 export function insteadOfMethod(of: string, name: string): string {
   if (of === "Math") {
-    return name === "round" ? "write `Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0)`, with the value in a variable `x`"
+    return name === "round"
+      ? "write `Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0)`, with the value in a variable `x`"
       : name === "random" ? "use `randomBelow(n)` of `std/random`"
       : "it has `abs`, `ceil`, `cos`, `exp`, `floor`, `log`, `max`, `min`, `pow`, `sin`, `sqrt` and `trunc`";
   }

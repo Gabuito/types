@@ -1,4 +1,4 @@
-// A name of the program can be that of a predefined function, or raw, own, ref, throws or uses. Replaces by them
+// A name of the program can be that of a predefined function, or raw, own, ref, throws, uses, async, await or Promise. Replaces by them
 // the names of a program that declares them in every way, in one file and split in two, and those of random programs of
 // the other tests: the output, the exit code and the memory left over have to be those of the original.
 // Usage: node compiler/test/names.ts [--seed N] [--count N] [--compiler FILE] [--work DIR]
@@ -20,6 +20,7 @@ function below(n: number): number {
 
 const functions = ["alloc", "wrap", "free", "print", "write", "readInput", "readInputPart", "bitsOf", "readArguments", "writeOutput", "writeError", "runProgram", "sendOutput"];
 const placed = ["raw", "own", "ref", "throws", "uses"];
+const waiting = ["async", "await", "Promise"]; // only words of the language where a function waits
 
 type Files = Record<string, string>;
 function outcome(files: Files): string {
@@ -119,7 +120,7 @@ for (const [role, texts] of Object.entries(roles)) {
     console.log(`FALHOU ${role}, com um nome comum: ${common}`);
     continue;
   }
-  for (const name of [...functions, ...placed]) {
+  for (const name of [...functions, ...placed, ...waiting]) {
     const wanted = texts[1].includes("AFTER") ? outcome(program("plainName", texts, false, name)) : common;
     if (!/"status":0/.test(wanted)) failures++;
     same(`${role}: ${name}, com ajuda em outro arquivo`, program(name, texts, false), wanted);
@@ -162,9 +163,9 @@ for (let i = 0; i < Number(options.count); i++) {
   const parts = text.match(pieces) ?? [];
   const templates = parts.filter((one) => one[0] === "`").join(" ");
   const present = new Set(parts);
-  const free = [...functions.filter((word) => !present.has(word) && !templates.includes(word)), ...placed].sort(() => below(3) - 1);
+  const free = [...functions.filter((word) => !present.has(word) && !templates.includes(word)), ...placed, ...waiting].sort(() => below(3) - 1);
   const declared = [...new Set([...text.matchAll(/\b(?:function|const|let) (\w+)|[(,] ?(\w+): /g)].map((one) => one[1] ?? one[2]!))]
-    .filter((one) => !["main", "parse", "compare", "args", "checked"].includes(one) && !functions.includes(one) && !placed.includes(one) && !new RegExp(`\\.${one}\\b`).test(text) && !new RegExp(`\\b${one}\\b`).test(templates));
+    .filter((one) => !["main", "parse", "compare", "args", "checked"].includes(one) && !functions.includes(one) && !placed.includes(one) && !waiting.includes(one) && !new RegExp(`\\.${one}\\b`).test(text) && !new RegExp(`\\b${one}\\b`).test(templates));
   if (declared.length === 0 || /\b(?:function|const|let) (?:raw|own|ref|throws|uses)\b/.test(text) || /\braw x64|^import .* from/m.test(text)) continue;
   const swap = new Map<string, string>();
   for (let n = 1 + below(3); n > 0 && declared.length > 0; n--) swap.set(declared.splice(below(declared.length), 1)[0]!, free.pop()!);

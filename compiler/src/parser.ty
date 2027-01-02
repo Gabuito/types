@@ -1,4 +1,13 @@
 import {
+  parseAsyncResult,
+  parseAwait,
+  parsePromised,
+  refuseAsyncMain,
+  startsAsync,
+  startsAwait,
+  startsPromise,
+} from "./async.ty";
+import {
   rejectDeclared,
   rejectEmptied,
   rejectError,
@@ -254,6 +263,7 @@ import {
   W_WRAP,
   W_WRITE,
   W_X64,
+  W_ASYNC,
 } from "./defs.ty";
 import { isReadOnly } from "./facts.ty";
 import { tellLoop } from "./leaving.ty";
@@ -768,7 +778,12 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
       try parseTest(ref m, s);
       return;
     }
-    if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
+    if (
+      peek(m) !== KW_FUNCTION
+      && peek(m) !== KW_EXPORT
+      && peek(m) !== KW_RAW
+      && !startsAsync(m, m.token)
+    ) {
       mendBrace(ref m);
       try syntaxError(
         ref m,
@@ -890,7 +905,10 @@ export function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejecte
   return symbol;
 }
 
-// [export] [raw x64] function name(parameters): result ...
+const LENT_RESULT: string =
+  "a function cannot return a `ref`: whoever lent the array still owns it";
+
+// [export] [raw x64 | async] function name(parameters): result ...
 function parseFunction(ref m: Compiler): void throws Rejected | Limit {
   const f = blankFunc();
   f.library = m.inLibrary;
@@ -900,6 +918,11 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
     advance(ref m);
   }
   const isRaw: boolean = peek(m) === KW_RAW;
+  if (startsAsync(m, m.token)) {
+    f.isAsync = true;
+    m.hasAsync = true;
+    advance(ref m);
+  }
   if (isRaw) {
     f.isRaw = true;
     advance(ref m);
@@ -947,6 +970,7 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
   }
   try expect(ref m, P_COLON);
 
+  const back: u64 = m.token;
   let runs: u64 = 0; // token of an exit code reserved for programs that run others
   if (isRaw) {
     const result: u64 = try parseScalar(ref m);
@@ -956,8 +980,16 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
     f.resultReg = register;
     f.last = m.token;
   } else {
-    if (peek(m) === KW_VOID) {
+    if (f.isAsync && peek(m) !== K_INT) {
+      f.result = try parseAsyncResult(ref m);
+      if (isLent(f.result)) {
+        m.token = back;
+        try rejectToken(ref m, 416, LENT_RESULT, 0);
+      }
+    } else if (peek(m) === KW_VOID) {
       advance(ref m);
+    } else if (startsPromise(m, back, false)) {
+      f.result = try parsePromised(ref m);
     } else if (peek(m) === K_INT) {
       runs = try parseExitCodes(ref m, ref f);
     } else {
@@ -965,12 +997,7 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
       const result: u64 = try parseType(ref m);
       if (isLent(result)) { // a function cannot return a ref
         m.token = start;
-        try rejectToken(
-          ref m,
-          416,
-          "a function cannot return a `ref`: whoever lent the array still owns it",
-          0,
-        );
+        try rejectToken(ref m, 416, LENT_RESULT, 0);
       }
       f.result = result;
     }
@@ -1020,6 +1047,8 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
       m.token = end;
     } else {
       m.parsing = f;
+      m.around = f;
+      m.awaits = [];
       m.locals = null;
       try showParameters(ref m, f);
       if (f.hasThrows && peek(m) === P_COMMA) { // the header was read: what else is wrong in it is told too
@@ -1029,6 +1058,10 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
       const body = try parseBlock(ref m);
       f.body = body;
       f.hasRaw = m.hasRaw;
+      if (f.isAsync && plain(m, f.name) === W_MAIN) {
+        refuseAsyncMain(ref m, f, back, f.last - 1);
+        f.isAsync = false;
+      }
     }
   }
   if (f.hasRaw && !f.declaresRaw) {
@@ -1919,7 +1952,7 @@ function parseBindings(ref m: Compiler, constant: boolean): Node throws Rejected
 }
 
 // Conversions, like u8(x), are also calls.
-function isConversion(kind: u64): boolean {
+export function isConversion(kind: u64): boolean {
   return kind > KEYWORD && kind <= KW_STRING;
 }
 
@@ -2071,7 +2104,11 @@ function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
   if (start === P_LBRACKET && m.tokens[Math.max(closing(m, m.token), 1)].kind === P_ASSIGN) {
     return try parseExchange(ref m);
   }
-  const place = (start === KW_TRY ? try parseUnary(ref m) : try parsePostfix(ref m))!;
+  const place = (
+    start === KW_TRY || startsAwait(m, m.token, m.around!.isAsync)
+      ? try parseUnary(ref m)
+      : try parsePostfix(ref m)
+  )!;
   const what: u64 = place.kind;
   if (isCall(m, place) || what === E_TRY) {
     const call = try newNode(ref m, S_EXPRESSION);
@@ -2161,7 +2198,12 @@ function parseValue(ref m: Compiler, chosen: boolean): Node | null throws Reject
 
 // The current token starts a literal of function.
 export function startsLambda(ref m: Compiler, chosen: boolean): boolean {
-  const start: u64 = m.token;
+  const isAsync: boolean =
+    wordAt(m, m.token) === W_ASYNC
+    && (
+      peekNext(m) === P_LPAREN || (peekNext(m) === K_NAME && m.tokens[m.token + 2].kind === P_ARROW)
+    );
+  const start: u64 = isAsync ? m.token + 1 : m.token;
   if (m.tokens[start].kind === K_NAME) {
     return m.tokens[start + 1].kind === P_ARROW;
   }
@@ -2221,7 +2263,7 @@ function endsAtColon(m: Compiler, first: u64): boolean {
   return false;
 }
 
-// parameter => body, or (parameters)[: result] => body
+// [async] parameter => body, or [async] (parameters)[: result] => body
 function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | Limit {
   const lambda = try newNode(ref m, E_LAMBDA);
   const f = blankFunc();
@@ -2234,6 +2276,11 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
   f.locks = m.locksAt !== 0 && m.token === m.locksAt;
   m.parsing!.literals = true;
   lambda.note = NONE;
+  if (wordAt(m, m.token) === W_ASYNC && peekNext(m) !== P_ARROW) {
+    f.isAsync = true;
+    m.hasAsync = true;
+    advance(ref m);
+  }
   if (peek(m) === K_NAME) {
     try parseParameter(ref m, ref f, false);
   } else {
@@ -2249,11 +2296,13 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
     if (peek(m) === P_COLON) {
       advance(ref m);
       const first: u64 = m.token;
-      if (peek(m) === KW_VOID) {
+      if (peek(m) === KW_VOID && !f.isAsync) {
         lambda.note = TY_VOID;
         advance(ref m);
       } else {
-        const type: u64 = try parseType(ref m);
+        const type: u64 = f.isAsync ? try parseAsyncResult(ref m)
+          : startsPromise(m, first, false) ? try parsePromised(ref m)
+          : try parseType(ref m);
         if (isLinear(type)) {
           m.token = first;
           try rejectToken(ref m, 302, "a function kept as a value cannot return %2t", type);
@@ -2264,6 +2313,8 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
   }
   try expect(ref m, P_ARROW);
   const locals = m.locals;
+  const around = m.around;
+  m.around = f;
   try showParameters(ref m, f);
   if (peek(m) === P_LBRACE) {
     const body = try parseBlock(ref m);
@@ -2274,6 +2325,7 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
     f.body = body;
   }
   m.locals = locals;
+  m.around = around;
   f.last = m.token;
   return lambda;
 }
@@ -2374,15 +2426,19 @@ function parseBinary(ref m: Compiler, lowest: u64): Node | null throws Rejected 
 
 function parseUnary(ref m: Compiler): Node | null throws Rejected | Limit {
   const kind: u64 = peek(m);
+  if (kind === K_NAME && m.around !== null && startsAwait(m, m.token, m.around!.isAsync)) {
+    return try parseAwait(ref m);
+  }
   if (kind === KW_TRY) {
     const node = try newNode(ref m, E_TRY);
     advance(ref m);
+    const isWaiting: boolean = startsAwait(m, m.token, m.around!.isAsync);
     if (
       peek(m) !== K_NAME && peek(m) !== P_LPAREN && peek(m) !== P_LBRACKET && !isConversion(peek(m))
     ) {
       try syntaxError(ref m, "a call that can throw");
     }
-    const call = (try parsePostfix(ref m))!;
+    const call = (isWaiting ? try parseAwait(ref m) : try parsePostfix(ref m))!;
     if (!isCall(m, call)) {
       try syntaxError(ref m, "a call that can throw");
     }
@@ -2426,7 +2482,7 @@ export function startsCopy(m: Compiler, token: u64): boolean {
 }
 
 // A value followed by any number of [index], .field, .method(arguments), (arguments), ! and ?.
-function parsePostfix(ref m: Compiler): Node | null throws Rejected | Limit {
+export function parsePostfix(ref m: Compiler): Node | null throws Rejected | Limit {
   const start: u64 = m.token;
   let node: Node | null = try parsePrimary(ref m);
   let chain: Node | null = null; // a?.b, whose b is still being read

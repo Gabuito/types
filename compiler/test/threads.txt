@@ -2043,3 +2043,245 @@ import { FileFailed, FileWriter } from "std/fs";
 function f(file: own FileWriter): void throws FileFailed uses fs.write { try scope((ref _tasks) => { try file.write("x"); §}); }
 ***
 print("x");
+=== T0512 sleep without await
+import { sleep } from "std/time";
+async function f(): Promise<void> { §sleep(1); }
+***
+f();
+=== T0512 a call of an async function
+async function f(): Promise<u32> { return 1; }
+async function g(): Promise<u32> { const p = §f(); return p; }
+***
+print(g());
+=== T0512 inside an expression, with try
+class Bad extends Error {}
+async function f(): Promise<u32> throws Bad { throw new Bad(); }
+async function g(): Promise<u32> throws Bad { return 1 + (try §f()); }
+***
+print("a");
+=== T0512 lock
+async function f(m: Mutex<u32[]>): Promise<void> { m.§lock((ref list) => { list.push(1); }); }
+***
+f(new Mutex<u32[]>([]));
+=== T0512 a value of a type with Promise
+async function f(g: (x: u32) => Promise<u32>): Promise<u32> { return §g(1); }
+***
+print(f((x) => x));
+=== T0512 in an async literal in a common function
+import { sleep } from "std/time";
+***
+const f = async () => { §sleep(1); };
+f();
+=== T0512 the function given to an await is not what waits
+async function f(x: u32): Promise<u32> { return x; }
+async function g(): Promise<u32> { return await f(§f(1)); }
+***
+print(g());
+=== T0512 scope and join
+async function f(): Promise<void> throws ThreadFailed uses thread.start { try §scope((ref tasks) => { try tasks.spawn(() => {}); }); }
+***
+try f();
+=== T0513 await in a common function
+import { sleep } from "std/time";
+function f(): void { §await sleep(1); }
+***
+f();
+=== T0513 await in a common literal of an async function
+async function f(list: readonly u32[]): Promise<u32[]> { return list.map((x) => { const y = §await g(x); return y; }); }
+function g(x: u32): u32 { return x; }
+***
+print(f([1]).length);
+=== T0513 await of a function that cannot wait
+function size(list: readonly u32[]): u32 { return u32(list.length); }
+async function f(): Promise<u32> { return §await size([1]); }
+***
+print(f());
+=== T0513 await of print
+async function f(): Promise<void> { §await print("a"); }
+***
+f();
+=== T0513 await of what is not a call
+async function f(x: u32): Promise<u32> { return §await x; }
+***
+print(f(1));
+=== T0513 await of a value of a type without Promise
+async function f(g: () => u32): Promise<u32> { return §await g(); }
+***
+print(f(() => 1));
+=== T0513 await of a method that cannot wait
+async function f(text: string): Promise<boolean> { return §await text.startsWith("a"); }
+***
+print(f("b"));
+=== T0514 a common function that waits, in an async one
+import { sleep } from "std/time";
+function f(): void { sleep(1); }
+async function g(): Promise<void> { §f(); }
+***
+g();
+=== T0514 the same with await, and by another function
+import { sleep } from "std/time";
+function f(): void { sleep(1); }
+function h(): void { f(); }
+async function g(): Promise<void> { await §h(); }
+***
+g();
+=== T0514 a common function that calls an async one
+async function f(): Promise<u32> { return 1; }
+function h(): u32 { return f(); }
+async function g(): Promise<u32> { return §h(); }
+***
+print(g());
+=== T0514 a literal that waits, for map, in an async function
+async function f(x: u32): Promise<u32> { return x; }
+async function g(): Promise<u32[]> { const list: u32[] = [1]; return list.map(§(x) => f(x)); }
+***
+print(g().length);
+=== T0514 a function that waits, as a value
+import { sleep } from "std/time";
+function f(x: u32): u32 { sleep(x); return x; }
+async function g(): Promise<u32[]> { const list: u32[] = [1]; return list.map(§f); }
+***
+print(g().length);
+=== T0514 a literal that waits goes to spawn by way of a variable
+import { sleep } from "std/time";
+async function g(): Promise<void> throws ThreadFailed uses thread.start {
+  const f = §() => { sleep(1); };
+  try await scope((ref tasks) => { try tasks.spawn(f); });
+}
+***
+print("a");
+=== T0514 the body of a scope that waits, in an async function
+async function g(): Promise<u32> throws ThreadFailed uses thread.start { return try await scope(§(ref tasks) => { const t = try tasks.spawn(() => u32(1)); return t.join(); }); }
+***
+print(try g());
+=== T0514 a literal that waits where the type has Promise, in a common function
+import { sleep } from "std/time";
+***
+const f: () => Promise<void> uses time.sleep = §() => { sleep(1); };
+f();
+=== T0514 a function that waits where the type has Promise, in a common function
+import { sleep } from "std/time";
+function f(): void { sleep(1); }
+function g(h: () => Promise<void> uses time.sleep): void { h(); }
+***
+g(§f);
+=== T0302 an async function where the type has no Promise
+async function f(x: u32): Promise<u32> { return x; }
+function g(h: (x: u32) => u32): u32 { return h(1); }
+***
+print(g(§f));
+=== T0302 an async literal for map
+***
+const list: u32[] = [1];
+print(list.map(§async (x) => x + 1).length);
+=== T0302 a Promise in a variable
+async function f(): Promise<u32> { return 1; }
+***
+const p: §Promise<u32> = f();
+print(p);
+=== T0302 a Promise in a field
+interface Kept { readonly p: §Promise<u32>; }
+***
+print("a");
+=== T0302 a Promise in a parameter
+function f(_p: §Promise<u32>): void {}
+***
+print("a");
+=== T0302 a Promise in a Promise
+async function f(): Promise<§Promise<u32>> { return 1; }
+***
+print("a");
+=== T0302 a common function with Promise
+function f(): §Promise<u32> { return 1; }
+***
+print(f());
+=== T0302 an async function without Promise
+async function f(): §u32 { return 1; }
+***
+print(f());
+=== T0302 an async function given to lock
+***
+const m = new Mutex<u32[]>([]);
+m.lock(§async (ref list) => { list.push(1); });
+=== T0302 an async function given to update
+***
+const a = new Atomic<u32>(1);
+a.update(§async (x) => x + 1);
+=== T0302 an async task, which this version does not have
+import { sleep } from "std/time";
+***
+try scope((ref tasks) => { try tasks.spawn(§async () => { await sleep(1); }); });
+=== T0302 an async function as a task, which this version does not have
+import { sleep } from "std/time";
+async function f(): Promise<void> { await sleep(1); }
+***
+try scope((ref tasks) => { try tasks.spawn(§f); });
+=== T0302 an async body of a scope, which this version does not have
+***
+try scope(§async (ref tasks) => { try tasks.spawn(() => {}); });
+=== ok async functions, called by common ones and with await
+import { sleep } from "std/time";
+class Bad extends Error { readonly n: u32; }
+async function twice(n: u32): Promise<u32> throws Bad { await sleep(1); if (n === 7) { throw new Bad({ n }); } return n * 2; }
+async function nothing(): Promise<void> { await sleep(1); }
+async function all(list: readonly u32[]): Promise<u32[]> throws Bad {
+  const found: u32[] = [];
+  for (const one of list) { found.push((try await twice(one)) + try await twice(one)); }
+  await nothing();
+  return found;
+}
+async function each<T>(list: readonly T[], f: (x: T) => Promise<T>): Promise<T[]> {
+  const found: T[] = [];
+  for (const x of list) { found.push(await f(x)); }
+  return found;
+}
+async function given(): Promise<own u8[]> throws OutOfMemory { const a = try alloc<u8>(3); await nothing(); a[0] = 9; return a; }
+function plainly(n: u32): u32 { const f = async (x: u32): Promise<u32> => { await sleep(1); return x + n; }; return f(3); }
+function chosen(isFirst: boolean): (x: u32) => Promise<u32> { return isFirst ? async (x) => x + 1 : (x) => x + 2; }
+***
+try { for (const x of try all([1, 2])) { print(x); } print(try twice(7)); } catch (e) { switch (e.kind) { case "Bad": print(`bad ${e.n}`); break; } }
+const a = try given();
+print(a[0]);
+print(each<u32>([4, 5], async (x) => x + 1).length);
+print(each(["a"], (x) => x + "b")[0]);
+print(`${plainly(2)} ${chosen(true)(1)} ${chosen(false)(1)}`);
+---
+4
+8
+bad 7
+9
+2
+ab
+5 2 3
+=== ok in an async function, what goes to spawn can wait in its thread
+import { sleep } from "std/time";
+function rest(): void { sleep(1); }
+async function f(m: Mutex<u32[]>): Promise<u32> throws ThreadFailed uses thread.start, time.sleep {
+  await m.lock((ref list) => { list.push(1); });
+  try await scope((ref tasks) => {
+    try tasks.spawn(rest);
+    for (let i: u32 = 0; i < 3; i++) { const n = i; try tasks.spawn(() => { sleep(1); m.lock((ref list) => { list.push(n); }); }); }
+  });
+  return await m.lock((ref list) => u32(list.length));
+}
+***
+print(try f(new Mutex<u32[]>([])));
+---
+4
+=== ok async, await and Promise are still names
+interface Promise<T> { readonly async: T; }
+function await(x: u32): u32 { return x + 1; }
+function async(x: u32): u32 { return x * 2; }
+function make(n: u32): Promise<u32> { return { async: n }; }
+***
+const q = async(1) === 2;
+const f = q ? async(3) : async(4);
+const g: (x: u32) => Promise<u32> = (x) => make(x);
+const p: Promise<u32> = { async: 2 };
+print(`${await(f)} ${p.async} ${g(3).async}`);
+const list: u32[] = [1, 2];
+for (const await of list) { print(await + 1); }
+---
+7 2 3
+2
+3

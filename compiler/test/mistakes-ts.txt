@@ -424,28 +424,42 @@ export function main(): void uses io.out {
 }
 --- 1
 > a parameter is not optional: write `a: T | null`, and pass `null` in the call
-=== T0102 fix async
-‹§async ¦›function f(): void uses io.out { print("a"); }
+=== T0302 fix async without Promise
+async function f(): ‹§void¦Promise<void>› uses io.out { print("a"); }
 export function main(): void uses io.out {
   f();
 }
 --- a
-> there is no `async`: write the function without it, and its result as `T`, not `Promise<T>`
-=== T0102 fix await
+> the result of an `async` function is written `Promise<T>`, where `T` is what an `await` gives
+=== T0302 none Promise without async
+function f(): ‹§Promise<u32>¦u32› { return 1; }
+export function main(): void uses io.out {
+  print(f());
+}
+--- 1
+> only an `async` function has the result `Promise<T>`: write `async` before it, or only `T`, which is what it gives to who calls it
+=== T0513 fix await
 function f(): u32 { return 1; }
 export function main(): void uses io.out {
-  const x = ‹await ¦›§f();
+  const x = ‹§await ¦›f();
   print(x);
 }
 --- 1
-> there is no `await`: write only the call, which waits
-=== T0102 fix função async em uma const
+> only an `async` function has `await`: here the call alone waits, and gives the value
+=== ok an async function in a const
 export function main(): void uses io.out {
-  const f = ‹§async ¦›(x: u32) => x + 1;
+  const f = async (x: u32) => x + 1;
   print(f(1));
 }
 --- 2
-> there is no `async`: write the function without it, and its result as `T`, not `Promise<T>`
+=== T0302 fix async main
+import { sleep } from "std/time";
+export ‹§async function main(): Promise<void>¦function main(): void› uses time.sleep, io.out {
+  ‹await ¦›sleep(1);
+  print("a");
+}
+--- a
+> `main` cannot be `async`, because nothing else would run while it waits: write it without `async`, and its calls without `await`
 === T0102 none const do arquivo com um Map
 ‹const known §= new Map<string, u32>();
 ¦›function has(‹¦known: Map<string, u32>, ›k: string): boolean { return known.has(k); }

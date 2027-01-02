@@ -548,6 +548,7 @@ export function fits(m: Compiler, found: u64, type: u64): boolean {
   }
   if (kind === TR_FUNCTIONAL) {
     return sameShape(m, a.func!, b.func!)
+      && (b.func!.isAsync || !a.func!.isAsync) // nobody would await it
       && (!isSettled(m, a.func!) || !isSettled(m, b.func!) || doesLess(m, a.func!, b.func!));
   }
   return protects(m, from, to);
@@ -572,6 +573,7 @@ export function isSameType(m: Compiler, a: u64, b: u64): boolean {
     const f = x.func!;
     const g = y.func!;
     return (!isSettled(m, f) || !isSettled(m, g) || (doesLess(m, f, g) && doesLess(m, g, f)))
+      && f.isAsync === g.isAsync
       && sameShape(m, f, g);
   }
   if (x.base !== 0 || y.base !== 0) {
@@ -774,7 +776,7 @@ function equalShape(m: Compiler, a: Func, b: Func): boolean {
     x = x.next;
     y = y.next;
   }
-  return x === y && a.result === b.result; // both 0
+  return x === y && a.result === b.result && a.isAsync === b.isAsync; // both 0
 }
 
 function hasName(m: Compiler, list: Node | null, name: u64): boolean {
@@ -1179,6 +1181,7 @@ function signatureWith(
   copy.at = f.at;
   copy.count = f.count;
   copy.library = f.library;
+  copy.isAsync = f.isAsync;
   copy.hasThrows = true;
   copy.hasUses = true;
   copy.usesDeclared = f.usesDeclared;

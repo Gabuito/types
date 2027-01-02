@@ -360,3 +360,20 @@ export function main(): void uses io.out, os.args {
 2:23 allocates 64 bytes: u64[]
 2:31 allocates in args
 3:21 allocates 16 bytes: u64
+=== in an async function, what its type does not say
+async function use(f: (x: u32) => u32, g: (x: u32) => Promise<u32>): Promise<u32> {
+  return f(1) ^ (await g(2));
+}
+async function each<T>(f: (x: T) => u32, x: T): Promise<u32> {
+  return f(x);
+}
+function common(f: (x: u32) => u32): u32 {
+  return f(1);
+}
+export function main(): void uses io.out {
+  const u = (x: u32) => x;
+  write((use(u, u) ^ each(u, 3) ^ common(u)) === 0 ? "a" : "b");
+}
+--- 
+2:10 may hold the thread
+5:10 may hold the thread
